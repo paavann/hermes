@@ -101,6 +101,22 @@ jobs:
           SERVICE_NAME: hermes-api
           IMAGE_TAG: ${{ steps.push-image.outputs.IMAGE_TAG }}
           PROD_ENV_SECRET: ${{ secrets.HERMES_API_PROD_ENV }}
+          CFG_ENV: ${{ secrets.ENV }}
+          CFG_DB_HOST: ${{ secrets.DB_HOST }}
+          CFG_DB_PORT: ${{ secrets.DB_PORT }}
+          CFG_DB_NAME: ${{ secrets.DB_NAME }}
+          CFG_DB_USER: ${{ secrets.DB_USER }}
+          CFG_LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          CFG_LLM_MODEL_1: ${{ secrets.LLM_MODEL_1 }}
+          CFG_CHAT_ENABLED: ${{ secrets.CHAT_ENABLED }}
+          CFG_CHAT_MODEL: ${{ secrets.CHAT_MODEL }}
+          CFG_CHAT_MODEL_1: ${{ secrets.CHAT_MODEL_1 }}
+          CFG_PLAN_MODEL: ${{ secrets.PLAN_MODEL }}
+          CFG_PLAN_MODEL_1: ${{ secrets.PLAN_MODEL_1 }}
+          CFG_CHAT_MODEL_KWARGS: ${{ secrets.CHAT_MODEL_KWARGS }}
+          CFG_PLAN_MODEL_KWARGS: ${{ secrets.PLAN_MODEL_KWARGS }}
+          CFG_LANGFUSE_HOST: ${{ secrets.LANGFUSE_HOST }}
+          CFG_LANGFUSE_MASK_CONTENT: ${{ secrets.LANGFUSE_MASK_CONTENT }}
         run: |
           echo "preparing deployment specification for $SERVICE_NAME..."
 
@@ -111,10 +127,15 @@ jobs:
           raw_secret = os.environ.get('PROD_ENV_SECRET', '').strip()
           image_tag = os.environ['IMAGE_TAG']
           service_name = os.environ['SERVICE_NAME']
+          secret_id = 'hermes/api/prod'
           env_dict = {}
 
+          for env_k, env_v in os.environ.items():
+              if env_k.startswith('CFG_') and env_v.strip():
+                  env_dict[env_k[4:]] = env_v.strip()
+
           if raw_secret:
-              print('Loading environment variables from HERMES_API_PROD_ENV secret...')
+              print('Loading non-secret environment variables from HERMES_API_PROD_ENV secret...')
               for line in raw_secret.splitlines():
                   line = line.strip()
                   if not line or line.startswith('#'):
@@ -126,8 +147,24 @@ jobs:
                       if (v.startswith('\"') and v.endswith('\"')) or (v.startswith('\'') and v.endswith('\'')):
                           v = v[1:-1]
                       env_dict[k] = v
-          else:
-              print('HERMES_API_PROD_ENV secret is empty; falling back to existing Lightsail configuration...')
+
+          sm_cmd = [
+              'aws', 'secretsmanager', 'get-secret-value',
+              '--region', 'ap-southeast-2',
+              '--secret-id', secret_id,
+              '--query', 'SecretString',
+              '--output', 'text'
+          ]
+          sm_res = subprocess.run(sm_cmd, capture_output=True, text=True)
+          if sm_res.returncode == 0 and sm_res.stdout.strip():
+              print(f'Merging sensitive variables from AWS Secrets Manager ({secret_id})...')
+              sm_parsed = json.loads(sm_res.stdout.strip())
+              if isinstance(sm_parsed, dict):
+                  for k, v in sm_parsed.items():
+                      env_dict[str(k).strip()] = '' if v is None else str(v)
+
+          if not env_dict:
+              print('No HERMES_API_PROD_ENV or Secrets Manager values found; falling back to existing Lightsail configuration...')
               cmd = [
                   'aws', 'lightsail', 'get-container-services',
                   '--region', 'ap-southeast-2',
