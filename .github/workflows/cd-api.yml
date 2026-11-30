@@ -127,7 +127,7 @@ jobs:
           raw_secret = os.environ.get('PROD_ENV_SECRET', '').strip()
           image_tag = os.environ['IMAGE_TAG']
           service_name = os.environ['SERVICE_NAME']
-          secret_id = 'hermes/api/prod'
+          secret_id = 'prod/hermes/api'
           env_dict = {}
 
           for env_k, env_v in os.environ.items():
@@ -161,7 +161,13 @@ jobs:
               sm_parsed = json.loads(sm_res.stdout.strip())
               if isinstance(sm_parsed, dict):
                   for k, v in sm_parsed.items():
-                      env_dict[str(k).strip()] = '' if v is None else str(v)
+                      val = '' if v is None else str(v)
+                      if val:
+                          print(f'::add-mask::{val}')
+                      env_dict[str(k).strip()] = val
+          else:
+              print(f'ERROR: Failed to fetch {secret_id} from AWS Secrets Manager: {sm_res.stderr.strip()}')
+              raise SystemExit(1)
 
           if not env_dict:
               print('No HERMES_API_PROD_ENV or Secrets Manager values found; falling back to existing Lightsail configuration...')
@@ -218,6 +224,7 @@ jobs:
             --region ap-southeast-2 \
             --service-name "$SERVICE_NAME" \
             --containers file://containers.json \
+            --query 'containerService.{state:state,url:url,version:nextDeployment.version}' \
             --public-endpoint "{
               \"containerName\": \"hermes-api\",
               \"containerPort\": 8000,
