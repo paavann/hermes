@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     # server metadata.
     APP: str = "hermes"
     ENV: str = "development"
-    API_PORT: int
+    API_PORT: int = 8000
     VERSION: str = "1.0.0"
     API_BASE_PATH: str = "/api/v1"
 
