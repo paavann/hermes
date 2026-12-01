@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Final
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 
@@ -46,4 +47,12 @@ async def advisory_lock(engine: AsyncEngine, key: int) -> AsyncGenerator[bool]:
             yield acquired
         finally:
             if acquired:
-                await conn.execute(select(func.pg_advisory_unlock(key)))
+                try:
+                    await conn.execute(select(func.pg_advisory_unlock(key)))
+                except SQLAlchemyError as exc:
+                    # Session-level locks are released automatically when the connection drops.
+                    logger.warning(
+                        "failed to explicitly unlock advisory lock %s: %s.",
+                        key,
+                        exc,
+                    )
