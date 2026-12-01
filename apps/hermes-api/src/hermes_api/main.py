@@ -55,10 +55,26 @@ async def _open_checkpointer(
 ) -> BaseCheckpointSaver[str]:
     try:
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        from psycopg.rows import dict_row
+        from psycopg_pool import AsyncConnectionPool
 
-        saver = await stack.enter_async_context(
-            AsyncPostgresSaver.from_conn_string(settings.checkpoint_db_url)
+        # Use a pooled checkpointer with health checks so Neon's idle SSL timeout
+        # does not leave a dead singleton connection for the lifetime of the server.
+        pool = await stack.enter_async_context(
+            AsyncConnectionPool(
+                conninfo=settings.checkpoint_db_url,
+                min_size=1,
+                max_size=5,
+                max_idle=240,
+                kwargs={
+                    "autocommit": True,
+                    "prepare_threshold": 0,
+                    "row_factory": dict_row,
+                },
+                check=AsyncConnectionPool.check_connection,
+            )
         )
+        saver = AsyncPostgresSaver(pool)
         await saver.setup()
         logger.info("langgraph checkpointer initialized.")
         return saver
