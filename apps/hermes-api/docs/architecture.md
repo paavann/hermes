@@ -107,7 +107,7 @@ sequenceDiagram
 
 ### Step-by-Step Processing Stages
 
-1. **Intelligent Triage**: An LLM filter ([`AiService.analyze_tl_context`](../src/hermes_api/services/ai_service.py)) inspects the headline to assess whether it represents a structural historical event (`is_tl_worthy`) and generates a targeted Wikipedia search query. This prevents API latency and token spend on transient, non-historical news.
+1. **Intelligent Triage**: An LLM filter ([`TlExtractor.analyze`](../../../libs/shared/hermes-ai/src/hermes_ai/extractors/tl.py), invoked via `self._ai.client.timelines.analyze(event.ai_headline)` in [`TlService._exec_gen`](../src/hermes_api/services/tl_service.py)) inspects the headline to assess whether it represents a structural historical event (`is_tl_worthy`) and generates a targeted Wikipedia search query. This prevents API latency and token spend on transient, non-historical news.
 2. **Wikipedia Index Resolution & Batch Extraction**:
    - [`wikipedia_service.py`](../src/hermes_api/services/wikipedia_service.py) queries the MediaWiki API.
    - If an index page is detected (e.g. chronological annual timelines), it enumerates and chronologically sorts sub-pages before retrieving extracts in bounded batches (`explaintext=1`, up to 50 pages per batch).
@@ -180,7 +180,7 @@ sequenceDiagram
 - The graph shape is `START -> plan -> retrieve -> (search | generate) -> [tools -> generate] -> finalize -> END`. The planner and answer model both read prior text turns from the checkpointed messages; assistant history has citation markers stripped.
 - `thread_id` is the checkpointer key. `retry=true` removes the trailing user turn with `RemoveMessage` before re-running it.
 - `retrieve_events` and `web_search` are bound only on the generation node. They return `Command` updates that append evidence to the graph state and answer the tool call. `ToolNode` turns tool failures into `ToolMessage`s, and the graph recursion limit is 12.
-- The checkpoint saver is the memory boundary. The current deployment runs chat memory in process: at startup the API attempts an `AsyncPostgresSaver` when a checkpoint URL is configured, calls `setup()`, and falls back to `InMemorySaver` with a warning if initialization fails. Chat still works after a fallback, but memory does not survive a restart. `ChatRuntime` and `ChatEngine` accept any `BaseCheckpointSaver`, so durable memory can be enabled without changing the HTTP contract.
+- The checkpoint saver is the persistence boundary. `Settings.checkpoint_db_url` always builds a psycopg connection string (using `CHECKPOINT_DB_URL` if set, or `DB_*` with `ssl` mapped to `sslmode`). At startup, `_open_checkpointer()` in [`main.py`](../src/hermes_api/main.py) creates a health-checked `psycopg_pool.AsyncConnectionPool[AsyncConnection[DictRow]]` (`min_size=1`, `max_size=5`, `max_idle=240`, `prepare_threshold=0`, `check=AsyncConnectionPool.check_connection`), wraps it in `AsyncPostgresSaver(pool)`, and calls `await saver.setup()`—falling back to process-local `InMemorySaver` with a warning only if initialization fails. Pooling with connection health checks prevents stale idle Neon SSL disconnects from wedging subsequent chat turns.
 
 ### Scope Resolution & Retrieval
 
@@ -245,7 +245,7 @@ flowchart TD
     end
 
     subgraph CICD ["Automated CI/CD Pipeline (GitHub Actions)"]
-        Commit["Push to master"] --> Validate["nx affected (lint, typecheck, test)"]
+        Commit["Push to master"] --> Validate["CI Validate (npm run lint & npm test)"]
         Validate --> CD["cd-api.yml Workflow"]
         CD -->|"lightsailctl stream"| Registry["Lightsail Container Registry"]
         Registry -->|"Blue/Green Rollout"| Container
@@ -275,18 +275,10 @@ The production workload is hosted on the **Nano tier** (`0.25 vCPU`, `512 MB RAM
 
 ### Secret Isolation & Dynamic CI/CD Pipeline
 
-The deployment pipeline defined in [`.github/workflows/cd-api.yml`](../../../.github/workflows/cd-api.yml) separates build credentials from runtime configuration:
-- **Secret Source Precedence**: Runtime values are read from the `HERMES_API_PROD_ENV` repository secret when it is populated (a newline-delimited `KEY=VALUE` block). This is the current source of truth for database credentials (`DB_*`), AI keys (`LLM_*`, `EMBED_*`), chat settings, and Langfuse keys.
-- **Configuration Carry-Forward**: If `HERMES_API_PROD_ENV` is empty, the workflow calls `aws lightsail get-container-services` for `hermes-api` and reuses the active container environment, then checks deployment history as a fallback. This preserves a hand-managed Lightsail configuration without failing a deploy.
-- **No Repository Credentials**: The workflow itself contains no database or provider secrets; only AWS credentials, the region, and the runtime environment block are supplied through GitHub secrets.
-  ```bash
-  CURRENT_ENV=$(aws lightsail get-container-services \
-    --region ap-southeast-2 \
-    --service-name hermes-api \
-    --query 'containerServices[0].currentDeployment.containers.*.environment | [0]' \
-    --output json)
-  ```
-- **Direct Registry Streaming**: The workflow installs the official `lightsailctl` plugin, builds the image with `--target production`, and streams layers directly into Lightsail's private container registry before creating a new deployment revision.
+The deployment pipeline defined in [`.github/workflows/cd-api.yml`](../../../.github/workflows/cd-api.yml) builds and deploys to **Amazon Lightsail (`hermes-api`)** in `ap-southeast-2` while keeping sensitive credentials out of GitHub logs and plaintext env blobs:
+- **GitHub + AWS Secrets Manager Merge**: Non-secret configuration (`ENV`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `LLM_MODEL`, `LLM_MODEL_1`, `CHAT_ENABLED`, `CHAT_MODEL*`, `PLAN_MODEL*`, `CHAT_MODEL_KWARGS`, `PLAN_MODEL_KWARGS`, `LANGFUSE_HOST`, `LANGFUSE_MASK_CONTENT`) is injected from individual GitHub Secrets (`CFG_*`), optionally overlaid with `HERMES_API_PROD_ENV`, and merged with sensitive secrets retrieved from **AWS Secrets Manager (`prod/hermes/api`)** in `ap-southeast-2`. Every secret value fetched from Secrets Manager is masked via `::add-mask::`, and the workflow fails fast if Secrets Manager retrieval fails (only falling back to `aws lightsail get-container-services` / `get-container-service-deployments` if the assembled environment dict is empty).
+- **Suppressed Deployment Output**: `aws lightsail create-container-service-deployment` passes `--query 'containerService.{state:state,url:url,version:nextDeployment.version}'` so deployment container environment JSON is never printed to workflow logs.
+- **Direct Registry Streaming & Pre-Start Migration**: The workflow installs `lightsailctl`, builds [`Dockerfile`](../Dockerfile) (`--target production`), streams layers directly into Lightsail's container registry, and launches `alembic -c ../../libs/shared/hermes-db/alembic.ini upgrade head && uvicorn hermes_api.main:app --host 0.0.0.0 --port ${PORT:-8000}` (`API_PORT` defaults to `8000`).
 
 ### Neon PostgreSQL Integration (PgBouncer)
 
@@ -314,8 +306,8 @@ Custom Handler catches error -> constructs JSONResponse
 ```
 
 ### The Workaround (`_cors_headers`)
-Because error responses can bypass outer `CORSMiddleware` header decoration, custom handlers in [`core/errors.py`](../src/hermes_api/core/errors.py) explicitly call `_cors_headers(request)` to inject:
-- `Access-Control-Allow-Origin: *` (or matching client origin)
+Because error responses can bypass outer `CORSMiddleware` header decoration, custom handlers in [`core/errors.py`](../src/hermes_api/core/errors.py) explicitly call `_cors_headers(request)`. When the incoming request includes an `Origin` header, `_cors_headers` injects:
+- `Access-Control-Allow-Origin: <request Origin>`
 - `Access-Control-Allow-Credentials: true`
 - `Access-Control-Allow-Methods: *`
 - `Access-Control-Allow-Headers: *`
@@ -365,4 +357,4 @@ flowchart LR
    Chat calls reuse the same `LlmService` client. When `LANGFUSE_MASK_CONTENT=true` (default), a key-based `mask` function redacts `input`, `output`, `content`, `messages`, `prompt`, `answer`, `snippet`, and `web_query`, and an export-stage `mask_otel_spans` hook scrubs raw OTel attributes such as `langfuse.observation.input/output`, `gen_ai.prompt`, and `gen_ai.completion`. Model names and timings remain observable.
 
 5. **Guaranteed Flush on Lifespan Teardown**:
-   FastAPI's lifespan shutdown sequence invokes `AiService.client.close()` -> `LlmService.aclose()`, which executes `get_client().flush()`. This drains in-flight span batches before Uvicorn shuts down the worker process, guaranteeing telemetry integrity during deployments or container recycling. The chat runtime owns its own `HermesAi` instance; `ChatRuntime.aclose()` flushes chat traces during the same lifespan teardown.
+   FastAPI's lifespan shutdown sequence invokes `chat_runtime.aclose()` and `ai_service.aclose()`, delegating to [`HermesAi.aclose()`](../../../libs/shared/hermes-ai/src/hermes_ai/client.py) and `LlmService.aclose()`, which executes `get_client().flush()`. This drains in-flight span batches before Uvicorn shuts down the worker process, guaranteeing telemetry integrity during deployments or container recycling.

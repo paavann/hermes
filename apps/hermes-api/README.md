@@ -7,7 +7,7 @@
 [![Langfuse](https://img.shields.io/badge/Observability-Langfuse-EE5E2A?style=flat&logo=langfuse&logoColor=white)](https://langfuse.com)
 [![Hosting: Amazon Lightsail](https://img.shields.io/badge/Deploy-Amazon_Lightsail-FF9900?style=flat&logo=amazonaws&logoColor=white)](https://aws.amazon.com/lightsail/)
 
-`hermes-api` is the REST API, conversational RAG service, and on-demand historical causality synthesis engine for Project Hermes. Built with **FastAPI** and **Python 3.14+**, it acts as the read-optimized backend connecting PostGIS persistence to the React 19 WebGL frontend client (`apps/hermes`, `@hermes/map`, and `@hermes/chat`). In production, it runs as a single-worker container on an **Amazon Lightsail Container Service** (Nano tier).
+`hermes-api` is the REST API, conversational RAG service, and on-demand historical causality synthesis engine for Project Hermes. Built with **FastAPI** and **Python 3.14+**, it acts as the read-optimized backend connecting PostGIS persistence to the React 19 WebGL frontend client (`apps/hermes`, `@hermes/map`, and `@hermes/chat`). In production, it runs as a single-worker container on an **Amazon Lightsail Container Service** (`hermes-api`, Nano tier in `ap-southeast-2` / Sydney), with secrets injected from GitHub Secrets and AWS Secrets Manager (`prod/hermes/api`) and `alembic upgrade head` executed at container startup before Uvicorn boots.
 
 ---
 
@@ -20,7 +20,7 @@
 - **Grounded Geocoding**: The API never prompts LLMs for geographic coordinates. Historical and event locations are resolved strictly through [`GeocodingService`](../../libs/shared/hermes-ai/src/hermes_ai/services/geocoding.py) (OpenStreetMap Nominatim with negative caching).
 - **CORS Error Handling**: Custom exception handlers in [`core/errors.py`](src/hermes_api/core/errors.py) explicitly inject origin headers (`_cors_headers(request)`) to prevent Starlette's `ExceptionMiddleware` from masking internal errors behind opaque browser CORS failures.
 - **Graceful Degradation**: If LLM credentials are unconfigured, the server remains operational for spatial queries and gracefully returns `HTTP 503` from timeline synthesis and chat endpoints instead of crashing.
-- **Conversational RAG**: `POST /api/v1/chat` streams grounded answers over Server-Sent Events. Each request carries its message, `thread_id`, and optional explicit `scope` or live `context` (`ChatMapContext`); retrieval opens a short-lived database session that is closed before generation starts. Conversation memory is checkpointed per `thread_id` by LangGraph using `AsyncPostgresSaver` against `checkpoint_db_url` (falling back to process-local `InMemorySaver` if unavailable).
+- **Conversational RAG**: `POST /api/v1/chat` streams grounded answers over Server-Sent Events. Each request carries its message, `thread_id`, and optional explicit `scope` or live `context` (`ChatMapContext`); retrieval opens a short-lived database session that is closed before generation starts. Conversation memory is checkpointed per `thread_id` by LangGraph using `AsyncPostgresSaver` over a health-checked `psycopg_pool.AsyncConnectionPool` (`max_idle=240`, `prepare_threshold=0`, `check=check_connection`) against `checkpoint_db_url` (falling back to process-local `InMemorySaver` if unavailable).
 
 > [!NOTE]
 > For in-depth architectural sequence diagrams, state machine transitions, and design tradeoffs, see [apps/hermes-api/docs/architecture.md](docs/architecture.md).
@@ -88,7 +88,7 @@ curl -X POST "http://localhost:8000/api/v1/events/tl/3fa85f64-5717-4562-b3fc-2c9
 - `FAILED`: Upstream extraction or Wikipedia search failed.
 
 #### 6. Conversational Chat (`POST /api/v1/chat`)
-Streams a grounded answer about events in the requested map scope. Conversation memory is keyed by `thread_id` in a LangGraph checkpointer. At startup the lifespan initializes `AsyncPostgresSaver` against `CHECKPOINT_DB_URL` (calling `saver.setup()`), falling back to process-local `InMemorySaver` if PostgreSQL checkpoint setup fails. Send the same `thread_id` on every turn; the client starts a new thread when the user clears the conversation.
+Streams a grounded answer about events in the requested map scope. Conversation memory is keyed by `thread_id` in a LangGraph checkpointer. At startup the lifespan opens a health-checked `psycopg_pool.AsyncConnectionPool` (`min_size=1`, `max_size=5`, `max_idle=240`, `prepare_threshold=0`, `check=AsyncConnectionPool.check_connection`) around `AsyncPostgresSaver` against `CHECKPOINT_DB_URL` (defaulting to `DB_*` with `ssl` mapped to `sslmode`) and runs `saver.setup()`, falling back to process-local `InMemorySaver` if PostgreSQL checkpoint setup fails. Send the same `thread_id` on every turn; the client starts a new thread when the user clears the conversation.
 
 ```bash
 curl -N -X POST "http://localhost:8000/api/v1/chat" \
@@ -133,7 +133,7 @@ Set `CHAT_ENABLED=false` for an immediate functional rollback; the endpoint then
 
 ### Standard Error Envelope
 
-All API errors return a uniform schema matching `ErrorResponseSchema`:
+All API errors return a uniform JSON payload emitted by `core/errors.py` (modeled conceptually by `ErrorResponseSchema` in `schemas/errors.py`, which declares `message` while runtime JSON uses `err_msg`):
 
 ```json
 {
@@ -156,7 +156,7 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_ap
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `ENV` | `development` | Execution environment (`development`, `staging`, `production`). |
-| `API_PORT` | *Required* | HTTP port for the Uvicorn listener. |
+| `API_PORT` | `8000` | HTTP port for the Uvicorn listener. |
 | `API_BASE_PATH` | `/api/v1` | URL route prefix for all API endpoints. |
 | `DB_HOST` | `localhost` | PostgreSQL / Neon database host. |
 | `DB_PORT` | `5432` | PostgreSQL database port. |
@@ -215,7 +215,7 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_ap
   - `tl-extract`: Generated by `TlExtractor.extract`, recording Wikipedia prose extraction, milestone resolution, and causal relationship synthesis.
 - **Content Masking**: When `LANGFUSE_MASK_CONTENT=true` (default), `LlmService` redacts `input`, `output`, `content`, `messages`, `prompt`, `answer`, `snippet`, and `web_query` values with a key-based `mask` function and an export-stage `mask_otel_spans` hook, while preserving model names and timings. Chat prompts and answers inherit the same masking.
 - **Metadata Tagging**: All traces originating from the API are tagged with `["hermes-api", ENV]`, allowing seamless filtering between development and production traffic in the Langfuse dashboard.
-- **Graceful Shutdown**: On application shutdown (via `LlmService.aclose()`), the Langfuse client flushes all buffered events (`get_client().flush()`), preventing telemetry loss during container recycling.
+- **Graceful Shutdown**: On application shutdown, FastAPI lifespan calls `chat_runtime.aclose()` and `ai_service.aclose()` (`HermesAi.aclose()` -> `LlmService.aclose()`), flushing all buffered Langfuse events (`get_client().flush()`) before container exit.
 
 ---
 

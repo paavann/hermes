@@ -112,7 +112,7 @@ hermes/
    ```bash
    cp .env.example .env
    ```
-   Ensure your `.env` contains database settings, Clerk authentication keys (`apps/hermes/.env` holds Vite client `VITE_*` variables per `apps/hermes/vite.config.mts`), and your Mapbox public token. For LLM capabilities, configure `LLM_API` and `EMBED_API` in `apps/hermes-api/.env.local` (and `apps/hermes-worker/.env.local`); chat additionally reads `CHAT_*` and optional `TAVILY_API_KEY` settings. To enable Langfuse trace observability, add `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
+   Ensure your `.env` contains database settings, while app-specific variables live in [`apps/hermes/.env.example`](apps/hermes/.env.example) (`VITE_*` and Clerk keys), [`apps/hermes-api/.env.example`](apps/hermes-api/.env.example) (`LLM_*`, `CHAT_*`, `PLAN_*`, optional `TAVILY_API_KEY`), and [`apps/hermes-worker/.env.example`](apps/hermes-worker/.env.example) (`LLM_*`, `EMBED_*`, worker batch/budget tunables). To enable Langfuse trace observability, add `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
 
 4. **Start the local database**:
    ```bash
@@ -130,7 +130,7 @@ hermes/
    npx nx serve hermes-api
 
    # Terminal 2: Frontend client (http://localhost:4200)
-   npx nx dev hermes
+   npx nx dev @hermes/hermes
    ```
 
 7. **(Optional) Run the worker pipeline**:
@@ -158,7 +158,7 @@ npm run lint
 # Run all test suites (Vitest for frontend/libs, Pytest for backend/worker/libs)
 npm test
 
-# Run type checks
+# Run TypeScript type checks (frontend & JS/TS packages; Python projects do not define a typecheck target)
 npx nx affected -t typecheck --base=master
 ```
 

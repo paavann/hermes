@@ -27,16 +27,16 @@ The library is a browser-only rendering layer. It fetches from the REST API thro
 Hooks fetch only from the injected API config:
 
 - `useMapDataSync` queries `/api/{apiVer}/events/bbox` for the current viewport (5 s stale time).
-- `useMapRelationships` queries `/api/{apiVer}/events/relationships` for active viewport relationship edges (10 s stale time).
+- `useMapRelationships` queries `/api/{apiVer}/events/relationships` for active viewport relationship edges (5 s stale time).
 - `useEventDetails` queries `/api/{apiVer}/events/{id}` for full summary, articles, extracted actors, and connected relationships (60 s stale time).
-- `useThreadDetails` queries `/api/{apiVer}/threads/{threadId}` for narrative thread details and ordered member events (60 s stale time).
+- `useThreadDetails` queries `/api/{apiVer}/threads/{threadId}` for narrative thread details and ordered member events (30 s stale time).
 - `useTl` calls `POST /api/{apiVer}/events/tl/{id}`, polls every 3 s while `GENERATING`, and exposes `regenerate` with `force_refresh=true`.
 
 `MapView` requires a TanStack Query client and a `MapConfigProvider` ancestor. Because Mapbox needs browser globals, the SSR client must mount it behind a lazy boundary.
 
 ## Rendering Model
 
-- **Events & Clustering**: Events render from `events-source` via two cluster layers (`hermes-clusters`, `hermes-cluster-count`) and one unclustered pin layer (`hermes-unclustered-point`, accented with a cyan stroke when `relationship_count > 0`). Clicking a cluster opens `ClusterList` when pins coincide or zooms in smoothly; clicking a pin opens `EventPopup`.
+- **Events & Clustering**: Events render from `events-source` via two cluster layers (`hermes-clusters`, `hermes-cluster-count`) and one unclustered pin layer (`hermes-unclustered-point`, accented with a cyan stroke when `relationship_count > 0`). Clicking a cluster queries its leaves (`getClusterLeaves(clusterId, 200, 0)`): single-member leaves select and pan smoothly to the pin (`easeTo`), while multi-member clusters open `ClusterList`; clicking a pin opens `EventPopup`.
 - **Relationships & Actor Vectors**: `relationship-geojson.ts` builds great-circle arcs (with antimeridian splitting) and actor vector lines/anchors styled by `relationship-theme.ts` (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, dashed actor vectors), fed into `relationship-edges-source` (`hermes-relationship-arcs-glow`, `hermes-relationship-arcs`), `relationship-partners-source` (`hermes-relationship-partners`), `actor-vectors-source` (`hermes-actor-vectors`), and `actor-anchors-source` (`hermes-actor-anchors`). Toggleable from the `MapHud` connections control and automatically hidden in timeline mode.
 - **Citations & Timelines**: Chat citations render from `cited-events-source` (`hermes-cited-points`). `TlPanel` injects and removes `tl-edges-layer` / `tl-nodes-layer` on mount/unmount.
 - **Overlays**: `EventPopup` projects pin coordinates with `map.project()` via `requestAnimationFrame` (`PopupInsets` keeps clear of chat and story panels) and shows actors, connected events, thread links (`onThreadOpen`), and timeline launch. `StoryPanel` renders thread progression synchronized via URL `?thread=<id>`, `EventsLoader` signals background fetches, and `MapHud` provides the top/bottom tactical telemetry bars.

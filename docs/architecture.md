@@ -16,14 +16,14 @@ flowchart TD
         ClerkAuth["Clerk Authentication\nSession Management and JWT"]
     end
 
-    subgraph ApiLayer["API Serving Layer (Amazon Lightsail)"]
-        LightsailApi["FastAPI REST Service\napps/hermes-api (Nano Container)"]
+    subgraph ApiLayer["API Serving Layer (Amazon Lightsail • ap-southeast-2)"]
+        LightsailApi["FastAPI REST Service\napps/hermes-api (Nano Container • Port 8000)"]
     end
 
     subgraph BatchLayer["Autonomous Ingestion Layer (AWS ap-southeast-2)"]
-        EventBridge["Amazon EventBridge\n(ingest / build / maintain)"]
-        ECR["Amazon ECR\nhermes-worker:latest"]
-        Fargate["AWS ECS Fargate Task\n0.25 vCPU • 512 MB RAM • Ephemeral CLI"]
+        EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 15m / build-events 1h / maintain-events 1d)"]
+        ECR["Amazon ECR\nv1/hermes-worker (linux/arm64)"]
+        Fargate["AWS ECS Fargate (hermes-cluster / hermes-worker)\n0.25 vCPU • 0.5 GB RAM • Ephemeral CLI"]
         CloudWatch["Amazon CloudWatch Logs\n/ecs/hermes-worker"]
     end
 
@@ -88,29 +88,29 @@ flowchart TD
 ### A. Frontend Application (`apps/hermes`)
 - **Hosting Platform**: **Vercel** (`apps/hermes` deployed at [`hermes-eight-inky.vercel.app`](https://hermes-eight-inky.vercel.app)).
 - **Runtime**: Server-Side Rendering (SSR) running on the Vercel Node.js runtime via `@react-router/node`.
-- **Authentication**: **Clerk** integration via `@clerk/react-router`. Authentication is evaluated server-side in route loaders (`getAuth`) before rendering the document shell, preventing unauthenticated page flash.
+- **Authentication**: **Clerk** integration via `@clerk/react-router`. Root middleware (`clerkMiddleware`) and `rootAuthLoader` evaluate Clerk session state server-side in [`app/root.tsx`](../apps/hermes/app/root.tsx), `/auth/*` redirects signed-in users to `/map`, and `/map` inspects `userId` via `getAuth` (`{ userId: userId ?? null }`) without forcing a server-side redirect.
 - **Client Rendering**: Mapbox GL JS WebGL canvas runs strictly in client contexts behind dynamic lazy-load boundaries (`React.lazy` + `Suspense`), shielding browser globals (`window`, WebGL context) from Node.js SSR evaluation.
 - **Client Data Synchronization**: Communicates directly with `hermes-api` using `@tanstack/react-query` and `axios` to synchronize viewport bounding boxes (`/api/v1/events/bbox`).
 
 ### B. REST API Service (`apps/hermes-api`)
-- **Hosting Platform**: **Amazon Lightsail Container Services** (`hermes-api`, Nano tier).
-- **Runtime**: Python 3.14 + Uvicorn running FastAPI with a single worker.
+- **Hosting Platform**: **Amazon Lightsail Container Services** (`hermes-api`, Nano tier in `ap-southeast-2` / Sydney).
+- **Runtime & Boot**: Python 3.14 + Uvicorn running FastAPI with a single worker on `API_PORT` (default `8000`). The container startup command (`apps/hermes-api/Dockerfile`) runs `alembic upgrade head` before starting `uvicorn`.
 - **Read & Synthesis Contract**: The API service executes zero background jobs, schedulers, or ingestion loops. It serves read-optimized spatial/relationship queries and on-demand AI workloads:
   1. High-frequency spatial bounding-box and relationship queries (`GET /api/v1/events/bbox`, `GET /api/v1/events/relationships`), merge-aware event details (`GET /api/v1/events/{id}`), and narrative story threads (`GET /api/v1/threads/*`).
   2. On-demand causal timeline synthesis (`POST /api/v1/events/tl/{id}`) that discovers historical antecedents and generates causal DAGs.
   3. Conversational RAG (`POST /api/v1/chat`) streamed over Server-Sent Events, resolved to an event, viewport, or global scope.
-- **Checkpoint Memory & Guards**: Conversation memory is keyed per `thread_id` via LangGraph, preferring `AsyncPostgresSaver` at startup (`CHECKPOINT_DB_URL` or `DB_*`) and falling back to process-local `InMemorySaver` on failure. `ChatGuards` (rate limit, token budget, concurrency semaphore) are process-local.
+- **Checkpoint Memory & Guards**: Conversation memory is keyed per `thread_id` via LangGraph, using `AsyncPostgresSaver` backed by a health-checked `psycopg_pool.AsyncConnectionPool` (`min_size=1`, `max_size=5`, `max_idle=240`, `prepare_threshold=0`, `check=AsyncConnectionPool.check_connection`) to recover cleanly from Neon idle SSL disconnects (falling back to process-local `InMemorySaver` on failure). `ChatGuards` (rate limit, token budget, concurrency semaphore) are process-local.
 - **CORS Handling**: Handlers in [`core/errors.py`](../apps/hermes-api/src/hermes_api/core/errors.py) explicitly inject access headers (`_cors_headers(request)`) to prevent Starlette `ExceptionMiddleware` from masking application exceptions behind browser CORS errors.
 - **Graceful Degradation**: If external LLM API credentials are not provisioned, spatial and event retrieval endpoints remain operational, while timeline synthesis and chat return explicit `503` responses.
 
 ### C. Ingestion & Lifecycle Worker (`apps/hermes-worker`)
-- **Hosting Platform**: **AWS ECS Fargate** (Sydney region: `ap-southeast-2`).
-- **Compute Sizing**: `0.25 vCPU` and `512 MB RAM` running an ARM64 (AWS Graviton) Linux container image hosted in a private **Amazon ECR** repository.
-- **Scheduling**: **Amazon EventBridge** triggers one-shot executions via ECS `RunTask` across separate scheduled worker commands: `ingest-articles`, `build-events`, and `maintain-events`.
+- **Hosting Platform**: **AWS ECS Fargate** in **Sydney (`ap-southeast-2`)**, running Task Definition `hermes-worker` on ECS cluster `hermes-cluster` (`hermesWorkerExecutionRole`, egress-only security group `hermesworker-sg` with Auto-assign public IP enabled).
+- **Compute Sizing**: `0.25 vCPU` and `0.5 GB RAM` (`512 MB`) running a `linux/arm64` (AWS Graviton) container image hosted in the private **Amazon ECR** repository `v1/hermes-worker`. Sensitive credentials (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) are injected from **AWS Secrets Manager** (`prod/hermes/worker`).
+- **Scheduling & Task Tuning**: Three **Amazon EventBridge Scheduler** rules trigger ECS `RunTask` executions with JSON `containerOverrides` for `ingest-articles` (every 15 minutes), `build-events` (hourly), and `maintain-events` (daily). Production Task Definition Revision 2 (`hermes-worker:2`) configures `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` for NVIDIA NIM stability.
 - **Ephemeral Run-and-Die Execution Model**:
-  - The worker process spins up on demand, wraps database connections within [`db_lifespan()`](../apps/hermes-worker/src/hermes_worker/core/lifespan.py), and executes one command (`ingest-articles`, `build-events`, `maintain-events`, or `healthcheck`).
-  - Upon task completion, the container terminates cleanly (`sys.exit(0)` on success or `sys.exit(1)` on error). Fargate deallocates compute resources immediately, terminating billing charges.
-  - Telemetry and stdout/stderr logs stream to **Amazon CloudWatch Logs** under `/ecs/hermes-worker`.
+  - The container entrypoint (`apps/hermes-worker/Dockerfile`) runs `alembic upgrade head` before executing the worker command under [`db_lifespan()`](../apps/hermes-worker/src/hermes_worker/core/lifespan.py).
+  - [`advisory_lock()`](../apps/hermes-worker/src/hermes_worker/jobs/locks.py) handles closed idle Neon connections gracefully on `pg_advisory_unlock` so successful jobs do not exit with status `1`.
+  - Upon completion, the container flushes Langfuse telemetry, disposes pools, and exits (`0` or `1`); stdout/stderr stream to **Amazon CloudWatch Logs** under `/ecs/hermes-worker`.
 
 ### D. Persistence Layer (`libs/shared/hermes-db`)
 - **Hosting Platform**: **Neon Serverless PostgreSQL 16**.
@@ -156,7 +156,7 @@ All four scheduled commands plus standalone utilities (`audit-sources`, `reset-d
 - Claims use `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED) … RETURNING`, bounded by `ARTICLE_CLAIM_BATCH_SIZE` (`50`).
 - An abandoned `ANALYZING` claim older than `ARTICLE_CLAIM_STALE_MINUTES` (`30`) is requeued by `maintain-events`; exhausted attempts (`ARTICLE_MAX_ATTEMPTS = 3`) become `FAILED`.
 - There is no run-telemetry table. The execution record is the exit code, structured stage logs, and article claim fields (`claimed_at`, `claimed_by`, `attempt_count`, `last_error`).
-- Stages own their transaction boundaries. Domain services never commit; a crash before commit leaves the claim recoverable.
+- Stages own their transaction boundaries. Worker/event domain services flush without committing (with `GeocodeCacheService.save_geocode_result` on `ctx.geocode_session` and `EventTlService` in `hermes-api` as explicit commit exceptions); a stage crash before commit leaves the claim recoverable.
 
 ### 3.3 Bounded Work and Memory
 
@@ -219,7 +219,7 @@ sequenceDiagram
     UI->>Store: User pans/zooms map -> triggers onMoveEnd()
     Store->>Hook: Updates viewport bounds {north, south, east, west}
     Hook->>Api: GET /api/v1/events/bbox & /api/v1/events/relationships
-    Note over Hook: Debounced queries (staleTime: 5s events, 10s edges)
+    Note over Hook: Query caching (staleTime: 5s events, 5s relationships)
     Api->>DB: ST_Within(location, ST_MakeEnvelope(west, south, east, north, 4326))
     Note over DB: Evaluated in sub-10ms using spatial GiST index
     DB-->>Api: Projects ST_X(location) as lon, ST_Y(location) as lat
@@ -296,7 +296,7 @@ sequenceDiagram
     Engine-->>UI: status / token / sources / done
 ```
 
-- **Memory**: `ChatEngine` compiles a LangGraph `StateGraph` and checkpoints the `messages` channel per `thread_id`. At startup `hermes-api` connects `AsyncPostgresSaver` (`CHECKPOINT_DB_URL` or `DB_*`) and runs `setup()`, falling back cleanly to process-local `InMemorySaver` if PostgreSQL checkpoint setup fails.
+- **Memory**: `ChatEngine` compiles a LangGraph `StateGraph` and checkpoints the `messages` channel per `thread_id`. At startup `hermes-api` opens a health-checked `psycopg_pool.AsyncConnectionPool` (`min_size=1`, `max_size=5`, `max_idle=240`, `prepare_threshold=0`, `check=check_connection`) for `AsyncPostgresSaver` (`CHECKPOINT_DB_URL` or `DB_*`) and runs `setup()`, falling back cleanly to process-local `InMemorySaver` if PostgreSQL checkpoint setup fails.
 - **Retrieval**: `DbChatRetriever` opens a short-lived session, runs hybrid full-text + pgvector retrieval, and closes the session before generation. Tavily is consulted when local coverage is thin or stale; failures degrade to local-only answers.
 - **Guards**: Per-client rate limiting, a daily token budget, and a concurrency semaphore live in `ChatGuards`. They are process-local and reset on restart, matching the single-worker deployment.
 - **Citations**: The `sources` SSE event feeds `@hermes/chat` citation rendering and `useMapStore.citedEvents`. Closing the panel aborts an active stream, marks it `cancelled`, and keeps the client transcript; clearing the conversation generates a new `thread_id`.
@@ -309,7 +309,7 @@ The intelligence layer ([`hermes-ai`](../libs/shared/hermes-ai)) provides unifie
 
 | Capability | Primary Engine | Fallback Engine | Rationale |
 | :--- | :--- | :--- | :--- |
-| **Worker Pipeline & Timelines** | `LLM_MODEL` (`mistral/ministral-8b-latest`) + optional worker overrides (`LABEL_*`, `ADJUDICATE_*`, `DESCRIBE_*`, `RELATIONSHIP_*`, `THREAD_*`) | Optional `LLM_MODEL_1` (`nvidia_nim/openai/gpt-oss-20b`) | High-throughput structured JSON extraction with automatic failover on network timeouts or Pydantic `ValidationError`. |
+| **Worker Pipeline & Timelines** | `LLM_MODEL` (e.g. `mistral/ministral-8b-latest`) + optional worker overrides (`LABEL_*`, `ADJUDICATE_*`, `DESCRIBE_*`, `RELATIONSHIP_*`, `THREAD_*`) and `LLM_MODEL_KWARGS` | Optional `LLM_MODEL_1` (e.g. `nvidia_nim/openai/gpt-oss-20b`) | High-throughput structured JSON extraction with automatic failover on network timeouts or Pydantic `ValidationError` (supports `enable_thinking: false` kwargs for reasoning models). |
 | **Chat Answer & Planning** | `CHAT_MODEL` / `PLAN_MODEL` (defaults to `LLM_MODEL`, typically Mistral) | Optional `CHAT_MODEL_1` / `PLAN_MODEL_1` | History-aware retrieval planning, dynamic scope inference, and grounded streaming answer generation. |
 | **Vector Embeddings** | `EMBED_MODEL` (`nvidia_nim/nvidia/nemotron-3-embed-1b`) | Optional `EMBED_MODEL_1` | Produces 2048-dimensional dense semantic vectors optimized for retrieval and deduplication. |
 | **Geocoding** | OpenStreetMap Nominatim | Local Negative Cache | Token-bucket rate-limited (1 req/s) with a 120-second circuit breaker cooldown on persistent HTTP 429s. |
@@ -344,7 +344,7 @@ Hermes instruments LLM operations using the **Langfuse Python SDK v3** (`langfus
 | :--- | :--- | :--- |
 | **API Restart or Redeploy** | Process-local `ChatGuards` (rate/budget counters) reset; when PostgreSQL checkpointing falls back to `InMemorySaver`, server chat memory resets too. | `AsyncPostgresSaver` persists `thread_id` checkpoints when reachable; `@hermes/chat` keeps its transcript in `localStorage` and starts fresh threads cleanly. |
 | **Nominatim 429 Rate Limiting** | OpenStreetMap blocks excessive request volumes. | `NominatimResilienceManager` enforces a 1 req/s token bucket, in-flight request deduplication, exponential backoff with `Retry-After` parsing, and a 120-second circuit breaker. |
-| **LLM Provider Outage** | External inference API becomes unavailable or credentials expire. | `hermes-api` catches client initialization errors and returns `HTTP 503` for timeline synthesis while keeping spatial map queries fully operational. |
+| **LLM Provider Outage** | External inference API becomes unavailable or credentials expire. | `hermes-api` catches client initialization errors and returns `HTTP 503` for timeline synthesis and `/api/v1/chat` (`CHAT_UNAVAILABLE`) while keeping spatial map queries fully operational. |
 | **PgBouncer Transaction Pooling** | Prepared statement conflicts across pooled connections. | SQLAlchemy async engines instantiate with `connect_args={"statement_cache_size": 0}` across both API and Worker processes. |
 | **SSR WebGL Hydration Mismatch** | Mapbox GL attempts to access `window` or WebGL context on the Node.js server. | Map container is isolated behind `React.lazy` and dynamic imports inside `apps/hermes/app/routes/map.tsx`. |
 | **Langfuse Misconfiguration / Outage** | Telemetry endpoint unavailable or API keys omitted. | Tracing is opt-in and fully non-blocking. If credentials are missing or Langfuse is unreachable, LLM extraction and timeline synthesis continue with zero interruption. |
@@ -361,11 +361,11 @@ Continuous Integration and Continuous Deployment are automated via GitHub Action
   - **Deploy Fan-Out**: On a push to `master` only, the `deploy-worker`, `deploy-frontend`, and `deploy-api` jobs run in parallel after validation and call the reusable workflows below.
 - [`.github/workflows/cd-worker.yml`](../.github/workflows/cd-worker.yml):
   - **Triggers**: `workflow_call` from `ci-cd.yml` or manual dispatch.
-  - **Path Filters**: Runs only when changes touch `apps/hermes-worker/**`, `libs/shared/hermes-db/**`, `libs/shared/hermes-ai/**`, `pyproject.toml`, `uv.lock`, or the workflow itself.
-  - **Tasks**: Authenticates to AWS, logs into Amazon ECR, builds the production target of `apps/hermes-worker/Dockerfile` for `linux/arm64` via QEMU/Buildx, and pushes `:latest` plus `:<git-sha>` tags.
+  - **Path Filters**: Runs only when changes touch `apps/hermes-worker/**`, `libs/shared/hermes-db/**`, `libs/shared/hermes-ai/**`, `libs/shared/utils/py/**`, `pyproject.toml`, `uv.lock`, or the workflow itself.
+  - **Tasks**: Authenticates to AWS (`ap-southeast-2`), logs into private Amazon ECR (`v1/hermes-worker`), builds the production target of `apps/hermes-worker/Dockerfile` for `linux/arm64` via QEMU/Buildx, and pushes `:latest` plus `:<git-sha>` tags.
 - [`.github/workflows/cd-api.yml`](../.github/workflows/cd-api.yml):
   - **Path Filters**: `apps/hermes-api/**`, `libs/shared/hermes-db/**`, `libs/shared/hermes-ai/**`, `libs/shared/utils/py/**`, `pyproject.toml`, `uv.lock`, or the workflow itself.
-  - **Tasks**: Builds the production Docker target, streams the image to the Lightsail container service with `lightsailctl`, and deploys a new revision. Environment values come from the `HERMES_API_PROD_ENV` secret when present; otherwise the workflow carries forward the active Lightsail container environment.
+  - **Tasks**: Builds the production Docker target, streams the image to Lightsail `hermes-api` in `ap-southeast-2` with `lightsailctl`, builds `containers.json` by combining non-secret GitHub Secrets (`CFG_*`), optional `HERMES_API_PROD_ENV`, and sensitive keys fetched from AWS Secrets Manager (`prod/hermes/api`, masked via `::add-mask::`), and deploys with `--query 'containerService.{state:state,url:url,version:nextDeployment.version}'` to avoid printing environment values in CI logs.
 - [`.github/workflows/cd-frontend.yml`](../.github/workflows/cd-frontend.yml):
   - **Path Filters**: `apps/hermes/**`, `libs/shared/ui-components/**`, `libs/shared/util-types/**`, `libs/map/**`, `package.json`, `package-lock.json`, or the workflow itself.
   - **Tasks**: Injects the `HERMES_PROD_ENV` secret into `apps/hermes/.env.production`, runs `vercel build --prod`, and deploys the prebuilt artifact to Vercel.

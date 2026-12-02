@@ -2,8 +2,8 @@
 
 Workspace instructions for AI agents. All commands run from the monorepo root (`.`). Never `cd` into child directories.
 
-- **Apps**: `hermes` (React 19 SSR UI), `hermes-api` (FastAPI), `hermes-worker` (ingestion pipeline), `hermes-e2e` (Playwright)
-- **Libs**: `chat`, `map`, `shared/hermes-ai`, `shared/hermes-db`, `shared/ui-components`, `shared/util-types`, `shared/utils/py`, `shared/utils/ts`
+- **Apps**: `@hermes/hermes` (`apps/hermes`, React 19 SSR UI), `hermes-api` (`apps/hermes-api`, FastAPI), `hermes-worker` (`apps/hermes-worker`, ingestion pipeline), `@hermes/hermes-e2e` (`apps/hermes-e2e`, Playwright)
+- **Libs**: `@hermes/chat` (`libs/chat`), `@hermes/map` (`libs/map`), `hermes-ai` (`libs/shared/hermes-ai`), `hermes-db` (`libs/shared/hermes-db`), `@hermes/ui-components` (`libs/shared/ui-components`), `@hermes/util-types` (`libs/shared/util-types`), `utils-py` (`libs/shared/utils/py`), `utils-ts` (`libs/shared/utils/ts`)
 - **Tooling Scope**: Do NOT read, update, or generate files in `openspec/` or `graphify-out/` unless the user explicitly invokes an `/opsx-*` or `/graphify` workflow.
 
 ## 1. Commands
@@ -13,13 +13,13 @@ All commands run from the workspace root:
 | Task                      | Command                                                                             |
 | :------------------------ | :---------------------------------------------------------------------------------- |
 | **Install**               | `npm ci && uv sync`                                                                 |
-| **Dev (UI)**              | `npx nx dev hermes`                                                                 |
+| **Dev (UI)**              | `npx nx dev @hermes/hermes`                                                         |
 | **Dev (API)**             | `npx nx serve hermes-api`                                                           |
 | **Dev (DB)**              | `docker compose up -d hermes-db`                                                    |
 | **Create Migration**      | `npx nx run hermes-db:makemigrations -- -m "<msg>"`                                |
 | **Apply Migration**       | `npx nx run hermes-db:migrate`                                                      |
 | **Lint**                  | `npx nx lint <project>`                                                             |
-| **Typecheck**             | `npx nx typecheck <project>`                                                        |
+| **Typecheck**             | `npx nx typecheck <project>` *(TS/JS projects; Python projects omit `typecheck`)*   |
 | **Test (Suite)**          | `npx nx test <project>`                                                             |
 | **Test (Single TS File)** | `npx nx test <project> -- path/to/file.spec.ts`                                     |
 | **Test (Single TS Case)** | `npx nx test <project> -- -t "<test_name>"`                                         |
@@ -33,7 +33,7 @@ All commands run from the workspace root:
 
 - **Coordinates**: Derive coordinates exclusively via the geocoding pipeline in `libs/shared/hermes-ai` (cached, token-bucket rate-limited Nominatim client). Never accept LLM-generated coordinates; never call Nominatim directly (1 req/s policy).
 - **Database Schemas**: Apply all schema alterations through Alembic migrations only. Raw SQL DDL and `create_all()` are strictly prohibited.
-- **Contract Synchronization**: TypeScript response models in `libs/shared/util-types/src/lib/api-types.ts` are hand-mirrored from Pydantic schemas in `apps/hermes-api/src/hermes_api/schemas/events.py`. Update both together in the same task whenever contracts change.
+- **Contract Synchronization**: TypeScript response models in `libs/shared/util-types/src/lib/api-types.ts` are hand-mirrored from Pydantic schemas in `apps/hermes-api/src/hermes_api/schemas/` (`events.py`, `threads.py`, and `chat.py`). Update both together in the same task whenever contracts change.
 - **Library Configuration IoC**: Libraries under `libs/` (`hermes-ai`, `hermes-db`, `chat`, `map`, etc.) must never read `.env` files, `os.environ`, or `import.meta.env` directly at runtime. Consumer apps (`apps/hermes`, `apps/hermes-api`, `apps/hermes-worker`) load environment variables and inject configuration/clients into library entry points (standalone CLI tools like Alembic `migrations/env.py` are the sole exception).
 
 ## 3. Conventions
@@ -52,7 +52,7 @@ All commands run from the workspace root:
 
 ## 5. Boundaries & Environment
 
-- **Production & Secret Protection**: Never run scripts/migrations against production or read full `.env.*` files. Read variable names from `.env.example` or `apps/hermes-api/.env.example` only, and verify target DB with `grep '^DB_HOST=' .env` before destructive runs. Never commit secrets or manually edit lockfiles (`package-lock.json`, `uv.lock`).
+- **Production & Secret Protection**: Never run scripts/migrations against production or read full `.env.*` files. Read variable names from `.env.example`, `apps/hermes/.env.example`, `apps/hermes-api/.env.example`, or `apps/hermes-worker/.env.example` only, and verify target DB with `grep '^DB_HOST=' .env` before destructive runs. Never commit secrets or manually edit lockfiles (`package-lock.json`, `uv.lock`).
 - **Mandatory Approvals**: Obtain explicit user approval before:
   1. Adding, updating, or removing dependencies (`package.json`, `pyproject.toml`).
   2. Executing database migrations (`npx nx run hermes-db:migrate`).
@@ -60,13 +60,13 @@ All commands run from the workspace root:
 - **Verification**:
   - **Read-only questions** ("how does X work?", explanations, reviews): NEVER run tests, linters, typecheckers, or `nx` commands. Read only the target file(s) and answer directly.
   - **Single-project or small edits**: Run ONLY targeted single-file checks (e.g., `npx nx test <project> -- <test_file>`, plus `lint` or `typecheck` on `<project>` if needed). Do NOT run project-wide suites or `nx affected`.
-  - **Cross-package changes / pre-PR**: Run `CI=true npx nx affected -t lint typecheck test-ci --base=master` only when explicitly requested by the user.
+  - **Cross-package changes / pre-PR**: Run `CI=true npx nx affected -t lint typecheck test --base=master` (or `npm run lint && npm test` matching CI; JS/TS Vitest projects also define `test-ci`, while Python projects use `test`) only when explicitly requested by the user.
 
 ## 6. Domain Triggers (Code Modifications Only)
 
 Read the relevant guide **only when creating or modifying code** in that scope—skip for read-only questions:
 
-- **React UI or routes (`apps/hermes/`, `libs/chat/`, `libs/shared/ui-components/`)**: Read `apps/hermes/AGENTS.md` and `.agents/rules/react-standards.md`.
+- **React UI or routes (`apps/hermes/`, `libs/chat/`, `libs/shared/ui-components/`)**: Read `apps/hermes/AGENTS.md`, `.agents/rules/react-standards.md`, and `.agents/rules/ui-standards.md`.
 - **Mapbox GL layers, telemetry, or clustering (`libs/map/`)**: Read `libs/map/AGENTS.md`.
 - **REST endpoints or causality timelines (`apps/hermes-api/`)**: Read `apps/hermes-api/AGENTS.md`.
 - **RSS/GDELT ingestion, worker, or geocoding (`apps/hermes-worker/`, `libs/shared/hermes-ai/`)**: Read `apps/hermes-worker/AGENTS.md` and `libs/shared/hermes-ai/AGENTS.md`.

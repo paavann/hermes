@@ -19,7 +19,7 @@ Run commands from the workspace root using project `@hermes/map`. See root `AGEN
 - **Pure Rendering Sink**: The `mapboxgl.Map` instance is a pure rendering sink; never maintain internal map state that diverges from `useMapStore`. User map interactions dispatch directly into the store.
 - **GPU Canvas Rendering**: Render clustered nodes, unclustered pins, relationship arcs, and actor vectors directly via WebGL canvas layers (`circle`, `line`, and `symbol` layers in Mapbox). Never mount HTML DOM marker nodes (`new mapboxgl.Marker()`).
 - **Decoupled Configuration**: Supply credentials and endpoints via `<MapConfigProvider>`; never access `process.env` or `import.meta.env` directly within `libs/map`.
-- **Declarative Synchronization**: `useMapDataSync` and `useMapRelationships` observe the store's `viewport` and update map GeoJSON sources without cyclical re-renders. Active story thread selection (`threadId`) is controlled externally via props so it can synchronize with URL search parameters (`?thread=<id>`).
+- **Declarative Synchronization**: `useMapDataSync` and `useMapRelationships` fetch viewport events and relationship edges via TanStack Query; `MapView` effects synchronize those results into Mapbox GeoJSON sources without cyclical re-renders. Active story thread selection (`threadId`) is controlled externally via props so it can synchronize with URL search parameters (`?thread=<id>`).
 
 ## 3. Domain Triggers
 

@@ -15,21 +15,21 @@ The worker operates completely decoupled from [`apps/hermes-api`](../hermes-api)
 
 ## Operational Model
 
-In production, `hermes-worker` runs as an **ephemeral, serverless batch container** on **AWS ECS Fargate** and is invoked by **Amazon EventBridge** on separate schedules for article ingestion, event construction, and maintenance.
+In production (`ap-southeast-2` / Sydney), `hermes-worker` runs as an **ephemeral, serverless `linux/arm64` batch container** on **AWS ECS Fargate** (cluster `hermes-cluster`, Task Definition `hermes-worker`, `0.25 vCPU` / `0.5 GB RAM`) built from [`Dockerfile`](Dockerfile) and pushed to private **Amazon ECR** repository `v1/hermes-worker` via [`.github/workflows/cd-worker.yml`](../../.github/workflows/cd-worker.yml). Sensitive secrets (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) live in **AWS Secrets Manager (`prod/hermes/worker`)** and are injected via `hermesWorkerExecutionRole` inside egress-only security group `hermesworker-sg` (Auto-assign public IP: `ENABLED`). Three **Amazon EventBridge Scheduler** rules invoke ECS `RunTask` with JSON `containerOverrides` (`ingest-articles` every 15 minutes, `build-events` hourly, `maintain-events` daily), while Task Definition Revision 2 (`hermes-worker:2`) adds `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` for NVIDIA NIM stability.
 
 ```mermaid
 flowchart LR
-    EventBridge["Amazon EventBridge\n(ingest / build / maintain schedules)"] -->|"ecs:RunTask"| Fargate["AWS ECS Fargate Task\n0.25 vCPU • 512 MB RAM"]
-    Fargate --> Command["One worker command\n(ingest-articles / build-events / maintain-events / healthcheck)"]
-    Command --> NeonDB[("Neon PostgreSQL\n(PostGIS + pgvector)")]
-    Command -->|"exit 0 / 1"| Teardown["Clean shutdown & pool disposal"]
+    EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 15m / build-events 1h / maintain-events 1d)"] -->|"ecs:RunTask + containerOverrides"| Fargate["AWS ECS Fargate (hermes-cluster / hermes-worker)\n0.25 vCPU • 0.5 GB RAM • linux/arm64"]
+    Fargate --> PreStart["alembic upgrade head -> command"]
+    PreStart --> NeonDB[("Neon PostgreSQL\n(PostGIS + pgvector)")]
+    PreStart -->|"exit 0 / 1 + CloudWatch /ecs/hermes-worker"| Teardown["Telemetry flush & pool disposal"]
 ```
 
 ### Key Architectural Invariants
 
-- **12-Factor Run-and-Die Execution**: Contains zero internal loops, cron daemons, or long-lived background schedulers (e.g. Celery or APScheduler). The container boots on demand, executes one command, tears down database pools, and terminates cleanly (`sys.exit(0)` on success, `sys.exit(1)` on error).
-- **Connection Lifespan Management**: Every database-backed CLI handler executes within [`db_lifespan()`](src/hermes_worker/core/lifespan.py). On startup it binds connection pools via `init_db(settings.db_url)`; on teardown it invokes `close_db()`, ensuring all connections are disposed before exit. `audit-sources` is network-only and skips database initialization.
-- **Claim-Based Work Queue**: Articles transition through `NEW -> ANALYZING -> LABELED -> CLUSTERED`, with `FAILED` for exhausted retries. Claims use `UPDATE ... FOR UPDATE SKIP LOCKED` and are owned by the stage transaction.
+- **12-Factor Run-and-Die Execution**: Contains zero internal loops, cron daemons, or long-lived background schedulers (e.g. Celery or APScheduler). The container entrypoint runs `alembic upgrade head`, executes one command, flushes telemetry, disposes database pools, and terminates cleanly (`sys.exit(0)` on success, `sys.exit(1)` on error).
+- **Connection Lifespan & Resilient Locking**: Every database-backed CLI handler executes inside [`db_lifespan()`](src/hermes_worker/core/lifespan.py) (`init_db(settings.db_url)` -> `close_db()`). [`advisory_lock()`](src/hermes_worker/jobs/locks.py) catches `SQLAlchemyError` on `pg_advisory_unlock` so closed idle Neon connections do not force non-zero exits (session-level Postgres locks release on disconnect). `audit-sources` is network-only and skips database initialization.
+- **Claim-Based Work Queue**: Articles transition through `NEW -> ANALYZING -> LABELED -> CLUSTERED`, with `REJECTED` (`LABEL` / `GATE`) and `FAILED` (exhausted retries) as terminal states. Claims use `UPDATE ... FOR UPDATE SKIP LOCKED` and are owned by the stage transaction.
 - **Bounded Work**: Every stage works in bounded batches. Never accumulate all feeds, articles, or events in memory.
 - **Grounded Geocoding Shield**: Enforces OpenStreetMap Nominatim's 1 req/s usage policy via a token-bucket rate limiter. Results are cached in `geocode_cache`, with non-locatable terms permanently stored as negative cache entries (`latitude=NULL`, `longitude=NULL`).
 
@@ -58,7 +58,7 @@ All tasks can be executed via Nx targets or directly through `uv`:
 1. **Job Runtime**: `jobs/context.py`, `jobs/runner.py`, and `jobs/locks.py` provide the stage contract, per-run `MAX_LLM_CALLS_PER_RUN` budget, ordered stage execution, and PostgreSQL advisory locks (`ingest-articles`, `build-events`, `maintain-events`).
 2. **Article Claim Queue**: `jobs/queue.py` claims, marks, fails, and requeues articles with `UPDATE ... FOR UPDATE SKIP LOCKED`.
 3. **Ingestion & Transient Fetch**: `ingest-articles` syncs the 20-source catalog (`sources.json`), falls back to alternate/Google News feeds on failure, transiently fetches `FULL_TEXT` articles safely (SSRF validation, per-host concurrency, `robots.txt`), and falls back to `feed_summary` on paywalls or errors.
-4. **Labeling, Embeddings & Syndication Families**: `ANALYZE` extracts factual labels (`is_event`, `certainty`, impact/specificity, entities, locations), enforces deterministic reject gates, embeds accepted articles (`halfvec(2048)`), and groups wire reprints into `article_families`.
+4. **Labeling, Embeddings & Syndication Families**: `ANALYZE` extracts factual labels (`is_event`, `certainty`, impact/specificity, entities, locations), enforces deterministic reject gates (non-events and `missing_fact` at `LABEL`; editorial formats or low specificity at `GATE`), embeds accepted articles (`halfvec(2048)`), and groups wire reprints into `article_families`.
 5. **Clustering, Synthesis & Scoring**: `build-events` matches articles into incident `Event` clusters (hybrid vector + metadata scoring + gray-band LLM adjudication), synthesizes headlines/summaries/actors (`DESCRIBE`), geocodes locations and actor anchors via Nominatim, and recomputes deterministic `importance_score` (`score-v2`) and `SelectionTier` (`SCORE`).
 6. **Reconciliation, Relationships & Threads**: `RECONCILE` merges duplicate events non-destructively (`merged_into_id`), `RELATIONSHIP` discovers cross-event links (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`) and auto-merges high-confidence `SAME_INCIDENT` duplicates, and `THREAD` maintains persistent developing/topic story groups.
 7. **Lifecycle & Retention**: `maintain-events` requeues stale `ANALYZING` claims, runs `ACTIVE -> STALE (96h) -> ARCHIVED (240h)` and `ACTIVE -> DORMANT (7d) -> ENDED (30d)` transitions, reconciles aggregate counters, and enforces retention limits.
@@ -71,7 +71,7 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_wo
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `ENV` | `development` | Execution environment (`development`, `staging`, `production`). |
+| `APP` / `ENV` / `VERSION` | `"hermes-worker"` / `development` / `"1.0.0"` | Worker metadata and environment (`development`, `staging`, `production`). |
 | `DB_HOST` | `localhost` | PostgreSQL host endpoint. |
 | `DB_PORT` | `5432` | PostgreSQL port. |
 | `DB_USER` | `postgres` | Database username. |
@@ -91,13 +91,17 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_wo
 | `ARTICLE_MAX_AGE_HOURS` / `ARTICLE_FUTURE_SKEW_HOURS` | `72` / `2` | Ingest entry freshness window and future timestamp clamp. |
 | `SOURCE_FETCH_CONCURRENCY` | `5` | Maximum concurrent source fetches per ingest run. |
 | `ARTICLE_ANALYZE_BATCH_SIZE` / `ARTICLE_LABEL_BATCH_SIZE` | `50` / `5` | Article claim batch and LLM label sub-batch sizes. |
+| `ARTICLE_BODY_MIN_CHARS` | `300` | Minimum extracted full-text body length before falling back to `feed_summary`. |
+| `ARTICLE_FETCH_CONNECT_TIMEOUT_SECONDS` / `ARTICLE_FETCH_READ_TIMEOUT_SECONDS` / `ARTICLE_FETCH_MAX_BYTES` / `ARTICLE_FETCH_MAX_REDIRECTS` / `ARTICLE_FETCH_PER_HOST_CONCURRENCY` | `5.0` / `10.0` / `2000000` / `5` / `2` | SSRF-safe transient body fetch timeouts, payload cap, redirect limit, and per-host concurrency. |
 | `ARTICLE_FAMILY_WINDOW_DAYS` / `ARTICLE_FAMILY_MAX_CANDIDATES` | `7` / `300` | Syndication family candidate search window and cap. |
-| `EVENT_CLUSTER_BATCH_SIZE` / `EVENT_CLUSTER_WINDOW_DAYS` / `EVENT_CLUSTER_LLM_PAIRS_PER_RUN` | `100` / `7` / `25` | Event clustering batch size, candidate window, and adjudication pair budget. |
+| `EVENT_CLUSTER_BATCH_SIZE` / `EVENT_CLUSTER_WAVE_SIZE` / `EVENT_CLUSTER_WINDOW_DAYS` | `100` / `10` / `7` | Event clustering batch size, incremental wave size, and candidate lookback window. |
+| `EVENT_CLUSTER_ANN_LIMIT` / `EVENT_CLUSTER_COUNTRY_LIMIT` / `EVENT_CLUSTER_CANDIDATE_CAP` | `20` / `20` / `40` | ANN neighbor limit, same-country block limit, and total candidate cap per article. |
+| `EVENT_CLUSTER_ADJUDICATION_BATCH_SIZE` / `EVENT_CLUSTER_LLM_PAIRS_PER_RUN` | `10` / `25` | Clustering gray-band LLM batch size and per-run pair cap. |
 | `EVENT_DESCRIBE_BATCH_SIZE` / `EVENT_DESCRIBE_MAX_FAMILIES` | `5` / `8` | Event synthesis batch limit and independent family cap per prompt. |
 | `EVENT_SCORE_PAGE_SIZE` | `500` | Pagination batch size for deterministic scoring sweeps. |
 | `EVENT_RECONCILE_WINDOW_HOURS` / `EVENT_RECONCILE_LIMIT` / `EVENT_MERGE_LLM_PAIRS_PER_RUN` | `48` / `200` / `10` | Duplicate event reconciliation lookback, cap, and LLM pair budget. |
-| `RELATIONSHIP_EVENT_LIMIT` / `RELATIONSHIP_WINDOW_DAYS` / `RELATIONSHIP_LLM_PAIRS_PER_RUN` | `100` / `10` / `30` | Relationship discovery anchor cap, lookback window, and LLM pair budget (plus `RELATIONSHIP_MIN_EMBEDDING_SIM=0.62`, `RELATIONSHIP_MIN_CONFIDENCE=0.70`, `RELATIONSHIP_BATCH_SIZE=8`). |
-| `THREAD_EVENT_LIMIT` / `THREAD_CANDIDATE_LIMIT` / `THREAD_LLM_PAIRS_PER_RUN` | `200` / `100` / `25` | Unthreaded event batch, thread candidate cap, and LLM adjudication budget. |
+| `RELATIONSHIP_EVENT_LIMIT` / `RELATIONSHIP_WINDOW_DAYS` / `RELATIONSHIP_NEIGHBORS_PER_EVENT` / `RELATIONSHIP_LLM_PAIRS_PER_RUN` | `100` / `10` / `8` / `30` | Relationship discovery anchor cap, lookback window, ANN neighbor cap, and LLM pair budget (plus `RELATIONSHIP_MIN_EMBEDDING_SIM=0.62`, `RELATIONSHIP_MIN_CONFIDENCE=0.70`, `RELATIONSHIP_BATCH_SIZE=8`). |
+| `THREAD_EVENT_LIMIT` / `THREAD_CANDIDATE_LIMIT` / `THREAD_ADJUDICATION_BATCH_SIZE` / `THREAD_LLM_PAIRS_PER_RUN` / `THREAD_MIN_GROUP` | `200` / `100` / `10` / `25` / `2` | Unthreaded event batch, thread candidate cap, LLM batch size, adjudication budget, and minimum shared-entity group size. |
 | `MAX_LLM_CALLS_PER_RUN` | `120` | Hard per-run structured LLM call budget across stages. |
 | `LABEL_*` / `ADJUDICATE_*` / `DESCRIBE_*` / `THREAD_*` / `RELATIONSHIP_*` (`_MODEL`, `_API`, `_MODEL_KWARGS`) | `None` | Optional per-task route overrides; each falls back to `LLM_MODEL` / `LLM_API`. |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | `""` | Langfuse project credentials. When both are set, activates opt-in tracing. |
@@ -112,7 +116,7 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_wo
 - **Opt-in Activation**: Enabled automatically when both `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are provided. If omitted, jobs run normally without tracing overhead.
 - **Structured Completion**: LLM stages use `complete_json(...)` with schema repair and process-local `LlmUsage` accounting (calls, input/output tokens, repairs).
 - **Service & Environment Tags**: Traces are tagged with `["hermes-worker", ENV]` to isolate worker telemetry from API traffic and distinguish local runs from production.
-- **Critical Flush-on-Exit**: `JobContext.aclose()` calls `LlmService.aclose()` before process exit so buffered trace events are flushed on ephemeral Fargate teardown.
+- **Critical Flush-on-Exit**: Both `run_stages()` (`_run_sequence` finally block) and `JobContext.aclose()` call `JobContext.flush_telemetry()` -> `HermesAi.aclose()` -> `LlmService.aclose()` before process exit so buffered trace events are flushed on ephemeral Fargate teardown.
 
 ---
 

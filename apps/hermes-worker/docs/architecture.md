@@ -10,19 +10,28 @@ This document describes the worker's execution model, the complete staged ingest
 
 ```mermaid
 flowchart TB
-    EventBridge["Amazon EventBridge\n(ingest / build / maintain schedules)"] -->|"ecs:RunTask"| Fargate["ECS Fargate Task\n0.25 vCPU • 512 MB RAM"]
-    Fargate --> Lifespan["db_lifespan()\ninit_db -> close_db"]
+    EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 15m / build-events 1h / maintain-events 1d)"] -->|"ecs:RunTask + containerOverrides"| Fargate["ECS Fargate (hermes-cluster / hermes-worker)\n0.25 vCPU • 0.5 GB RAM • linux/arm64\nv1/hermes-worker (ECR) • prod/hermes/worker (Secrets)"]
+    Fargate --> PreStart["Dockerfile Entrypoint\nalembic upgrade head"]
+    PreStart --> Lifespan["db_lifespan()\ninit_db -> close_db"]
     Lifespan --> Command["One command\ningest-articles / build-events / maintain-events / healthcheck"]
     Command --> Neon[("Neon PostgreSQL\nPostGIS + pgvector")]
-    Command -->|"exit 0 / 1"| Teardown["Pool disposal\nContainer destroyed"]
+    Command -->|"exit 0 / 1 + CloudWatch /ecs/hermes-worker"| Teardown["Telemetry flush & pool disposal\nContainer destroyed"]
 ```
+
+### AWS Production Hosting (`ap-southeast-2` / Sydney)
+
+- **Registry & Image Builds**: [`.github/workflows/cd-worker.yml`](../../../.github/workflows/cd-worker.yml) builds `apps/hermes-worker/Dockerfile` (`--target production`, `linux/arm64`) and pushes `:latest` and `:<sha>` tags to private **Amazon ECR** repository `v1/hermes-worker`.
+- **ECS Cluster & Task Definition**: Runs on ECS cluster **`hermes-cluster`** using Fargate Task Definition **`hermes-worker`** (`0.25 vCPU`, `0.5 GB RAM`, `hermesWorkerExecutionRole` with `AmazonECSTaskExecutionRolePolicy` + `secretsmanager:GetSecretValue`, egress-only security group `hermesworker-sg` with Auto-assign public IP enabled). CloudWatch Logs stream to `/ecs/hermes-worker`.
+- **Secrets & Task Definition Tuning**: Sensitive credentials (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) live in **AWS Secrets Manager (`prod/hermes/worker`)**. Task Definition Revision 2 (`hermes-worker:2`) adds `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` to prevent NVIDIA NIM reasoning/timeout hangs.
+- **EventBridge Scheduler**: Three recurring EventBridge Scheduler rules target `hermes-cluster` / `hermes-worker` with JSON `containerOverrides`: `ingest-articles` (15 minutes), `build-events` (hourly), and `maintain-events` (daily).
+- **Resilient Postgres Advisory Locking**: In [`locks.py`](../src/hermes_worker/jobs/locks.py), `advisory_lock()` catches `SQLAlchemyError` around `pg_advisory_unlock(key)` in case an idle Neon connection closed cleanly mid-job, avoiding spurious exit code `1` failures (session locks release automatically when connections drop).
 
 ### Lifecycle of an Ephemeral Execution
 
-1. EventBridge invokes `ecs:RunTask` with one worker command.
-2. The container starts, loads typed settings through `pydantic-settings`, and calls `init_db(settings.db_url)` inside `db_lifespan()`.
-3. The command opens a `JobContext`, runs its ordered stages, and commits per stage.
-4. The context flushes LLM telemetry, disposes the engine pool, and the process exits with `0` on success or `1` on failure.
+1. EventBridge Scheduler invokes `ecs:RunTask` with one worker command override.
+2. The container entrypoint runs `alembic -c ../../libs/shared/hermes-db/alembic.ini upgrade head`, loads typed settings through `pydantic-settings`, and calls `init_db(settings.db_url)` inside `db_lifespan()`.
+3. The command opens a `JobContext`, acquires a Postgres advisory lock (for mutating commands), runs its ordered stages, and commits per stage.
+4. `run_stages()` and `JobContext.aclose()` flush Langfuse telemetry (`flush_telemetry()`), dispose the SQLAlchemy pool, and the process exits with `0` on success or `1` on failure.
 
 ### Architectural Rationale: Why Ephemeral Compute?
 
@@ -125,8 +134,8 @@ The labeler returns one structured object per article: `is_event`, `article_type
 
 Reject reasons are recorded on `articles.reject_stage` and `articles.reject_reason`:
 
-- non-event (`is_event = false`) rejects at `LABEL`;
-- missing fact, `ANALYSIS` / `FEATURE` / `LISTICLE` / `OPINION`, specificity below 3, or `POLICY_ACTION` specificity below 4 rejects at `GATE`.
+- non-event (`is_event = false`) or missing `fact` (`missing_fact`) rejects at `LABEL`;
+- `ANALYSIS` / `FEATURE` / `LISTICLE` / `OPINION`, specificity below 3, or `POLICY_ACTION` specificity below 4 rejects at `GATE`.
 
 **Families**
 
@@ -142,7 +151,7 @@ The embedding vector lives on `articles.embedding` as a deferred column alongsid
 
 ### 2.4 Grounded Geocoding Shield
 
-LLMs never generate coordinates. They return normalized location names, which `GeocodingService` resolves through OpenStreetMap Nominatim. Results are cached in `geocode_cache`; unresolvable names are stored as negative entries to prevent repeated outbound calls. The service is injected into the job context and shared across stages in one run.
+LLMs never generate coordinates. They return normalized location names, which `GeocodingService` resolves through OpenStreetMap Nominatim. Results are cached in `geocode_cache` via `GeocodeCacheService` (which commits immediately on `ctx.geocode_session` after upsert); unresolvable names are stored as negative entries to prevent repeated outbound calls. The service is injected into the job context and shared across stages in one run.
 
 ---
 
@@ -211,7 +220,7 @@ jobs/
   queue.py          ArticleQueue claim/mark/fail/requeue
   urls.py           URL canonicalization and ledger hash
   fingerprints.py   token normalization, SimHash, cosine similarity
-  fetch.py          SSRF-safe, robots-aware transient body fetcher
+  fetch.py          SSRF-safe, robots-aware transient body fetcher + Google News URL resolver (DotsSplashUi RPC)
   robots.py         per-run robots.txt cache
   labels.py         label payload, gate policy, text selection, hashes
   families.py       syndication-family matching
@@ -367,7 +376,7 @@ breaking override: age ≤ 2h AND article_type=BREAKING AND impact ≥ MAJOR
 - A new member on a `STALE` event reactivates it to `ACTIVE`.
 - `ARCHIVED` events are not clustering candidates.
 
-Timeline cache: `event_timelines.event_version` is compared to `events.version` before returning; a mismatch triggers regeneration.
+Timeline cache: `events.version` increments when material fields change during `DESCRIBE` or `RECONCILE`, and `EventMergeService.merge` sets `event_timelines.event_version = None` on merged victims (`hermes-api` `TlService` does not yet compare or populate `event_version` on cache reads; use `?force_refresh=true` to regenerate).
 
 ### 6.4 Story Threads (Phase 6)
 
@@ -464,7 +473,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 - **Opt-in**: Tracing activates only when both Langfuse keys are configured.
 - **Structured calls**: `complete_json` runs are traced through the shared `LlmService`; inputs and outputs are not captured for article content.
 - **Process tags**: Traces carry `["hermes-worker", ENV]` to separate local runs from production.
-- **Flush on exit**: `JobContext.aclose()` calls `LlmService.aclose()`, which flushes the Langfuse client before the container exits.
+- **Flush on exit**: Both `run_stages()` and `JobContext.aclose()` call `JobContext.flush_telemetry()` -> `HermesAi.aclose()` -> `LlmService.aclose()`, which flushes the Langfuse client before the container exits.
 
 ---
 
@@ -529,7 +538,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 
 1. Revert to the previous Docker image tag in ECS.
 2. Because all migrations through Phase 7 are additive (backward-compatible), no migration rollback is needed unless the Phase 9 cleanup migration has run.
-3. If Phase 9 cleanup has run (`trending_score` etc. columns dropped), restore the pre-cutover RDS snapshot; there is no non-destructive rollback path.
+3. If Phase 9 cleanup has run (`trending_score` etc. columns dropped), restore the pre-cutover Neon/PostgreSQL snapshot or branch; there is no non-destructive rollback path.
 4. Run `healthcheck` after revert to confirm schema compatibility.
 
 ---

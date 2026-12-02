@@ -5,10 +5,10 @@
 The design goal is strict encapsulation of all database concerns: consumer applications orchestrate pipelines and serve API requests without embedding SQL strings, PostGIS expressions, vector distance math, or schema knowledge.
 
 > **Companion reading:**
-> - [Workspace Instructions](file:///home/pavan/proj/hermes/hermes/AGENTS.md)
-> - [Worker Architecture](file:///home/pavan/proj/hermes/hermes/apps/hermes-worker/docs/architecture.md)
-> - [API Architecture](file:///home/pavan/proj/hermes/hermes/apps/hermes-api/docs/architecture.md)
-> - [Database Guidelines](file:///home/pavan/proj/hermes/hermes/libs/shared/hermes-db/AGENTS.md)
+> - [Workspace Instructions](../../../../AGENTS.md)
+> - [Worker Architecture](../../../../apps/hermes-worker/docs/architecture.md)
+> - [API Architecture](../../../../apps/hermes-api/docs/architecture.md)
+> - [Database Guidelines](../AGENTS.md)
 
 ---
 
@@ -43,7 +43,7 @@ The design goal is strict encapsulation of all database concerns: consumer appli
 
 1. **Unidirectional Dependency**: `hermes-db` never imports application code.
 2. **Inversion of Control (IoC) for Configuration**: Domain code never inspects `os.environ` or `.env` files. Consumers load environment variables and pass validated connection strings to `init_db(db_url)`. Standalone Alembic CLI is the sole exception (`migrations/env.py`).
-3. **Transaction Boundaries Belong to Callers**: Domain services (`EventScoringService`, `EventMergeService`, etc.) **never commit** transactions (`await session.commit()`). They flush state (`await session.flush()`) when generated IDs are required, leaving commit and rollback semantics to the orchestrating worker stage or API route.
+3. **Transaction Boundaries Belong to Callers (With Explicit Cache Exceptions)**: Ingestion, clustering, scoring, merging, relationship, thread, and maintenance domain services (`EventScoringService`, `EventMergeService`, etc.) **never commit** transactions (`await session.commit()`), calling `await session.flush()` when generated IDs are required so the orchestrating worker stage owns commit/rollback. The two explicit exceptions are `GeocodeCacheService.save_geocode_result` (`geocode.py`) and `EventTlService` (`tl.py`), which commit directly to persist lookup cache entries and timeline state transitions independently.
 4. **Statement Caching Disabled**: Every engine instance configures `connect_args={"statement_cache_size": 0}` to support transaction-mode connection poolers (e.g. PgBouncer on Neon Serverless).
 5. **Direct SQL Coordinate Projection**: Longitude and latitude are projected via `ST_X` and `ST_Y` in SQL expressions rather than serializing/deserializing WKB geometry objects on the client.
 6. **Alembic-Only Schema Evolution**: Schema mutations are executed strictly via Alembic revisions. Raw SQL DDL and `Base.metadata.create_all()` are strictly prohibited.
@@ -75,10 +75,19 @@ erDiagram
         string slug UK
         string url
         string feed_url
-        string provider
+        string fallback_feed_url
+        string feed_provider
+        string canonical_domain
+        boolean paywall
         string fetch_policy
+        string source_type
+        string credibility
         string origin_group
-        string credibility_tier
+        string country_code
+        string language
+        boolean is_active
+        int fetch_interval_minutes
+        int consecutive_failures
     }
 
     ARTICLES {
@@ -236,20 +245,26 @@ erDiagram
         uuid id PK
         uuid event_id FK
         string status
+        jsonb nodes
+        jsonb edges
+        string tl_summary
+        string wikipedia_title
+        int page_count
+        int node_count
         int event_version
-        jsonb key_events
-        jsonb context
+        string prompt_version
+        string model
         timestamp generated_at
     }
 
     GEOCODE_CACHE {
-        string query_hash PK
-        string query
+        uuid id PK
+        string location_name UK
+        float latitude
+        float longitude
         string display_name
-        geometry location
-        string country_code
-        float confidence
-        timestamp cached_at
+        timestamp created_at
+        timestamp updated_at
     }
 ```
 
@@ -306,7 +321,7 @@ NEW ──► ANALYZING ──► LABELED ──► CLUSTERED
 Dense semantic vectors are stored directly in `articles.embedding` as a deferred `HALFVEC(2048)` column:
 - **Index**: HNSW index using cosine distance:
   ```sql
-  CREATE INDEX idx_articles_embedding_hnsw
+  CREATE INDEX idx_articles_embedding
   ON articles USING hnsw (embedding halfvec_cosine_ops)
   WITH (m = 16, ef_construction = 64);
   ```
@@ -372,7 +387,7 @@ The `Event.member_hash` column holds a SHA-256 fingerprint of the event's curren
 
 Each event maintains an integer `version` counter:
 - **Controlled Invalidation**: `version` is incremented only when material user-facing attributes change (`ai_headline`, `ai_summary`, `location`, `category`). Minor score adjustments or non-material member joins do not bump `version`.
-- **Causality Cache Alignment**: `event_timelines.event_version` stores the event version for which the Wikipedia/LLM causality timeline was synthesized. When `events.version > event_timelines.event_version`, the API or worker detects that the timeline is stale.
+- **Causality Cache Alignment**: `EventMergeService.merge` clears `event_timelines.event_version = None` (and marks victim rows `FAILED`), while `event_timelines.event_version` exists as a provenance column for future staleness checks (`TlService` in `hermes-api` does not yet compare or populate `event_version` automatically; pass `?force_refresh=true` to bypass a `READY` cache entry).
 
 ### 5.5 Non-Destructive Event Merging (`merged_into_id`)
 
@@ -557,12 +572,12 @@ PostgreSQL enums require careful handling to avoid table locks or migration fail
 
 ### 11.1 Native PostgreSQL Enums (`native_enum=True`)
 
-Used for fixed, low-cardinality architectural states:
-- `eventstatus`: `ACTIVE`, `STALE`, `ARCHIVED`, `MERGED`
-- `eventscope`: `GLOBAL`, `COUNTRY`, `STATE`, `CITY`, `LOCAL`
-- `sourcetype`: `RSS`, `API`, `SCRAPE`, `GDELT`
-- `sourcefeedprovider`: `PUBLISHER`, `GOOGLE_NEWS`, `GDELT`
-- `sourcefetchpolicy`: `FULL_TEXT`, `SUMMARY_ONLY`
+Used for core structural states configured without `native_enum=False`:
+- `eventstatus` (`events.status`): `ACTIVE`, `STALE`, `ARCHIVED`, `MERGED`
+- `eventscope` (`events.scope`): `GLOBAL`, `COUNTRY`, `STATE`, `CITY`, `LOCAL`
+- `impactlevel` (`events.impact_level`): `CRITICAL`, `MAJOR`, `MODERATE`, `MINOR`
+- `sourcetype` (`sources.source_type`): `RSS`, `API`, `SCRAPE`, `GDELT`
+- `credibilitytier` (`sources.credibility`): `TIER_1`, `TIER_2`, `TIER_3`, `TIER_4`
 
 > [!NOTE]
 > Modifying native PostgreSQL enums requires `ALTER TYPE ... ADD VALUE`, which cannot execute inside a transactional Alembic migration block. Such migrations use autocommit blocks (`with op.get_context().autocommit_block():`).
@@ -570,23 +585,24 @@ Used for fixed, low-cardinality architectural states:
 ### 11.2 Check-Constrained Varchar Enums (`native_enum=False`)
 
 Used for evolving taxonomies and domain classifications:
-- `selection_tier`: `PRIMARY`, `FILLER`, `DROP`
-- `verification_status`: `CONFIRMED`, `CORROBORATED`, `SINGLE_SOURCE`, `CONFLICTING`, `UNVERIFIED`
-- `assignmentmethod`: `AUTO`, `LLM`, `MANUAL`
-- `clusterdecisionkind`: `SAME`, `DIFFERENT`, `UNSURE`
-- `threadkind`: `DEVELOPING`, `TOPIC`
-- `threadstatus`: `ACTIVE`, `DORMANT`, `ENDED`
-- `ingeststatus`: `NEW`, `NORMALIZED`, `ANALYZING`, `LABELED`, `CLUSTERED`, `REJECTED`, `FAILED`
-- `articletype`: `BREAKING`, `DEVELOPMENT`, `ANALYSIS`, `FEATURE`, `OPINION`, `LISTICLE`, `OTHER`
-- `eventform`: `INCIDENT`, `PLANNED_EVENT`, `POLICY_ACTION`, `STATEMENT`, `REPORT`, `MARKET_MOVE`, `OTHER`
-- `articlecertainty`: `CONFIRMED`, `REPORTED`, `ALLEGED`, `DISPUTED`
-- `articlecategory`: `CONFLICT`, `DISASTER`, `ECONOMY`, `POLITICS`, `TECHNOLOGY`, `SCIENCE`, `HEALTH`, `ENVIRONMENT`, `SPORTS`, `ENTERTAINMENT`, `OTHER`
-- `articlebodysource`: `FULL_TEXT`, `FEED_SUMMARY`
-- `rejectstage`: `LABEL`, `GATE`
-- `eventtlstatus`: `READY`, `GENERATING`, `FAILED`, `NO_CONTENT`
-- `impactlevel`: `CRITICAL`, `MAJOR`, `MODERATE`, `MINOR`
-- `credibilitytier`: `TIER_1`, `TIER_2`, `TIER_3`, `TIER_4`
-- `eventrelationshiptype`: `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`
+- `selectiontier` (`events.selection_tier`): `PRIMARY`, `FILLER`, `DROP`
+- `verificationstatus` (`events.verification_status`): `CONFIRMED`, `CORROBORATED`, `SINGLE_SOURCE`, `CONFLICTING`, `UNVERIFIED`
+- `assignmentmethod` (`articles.assignment_method`, `event_members.method`): `AUTO`, `LLM`, `MANUAL`
+- `clusterdecisionkind` (`cluster_decisions.decision`): `SAME`, `DIFFERENT`, `UNSURE`
+- `threadkind` (`threads.kind`): `DEVELOPING`, `TOPIC`
+- `threadstatus` (`threads.status`): `ACTIVE`, `DORMANT`, `ENDED`
+- `ingeststatus` (`articles.ingest_status`): `NEW`, `NORMALIZED`, `ANALYZING`, `LABELED`, `CLUSTERED`, `REJECTED`, `FAILED`
+- `articletype` (`article_labels.article_type`): `BREAKING`, `DEVELOPMENT`, `ANALYSIS`, `FEATURE`, `OPINION`, `LISTICLE`, `OTHER`
+- `articleeventform` (`article_labels.event_form`): `INCIDENT`, `PLANNED_EVENT`, `POLICY_ACTION`, `STATEMENT`, `REPORT`, `MARKET_MOVE`, `OTHER`
+- `articlecertainty` (`article_labels.certainty`): `CONFIRMED`, `REPORTED`, `ALLEGED`, `DISPUTED`
+- `articlecategory` (`article_labels.category`): `CONFLICT`, `DISASTER`, `ECONOMY`, `POLITICS`, `TECHNOLOGY`, `SCIENCE`, `HEALTH`, `ENVIRONMENT`, `SPORTS`, `ENTERTAINMENT`, `OTHER`
+- `articlelabelscope` (`article_labels.scope`): `GLOBAL`, `COUNTRY`, `STATE`, `CITY`, `LOCAL`
+- `articlebodysource` (`articles.body_source`): `FULL_TEXT`, `FEED_SUMMARY`
+- `articlerejectstage` (`articles.reject_stage`): `LABEL`, `GATE`
+- `eventtlstatus` (`event_timelines.status`): `READY`, `GENERATING`, `FAILED`, `NO_CONTENT`
+- `sourcefeedprovider` (`sources.feed_provider`): `PUBLISHER`, `GOOGLE_NEWS`, `GDELT`
+- `sourcefetchpolicy` (`sources.fetch_policy`): `FULL_TEXT`, `SUMMARY_ONLY`
+- `eventrelationshiptype` (`event_relationships.relationship_type`): `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`
 
 **Rationale**: Non-native enums are stored as standard `VARCHAR` columns with named `CHECK` constraints. Modifying values requires a standard `DROP CONSTRAINT` and `ADD CONSTRAINT` migration, which is fully transactional and requires zero table rewriting.
 
@@ -664,5 +680,5 @@ src/hermes_db/services/
    service = EventScoringService(session)
    await service.rescore(event_id, now=datetime.now(UTC))
    ```
-3. **No Hidden Commits**: Services never invoke `session.commit()`. If an operation requires a database-generated ID (such as creating an `ArticleFamily` or `Event`), the service calls `await session.flush()`.
+3. **No Hidden Commits (With Explicit Cache Exceptions)**: Core ingestion, clustering, scoring, merge, relationship, thread, and maintenance services never invoke `session.commit()`, calling `await session.flush()` when a database-generated ID is needed. Only `GeocodeCacheService.save_geocode_result` (`geocode.py`) and `EventTlService` (`tl.py`) commit directly so cache entries and timeline status transitions persist independently.
 4. **Read vs. Write Separation**: `EventService` in `event.py` is reserved exclusively for read-side queries, spatial projections, and API responses. Event mutations belong exclusively to `EventMembershipService`, `EventScoringService`, `EventMergeService`, `EventRelationshipService`, or `EventLifecycleService`.

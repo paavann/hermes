@@ -15,11 +15,10 @@ Isolating routing and configuration within the application shell prevents framew
 
 The application operates in Server-Side Rendering (SSR) mode via `react-router.config.ts`.
 
-### Authentication Guarding
-Authentication middleware (`clerkMiddleware`) and session loading (`rootAuthLoader`) execute during server rendering in `app/root.tsx`. Route loaders inspect user credentials via `getAuth` before serving protected pages:
-- `/map` checks `userId` server-side and redirects unauthenticated requests to `/auth`.
+### Authentication Evaluation
+Authentication middleware (`clerkMiddleware`) and session loading (`rootAuthLoader`) execute during server rendering in `app/root.tsx` (skipping `/__clerk/*` proxy traffic). Route loaders inspect user credentials via `getAuth`:
 - `/auth/*` redirects authenticated users with active sessions to `/map`.
-- Architectural intent: Evaluating credentials during server request handling prevents unauthenticated content flashing before client hydration (believed, not measured).
+- `/map` reads `userId` via `getAuth` and returns `{ userId: userId ?? null }` without enforcing an unauthenticated redirect, keeping live map exploration directly reachable from the landing page.
 
 ### Hydration Mechanics
 The server-rendered document delivers the document shell, metadata tags, and tactical fallback structures. Interactive clients hydrate on mount, establishing client-side event listeners and initiating data querying.
@@ -93,5 +92,5 @@ The `sources` event is converted by `citedEventsFromSources` into deduplicated p
 ## 8. Production Hosting & Network Topology
 
 - **Vercel Node.js SSR**: Deployed at `hermes-eight-inky.vercel.app`. Route loaders evaluate auth cookies and render initial document HTML on edge/server instances.
-- **Direct API Ingress**: Client-side queries issued via TanStack Query and `@hermes/chat` communicate directly with `hermes-api` hosted on an **Amazon Lightsail Container Service** (Nano tier) without intermediate proxy layers. CORS headers returned by the API ensure secure cross-origin communication; the chat stream uses SSE with buffering disabled at the proxy.
+- **Direct API Ingress**: Client-side queries issued via TanStack Query and `@hermes/chat` communicate directly with `hermes-api` hosted on an **Amazon Lightsail Container Service** (Nano tier in `ap-southeast-2`) without intermediate proxy layers. CORS headers returned by the API ensure secure cross-origin communication; the chat stream uses SSE with buffering disabled at the proxy.
 

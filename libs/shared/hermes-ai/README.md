@@ -14,7 +14,7 @@ The library is completely decoupled from database ORM models and persistence lay
 ## Core Capabilities
 
 1. **Multi-Model Routing & Schema Validation Failover**:
-   Built on LiteLLM's `Router`, managing primary (`mistral/ministral-8b-latest`) and fallback (`nvidia_nim/openai/gpt-oss-20b`) inference deployments. If model output fails Pydantic schema validation (`ValidationError`), `LlmService` automatically catches the error and retries the prompt against the fallback extractor.
+   Built on LiteLLM's `Router`, managing consumer-configured primary and fallback inference deployments (such as `mistral/ministral-8b-latest` and `nvidia_nim/openai/gpt-oss-20b`), with optional `model_kwargs` (for example disabling hidden reasoning via `enable_thinking: false`) and per-request timeouts. If model output fails Pydantic schema validation (`ValidationError`), `LlmService` automatically catches the error and retries the prompt against the fallback extractor.
 2. **Observability & Tracing via Langfuse**:
    Full trace observability powered by the **Langfuse Python SDK v3** (`langfuse>=3.0.0`). Extractor methods are decorated with `@observe(as_type="span", ...)` to record latencies, tokens, and execution states without collecting sensitive input/output text (`capture_input=False, capture_output=False`).
 3. **Grounded Geocoding Shield**:
@@ -129,7 +129,7 @@ async for event in engine.stream(
     ...
 ```
 
-The API wires `DbChatRetriever` to `hermes-db`'s `SearchService` and configures `AsyncPostgresSaver` at startup (with `InMemorySaver` fallback if PostgreSQL setup fails).
+The API wires `DbChatRetriever` to `hermes-db`'s `SearchService` and configures `AsyncPostgresSaver` over a health-checked `psycopg_pool.AsyncConnectionPool` at startup (with `InMemorySaver` fallback if PostgreSQL setup fails).
 
 ---
 

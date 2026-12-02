@@ -1,6 +1,6 @@
 ---
 trigger: glob
-description: Minimalistic tactical mission-control UI standards, cyan/bone/amber palette, Space Grotesk display type, GSAP/Tailwind motion, and HUD layout rules.
+description: Minimalistic tactical mission-control UI standards, cyan/bone/amber palette, JetBrains Mono typography, GSAP/Tailwind motion, and HUD layout rules.
 globs: '**/*.tsx, **/*.css'
 ---
 
@@ -27,8 +27,7 @@ globs: '**/*.tsx, **/*.css'
 
 ## 4. Typography & Data Formatting
 
-- **Display Face for Headlines**: Use `Space Grotesk` (`font-display`) for hero headlines, section titles, card titles, popups, and the brand wordmark. Tighten tracking (`tracking-[-0.03em]`) and leading (`leading-[0.98]`) on large display type.
-- **Monospace for UI & Data**: Enforce `JetBrains Mono` (`font-mono`) for all UI chrome, HUD readouts, labels, buttons, forms, metadata, and long-form chat/timeline prose.
+- **Default Typography (`JetBrains Mono`)**: Use `JetBrains Mono` (`font-display` / `font-mono` via `apps/hermes/styles.css`, with `Fira Code` and system monospace fallbacks) for hero headlines, section titles, card titles, popups, HUD readouts, labels, buttons, forms, metadata, and long-form chat/timeline prose. Tighten tracking (`tracking-[-0.03em]`) and leading (`leading-[0.98]`) on large display type.
 - **Headers & Labels**: Style all section headers, panel titles, and category badges in `UPPERCASE` with `tracking-wider` and `text-xs`.
 - **Numeric Alignment**: Apply `tabular-nums` to all coordinates, timestamps, counters, and confidence/decay metrics.
 

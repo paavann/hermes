@@ -24,7 +24,7 @@ The library never reads `.env` files or `os.environ`. Consumers validate configu
 | `EventRelationship` | `event_relationships` | Directed typed edges (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`) between distinct events with unordered-pair uniqueness. |
 | `ClusterDecision` | `cluster_decisions` | Pairwise LLM adjudication cache keyed by deterministic `pair_hash` across clustering, merges, threads, and relationships. |
 | `Thread` | `threads` | Persistent topic/developing story groupings with `halfvec(2048)` centroids, `importance`, and `ACTIVE`/`DORMANT`/`ENDED` status. |
-| `EventTl` | `event_timelines` | One-to-one historical causality DAG stored as JSONB `nodes`/`edges` with `event_version` staleness tracking. |
+| `EventTl` | `event_timelines` | One-to-one historical causality DAG stored as JSONB `nodes`/`edges`, `tl_summary`, and `event_version` column (cleared on merge victims; not yet validated at read time). |
 | `GeocodeCache` | `geocode_cache` | Normalized location-name cache; `NULL` coordinates act as a negative cache. |
 
 All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware UTC. `Event.articles`, `Event.memberships`, and `EventRelationship` relations use `lazy="raise"`; read paths must eager-load explicitly.
@@ -45,12 +45,12 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | `EventMergeService` (`event_merge.py`) | Non-destructive duplicate event merging, relationship repointing, timeline invalidation, and redirect chain resolution. |
 | `EventRelationshipService` (`event_relationship.py`) | Relationship candidate recall, upsert, unordered-pair cache checks, bbox edge projection, and event detail links. |
 | `EventScoringService` (`event_scoring.py`) | Deterministic `score-v2` `importance_score` formula, exponential decay, single-source cap, and hysteresis `SelectionTier` classification. |
-| `GeocodeCacheService` (`geocode.py`) | First-write-wins geocode cache with negative-cache semantics. |
+| `GeocodeCacheService` (`geocode.py`) | First-write-wins geocode cache with negative-cache semantics (commits directly on upsert). |
 | `MaintenanceService` (`maintenance.py`) | Count reconciliation, consistency drift reporting, stale-claim requeuing helpers, and retention purges. |
 | `SearchService` (`search.py`) | Hybrid lexical + semantic retrieval with RRF, scope filters, coverage classification, and context hydration for chat. |
 | `SourceService` (`source.py`) | Due-source selection, fetch health tracking, and `sources.json` catalog sync. |
 | `ThreadService` (`thread.py`) | Story thread CRUD, candidate scoring (`0.70` cosine + `0.30` entity Jaccard), importance recomputation, and `ACTIVE`/`DORMANT`/`ENDED` lifecycle. |
-| `EventTlService` (`tl.py`) | Timeline creation, status transitions, generated-graph persistence, and deletion. |
+| `EventTlService` (`tl.py`) | Timeline creation, status transitions, generated-graph persistence, and deletion (commits directly per state transition). |
 | `verification.py` (`compute_verification`) | Independent origin-group derivation and `VerificationStatus` classification. |
 
 ## Session Lifecycle
@@ -63,7 +63,7 @@ await init_db("postgresql+asyncpg://user:pass@host/hermes")
 await close_db()
 ```
 
-`init_db()` creates an `AsyncEngine` with `pool_pre_ping=True` and `statement_cache_size=0` (required for PgBouncer transaction pooling), probes connectivity, and syncs the source catalog. `get_db()` yields an `AsyncSession` and rolls back on exceptions.
+`init_db()` creates an `AsyncEngine` with `pool_pre_ping=True` and `statement_cache_size=0` (required for PgBouncer transaction pooling), binds `AsyncSessionLocal`, and verifies connectivity with `SELECT 1` (`SourceService.seed_sources` syncs `sources.json` during worker ingest). `get_db()` yields an `AsyncSession` and rolls back on exceptions.
 
 ## Migrations
 

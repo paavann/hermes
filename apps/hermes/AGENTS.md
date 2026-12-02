@@ -12,7 +12,7 @@ Run all commands from the workspace root using project `@hermes/hermes`. See roo
 
 ## 2. Invariants
 
-- **Server-Side Access Control**: Enforce route access control server-side in loaders using `getAuth` (Clerk). Never gate protected routes or sensitive data exclusively in client components.
+- **Server-Side Access Control**: Evaluate Clerk session state server-side in loaders using `getAuth` (e.g., `/auth/*` redirects signed-in users to `/map`, and `/map` resolves `userId` server-side as `{ userId: userId ?? null }`). Never gate protected routes or sensitive data exclusively in client components.
 - **Zero Border Radius & Design Tokens**: Never use `rounded-*` utility classes. Consume semantic tokens from `apps/hermes/styles.css` instead of hardcoding colors or typography.
 - **Clerk Proxy Route**: Keep Clerk proxy handling isolated in `app/routes/clerk-proxy.ts`; do not bypass or duplicate proxy configuration in individual route loaders.
 

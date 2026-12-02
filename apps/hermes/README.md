@@ -30,7 +30,7 @@ Routes are declared in [`app/routes.tsx`](app/routes.tsx) using the React Router
 | Route Path | Module | Access Level | Description |
 | :--- | :--- | :--- | :--- |
 | `/` | [`app/routes/landing.tsx`](app/routes/landing.tsx) | Public | Operational landing page introducing platform capabilities, problem statement, and launch entry points. |
-| `/map` | [`app/routes/map.tsx`](app/routes/map.tsx) | Protected | The primary tactical map interface. Hosts the WebGL Mapbox canvas, event clusters, detail popups, and the timeline lineage drawer. |
+| `/map` | [`app/routes/map.tsx`](app/routes/map.tsx) | Public (Auth-Aware) | The primary tactical map interface. Hosts the WebGL Mapbox canvas, event clusters, detail popups, story thread drawer, chat overlay, and timeline lineage viewer. |
 | `/auth/*` | [`app/routes/auth.tsx`](app/routes/auth.tsx) | Public / Flow | Multi-step authentication workflow (Email, OTP, Password, Setup, and SSO callbacks) powered by Clerk. |
 | `/privacy` | [`app/routes/privacy.tsx`](app/routes/privacy.tsx) | Public | Privacy policy and data-handling disclosures. |
 | `__clerk/*` | [`app/routes/clerk-proxy.ts`](app/routes/clerk-proxy.ts) | Proxy | Clerk proxy handler for same-origin authentication requests. |
@@ -41,10 +41,10 @@ Routes are declared in [`app/routes.tsx`](app/routes.tsx) using the React Router
 
 The application is configured with `ssr: true` in [`react-router.config.ts`](react-router.config.ts), executing within a Node.js server environment in production.
 
-### 1. Server-Side Access Control
-Authentication is verified server-side inside route loaders using Clerk's `getAuth` before rendering the document shell:
-- Requests to `/map` without an active session are redirected server-side to `/auth`, eliminating unauthenticated UI flashes.
-- Authenticated requests visiting `/auth` are automatically redirected to `/map`.
+### 1. Server-Side Auth Evaluation
+Root middleware (`clerkMiddleware`) and `rootAuthLoader` in [`app/root.tsx`](app/root.tsx) initialize Clerk server-side per request (`/__clerk/*` bypasses auth middleware cleanly to act as the frontend proxy):
+- `/auth/*` (`app/routes/auth.tsx`) inspects `getAuth` and redirects authenticated requests with active sessions to `/map`.
+- `/map` (`app/routes/map.tsx`) reads `getAuth` and returns `{ userId: userId ?? null }` cleanly without forcing an unauthenticated redirect, allowing immediate exploration from the landing page.
 
 ### 2. Client-Only WebGL & Chat Dynamic Boundary
 Mapbox GL JS requires browser globals (`window`, `document`, and WebGL contexts) that do not exist during Node.js server execution. To maintain SSR compatibility without hydration failures:
@@ -118,7 +118,7 @@ All commands are executed from the monorepo root:
 
 ```bash
 # Start the local development server (Vite on port 4200)
-npx nx dev hermes
+npx nx dev @hermes/hermes
 
 # Build the production application bundle
 npx nx build @hermes/hermes

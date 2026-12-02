@@ -33,6 +33,7 @@ jobs:
               - 'apps/hermes-worker/**'
               - 'libs/shared/hermes-db/**'
               - 'libs/shared/hermes-ai/**'
+              - 'libs/shared/utils/py/**'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/cd-worker.yml'

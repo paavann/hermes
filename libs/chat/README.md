@@ -7,10 +7,11 @@ citations, and exposes the HUD chat panel.
 
 The library never talks to a model provider directly; it posts to
 `POST /api/{apiVer}/chat` and consumes the stream. Server-side conversation
-memory is owned by the API: it uses `AsyncPostgresSaver` when configured/reachable
-and falls back to process-local `InMemorySaver` otherwise, so checkpoints reset
-if PostgreSQL checkpointing is unavailable during a server restart (while the
-client retains its `localStorage` transcript).
+memory is owned by the API: it uses `AsyncPostgresSaver` over a health-checked
+`psycopg_pool.AsyncConnectionPool` when reachable and falls back to process-local
+`InMemorySaver` otherwise, so checkpoints reset if PostgreSQL checkpointing is
+unavailable during a server restart (while the client retains its `localStorage`
+transcript).
 
 ## Composition
 
@@ -93,9 +94,10 @@ fields, arbitrary chunk boundaries, unknown event types, and a trailing frame
 without a blank line.
 
 Non-2xx responses are parsed as the API error envelope (`err_code`, `err_msg`,
-`details`). `ChatTransportError` exposes `status`, `code`, `retryAfter`, and
-`retryable`; `chatErrorFromTransport` maps unknown codes to `INTERNAL_ERROR`.
-A stream that ends without `done` or `error` is rejected as incomplete.
+`details`). `ChatTransportErr` (`name = 'ChatTransportError'`) exposes `status`,
+`code`, `retryAfter`, and `retryable`; `chatErrorFromTransport` maps unknown
+codes to `INTERNAL_ERROR`. A stream that ends without `done` or `error` is
+rejected as incomplete.
 
 ## Citations
 

@@ -10,6 +10,7 @@ Foundational asynchronous persistence library providing SQLAlchemy 2.0 models, P
 - **Statement Caching**: Always pass `connect_args={"statement_cache_size": 0}` to `create_async_engine` to maintain compatibility with PgBouncer transaction pooling in Neon Serverless.
 - **Direct Coordinate Projection**: Project coordinates via `ST_X` and `ST_Y` directly inside SQL queries rather than deserializing WKB geometry objects on the client.
 - **Migrations Only**: Every schema change goes through Alembic. Never use raw DDL or `Base.metadata.create_all()`; never edit an already-applied revision.
+- **Transaction Boundaries**: Core domain services never call `session.commit()`, using `await session.flush()` when generated IDs are needed; only cache/timeline persistence (`GeocodeCacheService.save_geocode_result` and `EventTlService`) commits directly.
 
 ## 2. Tunables
 
@@ -19,7 +20,7 @@ Foundational asynchronous persistence library providing SQLAlchemy 2.0 models, P
 - Event lifecycle: `DEFAULT_STALE_HOURS` and `DEFAULT_ARCHIVE_HOURS` in `libs/shared/hermes-db/src/hermes_db/services/event_lifecycle.py`
 - Thread lifecycle: `THREAD_DORMANT_DAYS`, `THREAD_ENDED_DAYS`, and `THREAD_IMPORTANCE_HALF_LIFE_HOURS` in `libs/shared/hermes-db/src/hermes_db/services/thread.py`
 - Merge policy: `EventMergeService` survivor rules in `libs/shared/hermes-db/src/hermes_db/services/event_merge.py`; pair thresholds live in `apps/hermes-worker/src/hermes_worker/jobs/pair_score.py`
-- Vector index parameters: `M` and `ef_construction` in `libs/shared/hermes-db/src/hermes_db/models/event.py`
+- Vector index parameters: `m` and `ef_construction` (`halfvec_cosine_ops`) in `libs/shared/hermes-db/src/hermes_db/models/event.py`, `libs/shared/hermes-db/src/hermes_db/models/article.py`, and `libs/shared/hermes-db/src/hermes_db/models/thread.py`
 
 ## 3. Domain Triggers (Code Modifications Only)
 
