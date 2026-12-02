@@ -99,7 +99,7 @@ hermes/
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/<your-username>/hermes.git
+   git clone https://github.com/paavann/hermes.git
    cd hermes
    ```
 
