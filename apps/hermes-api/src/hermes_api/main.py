@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from hermes_db import close_db, init_db
 from langgraph.checkpoint.memory import InMemorySaver
 from utils_py import setup_logging
@@ -61,23 +62,21 @@ async def _open_checkpointer(
 
         # pooled checkpointer with health checks so neon's idle ssl timeout
         # does not leave a dead singleton connection for the lifetime of the server.
-        pool: AsyncConnectionPool[AsyncConnection[DictRow]] = (
-            await stack.enter_async_context(
-                AsyncConnectionPool(
-                    conninfo=settings.checkpoint_db_url,
-                    connection_class=AsyncConnection[DictRow],
-                    min_size=1,
-                    max_size=5,
-                    max_idle=240,
-                    kwargs={
-                        "autocommit": True,
-                        "prepare_threshold": 0,
-                        "row_factory": dict_row,
-                    },
-                    check=AsyncConnectionPool[
-                        AsyncConnection[DictRow]
-                    ].check_connection,
-                )
+        pool: AsyncConnectionPool[
+            AsyncConnection[DictRow]
+        ] = await stack.enter_async_context(
+            AsyncConnectionPool(
+                conninfo=settings.checkpoint_db_url,
+                connection_class=AsyncConnection[DictRow],
+                min_size=0,
+                max_size=5,
+                max_idle=120,
+                kwargs={
+                    "autocommit": True,
+                    "prepare_threshold": 0,
+                    "row_factory": dict_row,
+                },
+                check=AsyncConnectionPool[AsyncConnection[DictRow]].check_connection,
             )
         )
         saver = AsyncPostgresSaver(pool)
@@ -130,6 +129,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 app.include_router(api_router, prefix=settings.API_BASE_PATH)
 

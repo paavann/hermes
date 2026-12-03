@@ -1,24 +1,29 @@
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from hermes_db.enums import EventScope, EventStatus
 from hermes_db.models.event import Event
 from hermes_db.services.event import EventService
 from hermes_db.services.event_relationship import (
     EventRelationshipService,
     EventRelationshipView,
-    MapRelationshipView,
 )
 from hermes_db.session import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_api.schemas.events import (
     ArticleResponse,
-    EventActorItem,
     EventDetailResponse,
     EventRelationshipItem,
     EventResponse,
     MapEventResponse,
     MapRelationshipEdgeResponse,
+    MapSnapshotResponse,
 )
+from hermes_api.services.event_projection import (
+    event_actors,
+    map_event_response,
+    relationship_edge_response,
+)
+from hermes_api.services.map_snapshot import MapSnapshotService, map_snapshot_cache
 
 
 router = APIRouter()
@@ -34,47 +39,27 @@ async def get_relationship_service(
     return EventRelationshipService(db)
 
 
-_VALID_ACTOR_KINDS = frozenset({"STATE", "ORGANIZATION", "PERSON", "GROUP"})
-_VALID_ACTOR_ROLES = frozenset({"ACTOR", "TARGET", "PARTICIPANT"})
+async def get_map_snapshot_service(
+    event_service: EventService = Depends(get_event_service),
+    relationship_service: EventRelationshipService = Depends(
+        get_relationship_service
+    ),
+) -> MapSnapshotService:
+    return MapSnapshotService(event_service, relationship_service)
 
 
-def _optional_float(value: object) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return None
+def _opaque_etag(value: str) -> str:
+    return value.removeprefix("W/")
 
 
-def _event_actors(raw_actors: object) -> list[EventActorItem]:
-    if not isinstance(raw_actors, (list, tuple)):
-        return []
-    items: list[EventActorItem] = []
-    for raw in raw_actors:
-        if not isinstance(raw, dict):
-            continue
-        name = raw.get("name")
-        kind = str(raw.get("kind") or "").upper()
-        role = str(raw.get("role") or "").upper()
-        if (
-            not isinstance(name, str)
-            or not name.strip()
-            or kind not in _VALID_ACTOR_KINDS
-            or role not in _VALID_ACTOR_ROLES
-        ):
-            continue
-        loc_name = raw.get("location_name")
-        cc = raw.get("country_code")
-        items.append(
-            EventActorItem(
-                name=name.strip(),
-                kind=kind,  # type: ignore[arg-type]
-                role=role,  # type: ignore[arg-type]
-                location_name=loc_name.strip() if isinstance(loc_name, str) and loc_name.strip() else None,
-                country_code=cc.upper() if isinstance(cc, str) and len(cc) == 2 else None,
-                latitude=_optional_float(raw.get("latitude")),
-                longitude=_optional_float(raw.get("longitude")),
-            )
-        )
-    return items
+def _etag_matches(header: str | None, etag: str) -> bool:
+    if not header:
+        return False
+    target = _opaque_etag(etag)
+    candidates = {
+        _opaque_etag(value.strip()) for value in header.split(",") if value.strip()
+    }
+    return "*" in candidates or target in candidates
 
 
 def _event_response(
@@ -98,7 +83,7 @@ def _event_response(
         family_count=event.family_count,
         independent_origin_count=event.independent_origin_count,
         relationship_count=relationship_count,
-        actors=_event_actors(getattr(event, "actors", None)),
+        actors=event_actors(getattr(event, "actors", None)),
         thread_id=event.thread_id,
         thread_name=thread_name,
         status=event.status,
@@ -124,31 +109,6 @@ def _relationship_item(rel: EventRelationshipView) -> EventRelationshipItem:
         related_longitude=rel.related_longitude,
         related_importance_score=rel.related_importance_score,
         related_event_time=rel.related_event_time,
-    )
-
-
-def _relationship_edge_response(
-    edge: MapRelationshipView,
-) -> MapRelationshipEdgeResponse:
-    return MapRelationshipEdgeResponse(
-        id=edge.id,
-        source_event_id=edge.source_event_id,
-        target_event_id=edge.target_event_id,
-        source_headline=edge.source_headline,
-        source_category=edge.source_category,
-        source_category_color=edge.source_category_color,
-        source_location_name=edge.source_location_name,
-        source_latitude=edge.source_latitude,
-        source_longitude=edge.source_longitude,
-        target_headline=edge.target_headline,
-        target_category=edge.target_category,
-        target_category_color=edge.target_category_color,
-        target_location_name=edge.target_location_name,
-        target_latitude=edge.target_latitude,
-        target_longitude=edge.target_longitude,
-        relationship_type=edge.relationship_type,
-        confidence=edge.confidence,
-        rationale=edge.rationale,
     )
 
 
@@ -188,29 +148,7 @@ async def get_events_by_bbox(
     )
     counts = await event_service.relationship_counts([row.Event.id for row in rows])
     return [
-        MapEventResponse(
-            id=row.Event.id,
-            ai_headline=row.Event.ai_headline,
-            category=row.Event.category,
-            category_color=row.Event.category_color,
-            location_name=row.Event.location_name,
-            latitude=row.latitude,
-            longitude=row.longitude,
-            importance_score=row.Event.importance_score,
-            verification_status=row.Event.verification_status,
-            selection_tier=row.Event.selection_tier,
-            impact_level=row.Event.impact_level,
-            scope=row.Event.scope,
-            event_time=row.Event.event_time,
-            article_count=row.Event.article_count,
-            source_count=row.Event.source_count,
-            family_count=row.Event.family_count,
-            independent_origin_count=row.Event.independent_origin_count,
-            relationship_count=counts.get(row.Event.id, 0),
-            actors=_event_actors(getattr(row.Event, "actors", None)),
-            thread_id=row.Event.thread_id,
-            thread_name=row.thread_name,
-        )
+        map_event_response(row, relationship_count=counts.get(row.Event.id, 0))
         for row in rows
     ]
 
@@ -243,7 +181,38 @@ async def get_relationships_by_bbox(
         event_ids,
         limit=limit,
     )
-    return [_relationship_edge_response(edge) for edge in edges]
+    return [relationship_edge_response(edge) for edge in edges]
+
+
+@router.get(
+    "/snapshot",
+    response_model=MapSnapshotResponse,
+    responses={304: {"description": "map snapshot is unchanged."}},
+)
+async def get_map_snapshot(
+    request: Request,
+    snapshot_service: MapSnapshotService = Depends(get_map_snapshot_service),
+) -> Response:
+    payload = await map_snapshot_cache.get_or_build(snapshot_service)
+    headers = {
+        "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
+        "ETag": payload.etag,
+        "Vary": "Accept-Encoding",
+    }
+    if _etag_matches(request.headers.get("if-none-match"), payload.etag):
+        return Response(status_code=304, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        headers["Content-Encoding"] = "gzip"
+        return Response(
+            content=payload.gzipped,
+            media_type="application/json",
+            headers=headers,
+        )
+    return Response(
+        content=payload.body,
+        media_type="application/json",
+        headers=headers,
+    )
 
 
 @router.get("/{event_id}", response_model=EventDetailResponse)

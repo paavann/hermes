@@ -135,6 +135,14 @@ class MapEventResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MapSnapshotResponse(BaseModel):
+    version: str
+    generated_at: datetime
+    events: list[MapEventResponse] = Field(default_factory=list)
+    relationships: list[MapRelationshipEdgeResponse] = Field(default_factory=list)
+    truncated: bool = False
+
+
 class TlNodeResponse(BaseModel):
     id: str
     date: str

@@ -22,34 +22,48 @@ This document details the architectural decisions, design tradeoffs, execution p
 
 ---
 
-## 2. Spatial Viewport Query Pipeline
+## 2. Spatial Query Pipeline
 
-The spatial bounding-box endpoint (`GET /api/v1/events/bbox`) handles high-frequency map viewport synchronization from `@hermes/map`.
+The world snapshot endpoint (`GET /api/v1/events/snapshot`) is the primary map data path. It returns all active, located events and the relationship edges between them in a single gzip-compressed payload. `@hermes/map` fetches it once per session and lets Mapbox cull/cluster locally, so panning generates no API traffic. The bounding-box endpoints (`GET /api/v1/events/bbox`, `GET /api/v1/events/relationships`) remain as viewport-scoped fallbacks.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Client as WebGL Client (@hermes/map)
     participant API as FastAPI (hermes-api)
+    participant Cache as MapSnapshotCache (in-process)
     participant Svc as EventService (hermes-db)
+    participant Rel as EventRelationshipService
     participant PostGIS as PostGIS (Neon PostgreSQL)
 
-    Client->>API: GET /api/v1/events/bbox?north=...&south=...&east=...&west=...
-    API->>Svc: get_events_by_bbox(north, south, east, west)
-    Note over Svc,PostGIS: ST_Within(Event.location, ST_MakeEnvelope(west, south, east, north, 4326))
-    Svc->>PostGIS: Execute spatial GiST index scan
-    Note over PostGIS: Direct projection: ST_X(location) as lon, ST_Y(location) as lat
-    PostGIS-->>Svc: Rows (Event fields + lon, lat)
-    Svc-->>API: List of Event + Coordinate tuples
-    API-->>Client: HTTP 200 list[MapEventResponse]
+    Client->>API: GET /api/v1/events/snapshot (If-None-Match: W/"...")
+    API->>Cache: get_or_build(snapshot_service)
+    alt cached payload is fresh (< 60 s)
+        Cache-->>API: pre-serialized body + gzip bytes + ETag
+    else cache miss or expired
+        Cache->>Svc: get_map_events(limit=5001)
+        Svc->>PostGIS: Active, located, non-merged, non-DROP events
+        Note over PostGIS: Direct projection: ST_X(location) as lon, ST_Y(location) as lat
+        PostGIS-->>Svc: Rows (Event fields + lon, lat + thread name)
+        Cache->>Rel: relationships_for_event_ids(ids, require_both=True)
+        Rel->>PostGIS: Edges whose endpoints are both in the snapshot
+        PostGIS-->>Rel: MapRelationshipView rows
+        Note over Cache: Derive relationship_count, serialize once, gzip
+    end
+    alt If-None-Match matches the current ETag
+        API-->>Client: HTTP 304 Not Modified
+    else payload is new
+        API-->>Client: HTTP 200 gzip JSON + ETag + Cache-Control
+    end
 ```
 
 ### Performance & Memory Mechanics
 
-1. **Sub-10ms Spatial Index Scan**: PostGIS executes an R-tree search over the spatial GiST index (`idx_events_location`), testing candidate geometries using `ST_Within(location, ST_MakeEnvelope(west, south, east, north, 4326))`.
+1. **Sub-10ms Spatial Index Scan (Fallback)**: When a client opts into viewport-scoped fetching, PostGIS executes an R-tree search over the spatial GiST index (`idx_events_location`), testing candidate geometries using `ST_Within(location, ST_MakeEnvelope(west, south, east, north, 4326))`.
 2. **Direct Coordinate Projection**: Rather than deserializing Well-Known Binary (WKB) geometry objects in Python, the query projects `ST_X(Event.location)` and `ST_Y(Event.location)` directly in SQL. This strips binary geometry deserialization overhead and transmits native floating-point coordinates directly to Pydantic serialization.
 3. **Filtered Read Set**: Viewport queries exclude merged events (`merged_into_id IS NULL`), `DROP`-tier events, and inactive statuses (`status = 'ACTIVE'`), keeping payloads bounded.
 4. **Viewport Actors & Relationship Links**: `GET /api/v1/events/bbox` and `GET /api/v1/events/` attach `relationship_count` per event via `EventService.relationship_counts` and extracted `actors` (`EventActorItem[]`). `GET /api/v1/events/relationships` (registered before `/{event_id}`) returns cross-event `MapRelationshipEdgeResponse` edges for events intersecting the bounding box (`limit` default `400`, max `1000`), and `GET /api/v1/events/{event_id}` follows `merged_into_id` redirect chains and includes `actors` and connected `EventRelationshipItem` links.
+5. **World Snapshot & HTTP Caching**: `GET /api/v1/events/snapshot` executes two SQL queries (active map events, then edges whose endpoints are both in that set), derives `relationship_count` from the edge list instead of a third query, and caps the payload at 5,000 events / 10,000 edges (`truncated` flags overflow). `MapSnapshotService` serializes and gzips the response once, caches the bytes in-process for 60 s, and serves it with `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`; matching `If-None-Match` requests return `304`. Global `GZipMiddleware` compresses the remaining JSON responses.
 
 ---
 
@@ -261,6 +275,7 @@ The production workload is hosted on the **Nano tier** (`0.25 vCPU`, `512 MB RAM
 - **Strict Memory Envelope**:
   - *Baseline Idle Footprint*: ~160 MB (Python 3.14 runtime, FastAPI, Pydantic-core, SQLAlchemy 2.0, `asyncpg`, GeoAlchemy2).
   - *Active Viewport Queries (`GET /events/bbox`)*: Transmits native coordinate projections with transient Pydantic validation (~185 MB total).
+  - *World Snapshot Cache (`GET /events/snapshot`)*: Holds the pre-serialized JSON (~0.6 MB) and gzip payload (~0.1 MB) per worker for 60 s, well within the baseline envelope.
   - *Peak Timeline Synthesis (`POST /events/tl/{id}`)*: Batch processing of 50 Wikipedia articles and causal DAG construction bursts memory to ~270 MB.
   - *Safety Buffer*: Leaves ~240 MB (47%) of unused RAM, guaranteeing stability against Linux Out-Of-Memory (`OOMKilled`) termination in an environment without host swap.
 

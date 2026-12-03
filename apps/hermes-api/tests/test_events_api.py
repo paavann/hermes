@@ -18,6 +18,7 @@ from hermes_db.services.event_relationship import (
 from hermes_db.session import get_db
 from hermes_api.main import app
 from hermes_api.schemas.events import TlResponse
+from hermes_api.services.map_snapshot import map_snapshot_cache
 
 
 def test_get_events_with_scope_parameter():
@@ -340,3 +341,164 @@ def test_get_relationships_by_bbox_empty_viewport():
             assert resp.json() == []
 
     app.dependency_overrides.clear()
+
+
+def _mock_map_row(
+    event_id: uuid.UUID, *, latitude: float, longitude: float
+) -> MagicMock:
+    row = MagicMock()
+    _mock_event_fields(row.Event, event_id=event_id)
+    row.latitude = latitude
+    row.longitude = longitude
+    row.thread_name = None
+    return row
+
+
+def _mock_map_edge(
+    source_id: uuid.UUID,
+    target_id: uuid.UUID,
+    edge_id: uuid.UUID,
+) -> MapRelationshipView:
+    return MapRelationshipView(
+        id=edge_id,
+        source_event_id=source_id,
+        target_event_id=target_id,
+        source_headline="Source headline",
+        source_category="CONFLICT",
+        source_category_color="#ffb454",
+        source_location_name="Source location",
+        source_latitude=34.79,
+        source_longitude=103.71,
+        target_headline="Target headline",
+        target_category="TECHNOLOGY",
+        target_category_color="#00f0ff",
+        target_location_name="Target location",
+        target_latitude=33.6946,
+        target_longitude=73.0646,
+        relationship_type=EventRelationshipType.REACTION,
+        confidence=0.91,
+        rationale="Shared actors across events.",
+    )
+
+
+def test_get_map_snapshot_success():
+    mock_session = AsyncMock()
+    app.dependency_overrides[get_db] = lambda: mock_session
+    map_snapshot_cache.clear()
+
+    source_id = uuid.uuid4()
+    target_id = uuid.uuid4()
+    edge_id = uuid.uuid4()
+    source_row = _mock_map_row(source_id, latitude=34.79, longitude=103.71)
+    target_row = _mock_map_row(target_id, latitude=33.6946, longitude=73.0646)
+    mock_edge = _mock_map_edge(source_id, target_id, edge_id)
+
+    with (
+        patch("hermes_api.main.init_db", new_callable=AsyncMock),
+        patch("hermes_api.main.close_db", new_callable=AsyncMock),
+        patch(
+            "hermes_api.api.v1.events.EventService.get_map_events",
+            new_callable=AsyncMock,
+        ) as mock_events,
+        patch(
+            "hermes_api.api.v1.events.EventRelationshipService.relationships_for_event_ids",
+            new_callable=AsyncMock,
+        ) as mock_edges,
+    ):
+        mock_events.return_value = [source_row, target_row]
+        mock_edges.return_value = [mock_edge]
+        with TestClient(app) as client:
+            resp = client.get(
+                "/api/v1/events/snapshot",
+                headers={"Accept-Encoding": "gzip"},
+            )
+
+    assert resp.status_code == 200
+    assert resp.headers["content-encoding"] == "gzip"
+    assert resp.headers["cache-control"] == (
+        "public, max-age=300, stale-while-revalidate=3600"
+    )
+    assert resp.headers["etag"].startswith('W/"')
+    data = resp.json()
+    assert data["truncated"] is False
+    assert data["version"]
+    assert data["generated_at"]
+    assert len(data["events"]) == 2
+    assert data["events"][0]["relationship_count"] == 1
+    assert data["events"][1]["relationship_count"] == 1
+    assert len(data["relationships"]) == 1
+    assert data["relationships"][0]["id"] == str(edge_id)
+    mock_events.assert_awaited_once_with(limit=5001)
+    mock_edges.assert_awaited_once_with(
+        [source_id, target_id],
+        limit=10001,
+        require_both=True,
+    )
+
+    app.dependency_overrides.clear()
+    map_snapshot_cache.clear()
+
+
+def test_get_map_snapshot_returns_not_modified():
+    mock_session = AsyncMock()
+    app.dependency_overrides[get_db] = lambda: mock_session
+    map_snapshot_cache.clear()
+
+    with (
+        patch("hermes_api.main.init_db", new_callable=AsyncMock),
+        patch("hermes_api.main.close_db", new_callable=AsyncMock),
+        patch(
+            "hermes_api.api.v1.events.EventService.get_map_events",
+            new_callable=AsyncMock,
+        ) as mock_events,
+    ):
+        mock_events.return_value = []
+        with TestClient(app) as client:
+            first = client.get(
+                "/api/v1/events/snapshot",
+                headers={"Accept-Encoding": "gzip"},
+            )
+            assert first.status_code == 200
+            etag = first.headers["etag"]
+            second = client.get(
+                "/api/v1/events/snapshot",
+                headers={
+                    "Accept-Encoding": "gzip",
+                    "If-None-Match": etag,
+                },
+            )
+
+    assert second.status_code == 304
+    assert second.headers["etag"] == etag
+    mock_events.assert_awaited_once_with(limit=5001)
+
+    app.dependency_overrides.clear()
+    map_snapshot_cache.clear()
+
+
+def test_get_map_snapshot_without_gzip():
+    mock_session = AsyncMock()
+    app.dependency_overrides[get_db] = lambda: mock_session
+    map_snapshot_cache.clear()
+
+    with (
+        patch("hermes_api.main.init_db", new_callable=AsyncMock),
+        patch("hermes_api.main.close_db", new_callable=AsyncMock),
+        patch(
+            "hermes_api.api.v1.events.EventService.get_map_events",
+            new_callable=AsyncMock,
+        ) as mock_events,
+    ):
+        mock_events.return_value = []
+        with TestClient(app) as client:
+            resp = client.get(
+                "/api/v1/events/snapshot",
+                headers={"Accept-Encoding": "identity"},
+            )
+
+    assert resp.status_code == 200
+    assert "content-encoding" not in resp.headers
+    assert resp.json()["events"] == []
+
+    app.dependency_overrides.clear()
+    map_snapshot_cache.clear()
