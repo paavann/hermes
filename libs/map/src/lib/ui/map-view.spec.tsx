@@ -3,21 +3,20 @@ import { act, render, screen } from '@testing-library/react';
 import type { FeatureCollection } from 'geojson';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MapEventResponse } from '@hermes/util-types';
+import type {
+  MapEventResponse,
+  MapRelationshipEdgeResponse,
+  MapSnapshotResponse,
+} from '@hermes/util-types';
 
 import { MapConfigProvider } from '../config-context';
 import type { MapConfig } from '../config-context';
-import { useMapDataSync } from '../hooks/datasync';
-import { useMapRelationships } from '../hooks/useMapRelationships';
+import { useMapSnapshot } from '../hooks/useMapSnapshot';
 import { useMapStore } from '../store/store';
 import { MapView } from './map-view';
 
-vi.mock('../hooks/datasync', () => ({
-  useMapDataSync: vi.fn(),
-}));
-
-vi.mock('../hooks/useMapRelationships', () => ({
-  useMapRelationships: vi.fn(),
+vi.mock('../hooks/useMapSnapshot', () => ({
+  useMapSnapshot: vi.fn(),
 }));
 
 vi.mock('../hooks/eventDetails', () => ({
@@ -200,8 +199,20 @@ const EVENTS: MapEventResponse[] = [
   },
 ];
 
-const useMapDataSyncMock = vi.mocked(useMapDataSync);
-const useMapRelationshipsMock = vi.mocked(useMapRelationships);
+const useMapSnapshotMock = vi.mocked(useMapSnapshot);
+
+function makeSnapshot(
+  events: MapEventResponse[],
+  relationships: MapRelationshipEdgeResponse[] = [],
+): MapSnapshotResponse {
+  return {
+    version: 'test-version',
+    generated_at: '2026-12-02T00:00:00Z',
+    events,
+    relationships,
+    truncated: false,
+  };
+}
 
 function renderMapView(): ReturnType<typeof render> {
   const client = new QueryClient({
@@ -229,14 +240,10 @@ describe('MapView', () => {
   beforeEach(() => {
     mapbox.instances.length = 0;
     mapbox.module.accessToken = '';
-    useMapDataSyncMock.mockReturnValue({
-      data: EVENTS,
-      isFetching: false,
-    } as unknown as ReturnType<typeof useMapDataSync>);
-    useMapRelationshipsMock.mockReturnValue({
-      data: [],
-      isFetching: false,
-    } as unknown as ReturnType<typeof useMapRelationships>);
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(EVENTS),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
     useMapStore.setState({
       viewport: null,
       selectedEventId: null,
@@ -375,10 +382,10 @@ describe('MapView', () => {
   });
 
   it('shows the sync loader while fetching and swaps to the timeline panel', () => {
-    useMapDataSyncMock.mockReturnValue({
-      data: EVENTS,
-      isFetching: true,
-    } as unknown as ReturnType<typeof useMapDataSync>);
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(EVENTS),
+      isLoading: true,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
 
     renderMapView();
     emit('load');
@@ -431,8 +438,8 @@ describe('MapView', () => {
   });
 
   it('highlights ego-network arcs while preserving persistent type colors and dims unrelated arcs', () => {
-    useMapRelationshipsMock.mockReturnValue({
-      data: [
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(EVENTS, [
         {
           id: 'edge-1',
           source_event_id: 'event-a',
@@ -453,9 +460,9 @@ describe('MapView', () => {
           confidence: 0.9,
           rationale: 'Causal link',
         },
-      ],
-      isFetching: false,
-    } as unknown as ReturnType<typeof useMapRelationships>);
+      ]),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
 
     renderMapView();
     emit('load');

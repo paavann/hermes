@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { useMapStore } from '../store/store';
-import { useMapDataSync } from '../hooks/datasync';
-import { useMapRelationships } from '../hooks/useMapRelationships';
+import { useMapSnapshot } from '../hooks/useMapSnapshot';
 import { CornerReticle } from '@hermes/ui-components';
 
 import { ClusterList } from './components/ClusterList';
@@ -17,7 +16,10 @@ import { createCitedGeoJson } from './cited-geojson';
 import { buildActorGeoJson, buildRelationshipGeoJson } from './relationship-geojson';
 import { ACTOR_VECTOR_COLOR, RELATIONSHIP_COLORS } from './relationship-theme';
 import type { FeatureCollection } from 'geojson';
-import type { MapEventResponse } from '@hermes/util-types';
+import type {
+  MapEventResponse,
+  MapRelationshipEdgeResponse,
+} from '@hermes/util-types';
 import { useMapConfig } from '../config-context';
 
 export interface MapViewProps {
@@ -25,6 +27,9 @@ export interface MapViewProps {
   readonly onThreadChange?: (threadId: string | null) => void;
   readonly popupInsets?: PopupInsets;
 }
+
+const EMPTY_EVENTS: MapEventResponse[] = [];
+const EMPTY_RELATIONSHIPS: MapRelationshipEdgeResponse[] = [];
 
 const createGeoJson = (events: MapEventResponse[]): FeatureCollection => ({
   type: 'FeatureCollection',
@@ -59,8 +64,9 @@ export function MapView({
     null,
   );
   const setViewport = useMapStore((state) => state.setViewport);
-  const { data: events, isFetching } = useMapDataSync();
-  const { data: relationships } = useMapRelationships();
+  const { data: snapshot, isLoading } = useMapSnapshot();
+  const events = snapshot?.events ?? EMPTY_EVENTS;
+  const relationships = snapshot?.relationships ?? EMPTY_RELATIONSHIPS;
   const setSelectedId = useMapStore((s) => s.setSelectedEventId);
 
   const selectedEventId = useMapStore((s) => s.selectedEventId);
@@ -670,7 +676,7 @@ export function MapView({
         size="sm"
       />
 
-      <MapHud events={events ?? []} isFetching={isFetching} />
+      <MapHud events={events} isFetching={isLoading} />
 
       {isMapReady && !isTimelineMode && (
         <EventPopup
@@ -708,7 +714,7 @@ export function MapView({
       )}
       {isMapReady && isTimelineMode && <TlPanel map={map.current} />}
 
-      {isFetching && !isTimelineMode && <EventsLoader />}
+      {isLoading && !isTimelineMode && <EventsLoader />}
     </>
   );
 }

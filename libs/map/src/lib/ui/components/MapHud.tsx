@@ -3,11 +3,37 @@ import { useEffect, useState } from 'react';
 import type { MapEventResponse } from '@hermes/util-types';
 
 import { useMapStore } from '../../store/store';
+import type { BoundingBox } from '../../store/store';
 import { RELATIONSHIP_LEGEND_ITEMS } from '../relationship-theme';
 
 export interface MapHudProps {
   readonly events: readonly MapEventResponse[];
   readonly isFetching: boolean;
+}
+
+function longitudeInRange(
+  longitude: number,
+  west: number,
+  east: number,
+): boolean {
+  if (east - west >= 360) return true;
+  const normalizedWest = (((west + 180) % 360) + 360) % 360 - 180;
+  const normalizedEast = (((east + 180) % 360) + 360) % 360 - 180;
+  if (normalizedWest <= normalizedEast) {
+    return longitude >= normalizedWest && longitude <= normalizedEast;
+  }
+  return longitude >= normalizedWest || longitude <= normalizedEast;
+}
+
+function isInViewport(
+  event: MapEventResponse,
+  viewport: BoundingBox | null,
+): boolean {
+  if (viewport === null) return true;
+  if (event.latitude > viewport.north || event.latitude < viewport.south) {
+    return false;
+  }
+  return longitudeInRange(event.longitude, viewport.west, viewport.east);
 }
 
 function formatDegrees(
@@ -55,8 +81,14 @@ export function MapHud({ events, isFetching }: MapHudProps): React.JSX.Element {
   const centerLng =
     centerLon !== null && centerLon > 180 ? centerLon - 360 : centerLon;
 
+  const visibleEvents = events.filter((event) =>
+    isInViewport(event, viewport),
+  );
+
   const categories = Array.from(
-    new Map(events.map((event) => [event.category, event.category_color])),
+    new Map(
+      visibleEvents.map((event) => [event.category, event.category_color]),
+    ),
   ).slice(0, 4);
 
   return (
@@ -96,7 +128,7 @@ export function MapHud({ events, isFetching }: MapHudProps): React.JSX.Element {
           <span className="flex items-center gap-1.5">
             <span className="text-slate-muted/35">EVENTS</span>
             <span className="tabular-nums text-neon-blue">
-              {String(events.length).padStart(3, '0')}
+              {String(visibleEvents.length).padStart(3, '0')}
             </span>
           </span>
           {/* <span className="flex items-center gap-1.5">

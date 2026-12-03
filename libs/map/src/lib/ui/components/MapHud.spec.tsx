@@ -10,6 +10,8 @@ function makeEvent(
   id: string,
   category: string,
   color: string,
+  latitude = 0,
+  longitude = 0,
 ): MapEventResponse {
   return {
     id,
@@ -17,8 +19,8 @@ function makeEvent(
     category,
     category_color: color,
     location_name: null,
-    latitude: 0,
-    longitude: 0,
+    latitude,
+    longitude,
     importance_score: 50,
     verification_status: 'CORROBORATED',
     selection_tier: 'FILLER',
@@ -63,13 +65,29 @@ describe('MapHud', () => {
     useMapStore.setState({
       viewport: { north: 50, south: 30, east: 200, west: 170 },
     });
-    const events = [makeEvent('a', 'ENVIRONMENT', '#22c55e')];
+    const events = [makeEvent('a', 'ENVIRONMENT', '#22c55e', 40, 175)];
 
     render(<MapHud events={events} isFetching={false} />);
 
     expect(screen.getByText('40.00°N')).toBeTruthy();
     expect(screen.getByText('175.00°W')).toBeTruthy();
     expect(screen.getByText('001')).toBeTruthy();
+  });
+
+  it('counts and legends only events inside the current viewport', () => {
+    useMapStore.setState({
+      viewport: { north: 10, south: -10, east: 10, west: -10 },
+    });
+    const events = [
+      makeEvent('inside', 'CONFLICT', '#ffb454', 0, 0),
+      makeEvent('outside', 'HEALTH', '#f472b6', 40, 40),
+    ];
+
+    render(<MapHud events={events} isFetching={false} />);
+
+    expect(screen.getByText('001')).toBeTruthy();
+    expect(screen.getByTitle('CONFLICT')).toBeTruthy();
+    expect(screen.queryByTitle('HEALTH')).toBeNull();
   });
 
   it('formats southern and western hemispheres with negative values', () => {
