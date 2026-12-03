@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Sequence
+from typing import cast
 
 from geoalchemy2.functions import ST_X, ST_Y, ST_MakeEnvelope, ST_Within
-from sqlalchemy import select
+from sqlalchemy import Float, Label, Row, Select, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -44,6 +45,23 @@ class EventService:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    def _map_event_select(
+        self,
+    ) -> Select[Event, float, float, str | None]:
+        return (
+            select(
+                Event,
+                type_coerce(ST_X(Event.location), Float()).label("longitude"),
+                type_coerce(ST_Y(Event.location), Float()).label("latitude"),
+                cast(Label[str | None], Thread.name.label("thread_name")),
+            )
+            .outerjoin(Thread, Thread.id == Event.thread_id)
+            .where(Event.location.isnot(None))
+            .where(Event.status == EventStatus.ACTIVE)
+            .where(Event.selection_tier != SelectionTier.DROP)
+            .where(Event.merged_into_id.is_(None))
+        )
+
     async def get_events_by_bbox(
         self,
         north: float,
@@ -51,21 +69,23 @@ class EventService:
         east: float,
         west: float,
         limit: int = 200,
-    ):
+    ) -> Sequence[Row[Event, float, float, str | None]]:
         bbox_poly = ST_MakeEnvelope(west, south, east, north, 4326)
         stmt = (
-            select(
-                Event,
-                ST_X(Event.location).label("longitude"),
-                ST_Y(Event.location).label("latitude"),
-                Thread.name.label("thread_name"),
-            )
-            .outerjoin(Thread, Thread.id == Event.thread_id)
-            .where(Event.location.isnot(None))
+            self._map_event_select()
             .where(ST_Within(Event.location, bbox_poly))
-            .where(Event.status == EventStatus.ACTIVE)
-            .where(Event.selection_tier != SelectionTier.DROP)
-            .where(Event.merged_into_id.is_(None))
+            .order_by(Event.importance_score.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return result.all()
+
+    async def get_map_events(
+        self,
+        limit: int = 5000,
+    ) -> Sequence[Row[Event, float, float, str | None]]:
+        stmt = (
+            self._map_event_select()
             .order_by(Event.importance_score.desc())
             .limit(limit)
         )

@@ -490,6 +490,12 @@ class TestEventModel:
             "ef_construction": 64,
         }
 
+    def test_embedding_column_is_deferred(self):
+        cols = inspect(Event).columns
+        assert cols["embedding"].nullable
+        attrs = inspect(Event).column_attrs
+        assert attrs["embedding"].deferred is True
+
 
 # ---------------------------------------------------------------------------
 # Thread

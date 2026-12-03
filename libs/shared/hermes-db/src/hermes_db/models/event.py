@@ -205,7 +205,11 @@ class Event(Base, TimestampMixin, UUIDPrimaryKeyMixin):
         passive_deletes=True,
         lazy="raise",
     )
-    embedding: Mapped[list[float] | None] = mapped_column(HALFVEC(2048))
+    embedding: Mapped[list[float] | None] = mapped_column(
+        HALFVEC(2048),
+        nullable=True,
+        deferred=True,
+    )
 
     __table_args__ = (
         Index("idx_events_location", "location", postgresql_using="gist"),

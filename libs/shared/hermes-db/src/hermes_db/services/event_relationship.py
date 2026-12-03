@@ -457,11 +457,23 @@ class EventRelationshipService:
         event_ids: Sequence[uuid.UUID],
         *,
         limit: int = 400,
+        require_both: bool = False,
     ) -> list[MapRelationshipView]:
         if not event_ids:
             return []
         source_ev = aliased(Event)
         target_ev = aliased(Event)
+        endpoint_filter = (
+            and_(
+                EventRelationship.source_event_id.in_(event_ids),
+                EventRelationship.target_event_id.in_(event_ids),
+            )
+            if require_both
+            else or_(
+                EventRelationship.source_event_id.in_(event_ids),
+                EventRelationship.target_event_id.in_(event_ids),
+            )
+        )
         stmt = (
             select(
                 EventRelationship.id,
@@ -485,12 +497,7 @@ class EventRelationshipService:
             )
             .join(source_ev, source_ev.id == EventRelationship.source_event_id)
             .join(target_ev, target_ev.id == EventRelationship.target_event_id)
-            .where(
-                or_(
-                    EventRelationship.source_event_id.in_(event_ids),
-                    EventRelationship.target_event_id.in_(event_ids),
-                )
-            )
+            .where(endpoint_filter)
             .where(source_ev.merged_into_id.is_(None))
             .where(target_ev.merged_into_id.is_(None))
             .where(source_ev.status == EventStatus.ACTIVE)
