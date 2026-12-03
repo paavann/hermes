@@ -6,7 +6,7 @@ Shared TypeScript contracts for the Hermes REST API and chat SSE stream. The pac
 
 | Area | Types |
 | :--- | :--- |
-| Map and events | `MapEventResponse`, `EventResponse`, `EventDetailResponse`, `ArticleResponse`, `EventActorItem`, `EventActorKind`, `EventActorRole` |
+| Map and events | `MapEventResponse`, `MapSnapshotResponse`, `EventResponse`, `EventDetailResponse`, `ArticleResponse`, `EventActorItem`, `EventActorKind`, `EventActorRole` |
 | Event relationships | `EventRelationshipType`, `RelationshipDirection`, `EventRelationshipItem`, `MapRelationshipEdgeResponse` |
 | Story threads | `ThreadKind`, `ThreadStatus`, `ThreadResponse`, `ThreadEventResponse`, `ThreadDetailResponse` |
 | Timelines | `TlResponse`, `TlNodeResponse`, `TlEdgeResponse` |

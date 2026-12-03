@@ -103,6 +103,14 @@ export interface MapEventResponse {
   thread_name?: string | null;
 }
 
+export interface MapSnapshotResponse {
+  version: string;
+  generated_at: string;
+  events: MapEventResponse[];
+  relationships: MapRelationshipEdgeResponse[];
+  truncated: boolean;
+}
+
 export interface EventResponse {
   id: string;
   ai_headline: string;

@@ -16,6 +16,7 @@ import type {
   EventRelationshipItem,
   MapEventResponse,
   MapRelationshipEdgeResponse,
+  MapSnapshotResponse,
 } from './api-types.js';
 
 import doneFixture from '../../fixtures/chat/done.json';
@@ -293,5 +294,20 @@ describe('event relationship contracts', () => {
     expect(detailEvent.relationship_count).toBe(1);
     expect(detailEvent.relationships?.[0].direction).toBe('OUTGOING');
     expect(detailEvent.actors?.[0].role).toBe('ACTOR');
+  });
+
+  it('models the world map snapshot payload', () => {
+    const snapshot: MapSnapshotResponse = {
+      version: 'abc123',
+      generated_at: '2026-12-02T11:00:00Z',
+      events: [],
+      relationships: [],
+      truncated: false,
+    };
+
+    expect(snapshot.version).toBe('abc123');
+    expect(snapshot.events).toEqual([]);
+    expect(snapshot.relationships).toEqual([]);
+    expect(snapshot.truncated).toBe(false);
   });
 });
