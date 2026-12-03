@@ -19,11 +19,11 @@ The library never reads `.env` files or `os.environ`. Consumers validate configu
 | `Article` | `articles` | Ingestion ledger & `FOR UPDATE SKIP LOCKED` queue, canonical URL identity, SimHash digests, deferred `halfvec(2048)` embedding. |
 | `ArticleLabel` | `article_labels` | Structured factual extraction per article (`is_event`, `certainty`, `severity`, `specificity`, `consequence`, `entities`, `locations`). |
 | `ArticleFamily` | `article_families` | Wire/syndication copy groupings anchored to a representative article to prevent duplicate corroboration. |
-| `Event` | `events` | Denormalized incident aggregate with `geometry(POINT, 4326)`, `halfvec(2048)` embedding, `importance_score`, `selection_tier`, `actors` JSONB, and merge redirects (`merged_into_id`). |
+| `Event` | `events` | Denormalized incident aggregate with `geometry(POINT, 4326)`, deferred `halfvec(2048)` embedding, `importance_score`, `selection_tier`, `actors` JSONB, and merge redirects (`merged_into_id`). |
 | `EventMember` | `event_members` | Historical membership join table enforcing at most one current event per article (`is_current`). |
 | `EventRelationship` | `event_relationships` | Directed typed edges (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`) between distinct events with unordered-pair uniqueness. |
 | `ClusterDecision` | `cluster_decisions` | Pairwise LLM adjudication cache keyed by deterministic `pair_hash` across clustering, merges, threads, and relationships. |
-| `Thread` | `threads` | Persistent topic/developing story groupings with `halfvec(2048)` centroids, `importance`, and `ACTIVE`/`DORMANT`/`ENDED` status. |
+| `Thread` | `threads` | Persistent topic/developing story groupings with deferred `halfvec(2048)` centroids, `importance`, and `ACTIVE`/`DORMANT`/`ENDED` status. |
 | `EventTl` | `event_timelines` | One-to-one historical causality DAG stored as JSONB `nodes`/`edges`, `tl_summary`, and `event_version` column (cleared on merge victims; not yet validated at read time). |
 | `GeocodeCache` | `geocode_cache` | Normalized location-name cache; `NULL` coordinates act as a negative cache. |
 
@@ -38,7 +38,7 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | `ArticleFamilyService` (`article_family.py`) | Syndication family creation, candidate lookup, and attachment. |
 | `ArticleLabelService` (`article_label.py`) | `ArticleLabel` creation and uniqueness lookup per prompt version. |
 | `ClusterDecisionService` (`cluster_decision.py`) | `pair_hash` lookup and persistence for cached LLM adjudications. |
-| `EventService` (`event.py`) | Read-side queries (map bbox, FTS, hybrid search, redirect-aware event detail, relationship counts). |
+| `EventService` (`event.py`) | Read-side queries (world snapshot, map bbox, FTS, hybrid search, redirect-aware event detail, relationship counts). |
 | `EventAssignmentService` (`event_assignment.py`) | ANN + country-blocked candidate loading for article clustering. |
 | `EventLifecycleService` (`event_lifecycle.py`) | Deterministic `ACTIVE -> STALE -> ARCHIVED` transitions and stale embedding pruning. |
 | `EventMembershipService` (`event_membership.py`) | Member attachment/detachment, origin/count aggregation, centroid updates, and `member_hash` tracking. |
@@ -52,6 +52,8 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | `ThreadService` (`thread.py`) | Story thread CRUD, candidate scoring (`0.70` cosine + `0.30` entity Jaccard), importance recomputation, and `ACTIVE`/`DORMANT`/`ENDED` lifecycle. |
 | `EventTlService` (`tl.py`) | Timeline creation, status transitions, generated-graph persistence, and deletion (commits directly per state transition). |
 | `verification.py` (`compute_verification`) | Independent origin-group derivation and `VerificationStatus` classification. |
+
+`EventService.get_events_by_bbox` and `get_map_events` return the `MapEventRow` protocol (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy types result rows positionally, so the labeled attributes are asserted once at the query boundary and shared with `hermes-api` projections instead of being redeclared per consumer.
 
 ## Session Lifecycle
 

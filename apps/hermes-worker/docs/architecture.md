@@ -10,7 +10,7 @@ This document describes the worker's execution model, the complete staged ingest
 
 ```mermaid
 flowchart TB
-    EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 15m / build-events 1h / maintain-events 1d)"] -->|"ecs:RunTask + containerOverrides"| Fargate["ECS Fargate (hermes-cluster / hermes-worker)\n0.25 vCPU • 0.5 GB RAM • linux/arm64\nv1/hermes-worker (ECR) • prod/hermes/worker (Secrets)"]
+    EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 1h / build-events 1h / maintain-events 1d)"] -->|"ecs:RunTask + containerOverrides"| Fargate["ECS Fargate (hermes-cluster / hermes-worker)\n0.25 vCPU • 0.5 GB RAM • linux/arm64\nv1/hermes-worker (ECR) • prod/hermes/worker (Secrets)"]
     Fargate --> PreStart["Dockerfile Entrypoint\nalembic upgrade head"]
     PreStart --> Lifespan["db_lifespan()\ninit_db -> close_db"]
     Lifespan --> Command["One command\ningest-articles / build-events / maintain-events / healthcheck"]
@@ -23,7 +23,7 @@ flowchart TB
 - **Registry & Image Builds**: [`.github/workflows/cd-worker.yml`](../../../.github/workflows/cd-worker.yml) builds `apps/hermes-worker/Dockerfile` (`--target production`, `linux/arm64`) and pushes `:latest` and `:<sha>` tags to private **Amazon ECR** repository `v1/hermes-worker`.
 - **ECS Cluster & Task Definition**: Runs on ECS cluster **`hermes-cluster`** using Fargate Task Definition **`hermes-worker`** (`0.25 vCPU`, `0.5 GB RAM`, `hermesWorkerExecutionRole` with `AmazonECSTaskExecutionRolePolicy` + `secretsmanager:GetSecretValue`, egress-only security group `hermesworker-sg` with Auto-assign public IP enabled). CloudWatch Logs stream to `/ecs/hermes-worker`.
 - **Secrets & Task Definition Tuning**: Sensitive credentials (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) live in **AWS Secrets Manager (`prod/hermes/worker`)**. Task Definition Revision 2 (`hermes-worker:2`) adds `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` to prevent NVIDIA NIM reasoning/timeout hangs.
-- **EventBridge Scheduler**: Three recurring EventBridge Scheduler rules target `hermes-cluster` / `hermes-worker` with JSON `containerOverrides`: `ingest-articles` (15 minutes), `build-events` (hourly), and `maintain-events` (daily).
+- **EventBridge Scheduler**: Three recurring EventBridge Scheduler rules target `hermes-cluster` / `hermes-worker` with JSON `containerOverrides`: `ingest-articles` (hourly), `build-events` (hourly), and `maintain-events` (daily).
 - **Resilient Postgres Advisory Locking**: In [`locks.py`](../src/hermes_worker/jobs/locks.py), `advisory_lock()` catches `SQLAlchemyError` around `pg_advisory_unlock(key)` in case an idle Neon connection closed cleanly mid-job, avoiding spurious exit code `1` failures (session locks release automatically when connections drop).
 
 ### Lifecycle of an Ephemeral Execution
@@ -61,7 +61,7 @@ flowchart LR
 
 | Command | Schedule | Scope | LLM |
 | :--- | :--- | :--- | :--- |
-| `ingest-articles` | every 15 min | Fetch feeds, write the article ledger, label, embed, and assign syndication families | yes |
+| `ingest-articles` | hourly | Fetch feeds, write the article ledger, label, embed, and assign syndication families | yes |
 | `build-events` | hourly | Cluster articles into events, describe, verify, score, merge duplicates, discover pairwise relationships, update threads | yes |
 | `maintain-events` | daily | Requeue stale claims, lifecycle transitions, retention, consistency checks | no |
 | `healthcheck` | on demand | Connectivity, schema, queue depth, stale claims | no |
@@ -565,7 +565,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 6. Reset source health: `UPDATE sources SET last_fetched_at = NULL, consecutive_failures = 0, last_error = NULL`.
 7. Run one `ingest-articles` manually; verify article ledger.
 8. Run one `build-events` manually; verify events, scores, threads, verification badges.
-9. Enable schedules: `ingest-articles` every 15 min, `build-events` hourly, `maintain-events` daily.
+9. Enable schedules: `ingest-articles` hourly, `build-events` hourly, `maintain-events` daily.
 10. Monitor for 24 hours (see below).
 
 ### Monitoring Checklist (First 24h)

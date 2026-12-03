@@ -60,25 +60,28 @@ flowchart LR
     subgraph ClientUI ["React 19 Frontend (apps/hermes)"]
         MapView["MapView (WebGL Canvas)\nClusters • Relationships • StoryPanel"]
         Zustand["useMapStore (Zustand)\nViewport • Selection • Links Toggle"]
-        ReactQuery["TanStack Query Hooks\nuseMapDataSync • useMapRelationships\nuseEventDetails • useThreadDetails"]
+        ReactQuery["TanStack Query Hooks\nuseMapSnapshot • useEventDetails\nuseThreadDetails"]
     end
 
     subgraph BackendAPI ["FastAPI REST Service (hermes-api)"]
-        BboxEndpoint["GET /api/v1/events/bbox\n(Spatial PostGIS Query)"]
-        RelEndpoint["GET /api/v1/events/relationships\n(Cross-Event Edges)"]
+        SnapshotEndpoint["GET /api/v1/events/snapshot\n(World Snapshot + ETag)"]
+        BboxEndpoint["GET /api/v1/events/bbox\n(Viewport Fallback)"]
+        RelEndpoint["GET /api/v1/events/relationships\n(Viewport Fallback)"]
         ThreadEndpoint["GET /api/v1/threads/{id}\n(Story Narrative)"]
     end
 
     MapView -->|"Pan / Zoom (onMoveEnd)"| Zustand
-    Zustand -->|"Updates viewport bounds"| ReactQuery
-    ReactQuery -->|"HTTP GET"| BboxEndpoint
-    ReactQuery -->|"HTTP GET"| RelEndpoint
+    ReactQuery -->|"HTTP GET (mount + 15 min refresh)"| SnapshotEndpoint
+    ReactQuery -->|"HTTP GET (fallback)"| BboxEndpoint
+    ReactQuery -->|"HTTP GET (fallback)"| RelEndpoint
     ReactQuery -->|"HTTP GET"| ThreadEndpoint
+    SnapshotEndpoint -->|"MapSnapshotResponse (gzip + ETag)"| ReactQuery
     BboxEndpoint -->|"MapEventResponse[]"| ReactQuery
     RelEndpoint -->|"MapRelationshipEdgeResponse[]"| ReactQuery
     ReactQuery -->|"GeoJSON sources setData()"| MapView
 ```
 
+- **Snapshot-First Data Flow**: `useMapSnapshot` loads the complete active event/relationship world snapshot on mount and refreshes it every 15 minutes; Mapbox culls/clusters locally, and panning updates viewport telemetry and chat scope only. The viewport-scoped bbox hooks remain as fallbacks.
 - **Single Source of Truth**: Viewport coordinates (`north`, `south`, `east`, `west`), event selection (`selectedEventId`), timeline mode (`isTlMode`), relationship layer visibility (`showRelationships`), and chat citation highlights (`citedEvents`) reside in [`useMapStore`](../../libs/map/src/lib/store/store.ts). Active story thread selection syncs with the URL `?thread=<id>` query parameter in [`app/routes/map.tsx`](app/routes/map.tsx).
 - **Decoupled Configuration**: Credentials and API base URLs are provided declaratively to domain hooks via [`MapConfigProvider`](../../libs/map/src/lib/config-context.tsx) and [`ChatConfigProvider`](../../libs/chat), preventing libraries from directly referencing `import.meta.env`.
 - **Conversational RAG**: [`ChatPanel`](../../libs/chat) is an overlay over the map, not a route. It attaches live map `context` (`selectedEventId`, `viewport`) so the planner resolves scope automatically, streams answers from `POST /api/v1/chat`, renders citations, and forwards cited event coordinates to `useMapStore.focusEvent`. While timeline mode or a story thread drawer is open, the chat overlay is hidden (not unmounted) to keep its conversation state intact.

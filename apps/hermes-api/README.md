@@ -37,6 +37,7 @@ All application endpoints are mounted under the configurable `API_BASE_PATH` pre
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Health check endpoint returning server liveness status. | `{"message": "hermes is running..."}` |
 | `GET` | `/api/v1/events/` | Retrieves a ranked list of events ordered by descending `importance_score` (excludes `DROP` and merged events unless filtering). | `list[EventResponse]` |
+| `GET` | `/api/v1/events/snapshot` | Returns the complete active map snapshot (events + relationship edges), cached in-process and served with gzip, `ETag`, and `Cache-Control`. | `MapSnapshotResponse` |
 | `GET` | `/api/v1/events/bbox` | Spatial bounding box query returning active, non-dropped events with actors and relationship counts within the viewport. | `list[MapEventResponse]` |
 | `GET` | `/api/v1/events/relationships` | Returns directed cross-event relationship edges for events intersecting the viewport bounding box (`limit` default `400`, max `1000`). | `list[MapRelationshipEdgeResponse]` |
 | `GET` | `/api/v1/events/{event_id}` | Follows merge redirects and retrieves full event detail, extracted actors, connected relationships, and up to 50 recent articles. | `EventDetailResponse` |
@@ -128,6 +129,17 @@ Each `data:` payload includes a `type` field matching the SSE event name. Every 
 - Concurrency: `CHAT_MAX_CONCURRENT` streams with a `CHAT_QUEUE_TIMEOUT_SECONDS` wait for a slot.
 
 Set `CHAT_ENABLED=false` for an immediate functional rollback; the endpoint then returns `503 CHAT_UNAVAILABLE` without affecting the map or timeline endpoints.
+
+#### 7. World Snapshot (`GET /api/v1/events/snapshot`)
+Returns every active, non-`DROP`, non-merged event with coordinates plus every relationship edge whose endpoints are both in the snapshot. This is the primary map data path: the frontend fetches it on mount, refreshes every 15 minutes, and Mapbox clusters/culls locally, so panning issues no requests. The bbox and relationship endpoints remain viewport-scoped fallbacks.
+
+- **Limits**: 5,000 events and 10,000 edges; `truncated` is `true` when either cap is exceeded.
+- **Caching**: The API serializes and gzips the payload once, caches the bytes in-process for 60 s, and sends `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`. A matching `If-None-Match` returns `304 Not Modified`.
+- **Projection**: Events use the shared `MapEventRow` contract and deferred `Event.embedding`, so the ~4 KB vector never crosses the database-to-API boundary.
+
+```bash
+curl -H "Accept-Encoding: gzip" "http://localhost:8000/api/v1/events/snapshot"
+```
 
 ---
 

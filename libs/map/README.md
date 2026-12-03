@@ -26,7 +26,7 @@ The library is a browser-only rendering layer. It fetches from the REST API thro
 
 Hooks fetch only from the injected API config:
 
-- `useMapSnapshot` queries `/api/{apiVer}/events/snapshot` once per session for the complete active event and relationship snapshot (15 min stale time, 15 min background refresh, no window-focus refetch). `MapView` renders it directly; panning updates viewport telemetry/chat scope only and never issues a request.
+- `useMapSnapshot` queries `/api/{apiVer}/events/snapshot` on mount and refreshes every 15 minutes (15 min stale time, no window-focus refetch) for the complete active event and relationship snapshot. `MapView` renders it directly; panning updates viewport telemetry/chat scope only and never issues a request.
 - `useMapDataSync` queries `/api/{apiVer}/events/bbox` for the current viewport (5 s stale time) — retained as a viewport-scoped fallback.
 - `useMapRelationships` queries `/api/{apiVer}/events/relationships` for active viewport relationship edges (5 s stale time) — retained as a viewport-scoped fallback.
 - `useEventDetails` queries `/api/{apiVer}/events/{id}` for full summary, articles, extracted actors, and connected relationships (60 s stale time).

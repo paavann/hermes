@@ -9,6 +9,7 @@ Foundational asynchronous persistence library providing SQLAlchemy 2.0 models, P
 - **Domain Logic Boundary**: Do not introduce business workflows, LLM prompting, or ingestion pipelines here.
 - **Statement Caching**: Always pass `connect_args={"statement_cache_size": 0}` to `create_async_engine` to maintain compatibility with PgBouncer transaction pooling in Neon Serverless.
 - **Direct Coordinate Projection**: Project coordinates via `ST_X` and `ST_Y` directly inside SQL queries rather than deserializing WKB geometry objects on the client.
+- **Typed Map Row Contract**: `get_events_by_bbox` and `get_map_events` return `MapEventRow`, a structural protocol describing the labeled row (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy types rows positionally, so the services cast query results to the protocol at the boundary; consumers import `MapEventRow` instead of redeclaring the shape.
 - **Migrations Only**: Every schema change goes through Alembic. Never use raw DDL or `Base.metadata.create_all()`; never edit an already-applied revision.
 - **Transaction Boundaries**: Core domain services never call `session.commit()`, using `await session.flush()` when generated IDs are needed; only cache/timeline persistence (`GeocodeCacheService.save_geocode_result` and `EventTlService`) commits directly.
 

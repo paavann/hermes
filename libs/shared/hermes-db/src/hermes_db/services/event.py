@@ -3,10 +3,10 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Sequence
-from typing import cast
+from typing import Protocol, cast
 
 from geoalchemy2.functions import ST_X, ST_Y, ST_MakeEnvelope, ST_Within
-from sqlalchemy import Float, Label, Row, Select, select, type_coerce
+from sqlalchemy import Float, Label, Select, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -18,6 +18,20 @@ from hermes_db.services.event_relationship import EventRelationshipService
 
 
 logger = logging.getLogger(__name__)
+
+
+class MapEventRow(Protocol):
+    """Projected row returned by the shared map event select.
+
+    SQLAlchemy types result rows positionally, so the labeled coordinate
+    columns and joined thread name are invisible to static checkers even though
+    they exist at runtime. Services cast their results to this contract.
+    """
+
+    Event: Event
+    latitude: float
+    longitude: float
+    thread_name: str | None
 
 
 class EventService:
@@ -69,7 +83,7 @@ class EventService:
         east: float,
         west: float,
         limit: int = 200,
-    ) -> Sequence[Row[Event, float, float, str | None]]:
+    ) -> Sequence[MapEventRow]:
         bbox_poly = ST_MakeEnvelope(west, south, east, north, 4326)
         stmt = (
             self._map_event_select()
@@ -78,19 +92,19 @@ class EventService:
             .limit(limit)
         )
         result = await self._session.execute(stmt)
-        return result.all()
+        return cast(Sequence[MapEventRow], result.all())
 
     async def get_map_events(
         self,
         limit: int = 5000,
-    ) -> Sequence[Row[Event, float, float, str | None]]:
+    ) -> Sequence[MapEventRow]:
         stmt = (
             self._map_event_select()
             .order_by(Event.importance_score.desc())
             .limit(limit)
         )
         result = await self._session.execute(stmt)
-        return result.all()
+        return cast(Sequence[MapEventRow], result.all())
 
     async def get_event_by_id(self, event_id: uuid.UUID) -> Event | None:
         current = event_id

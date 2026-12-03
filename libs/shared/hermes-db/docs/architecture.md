@@ -48,7 +48,8 @@ The design goal is strict encapsulation of all database concerns: consumer appli
 5. **Direct SQL Coordinate Projection**: Longitude and latitude are projected via `ST_X` and `ST_Y` in SQL expressions rather than serializing/deserializing WKB geometry objects on the client.
 6. **Alembic-Only Schema Evolution**: Schema mutations are executed strictly via Alembic revisions. Raw SQL DDL and `Base.metadata.create_all()` are strictly prohibited.
 7. **Spatial Coordinate Standard**: All stored locations are `POINT` geometries in SRID 4326, ordered `(longitude, latitude)`.
-8. **No Redundant Tables or Columns**: Defer to minimum justified schema. Embeddings live directly on `articles.embedding` and `events.embedding` as deferred `HALFVEC(2048)`.
+8. **No Redundant Tables or Columns**: Defer to minimum justified schema. Embeddings live directly on `articles.embedding`, `events.embedding`, and `threads.embedding` as deferred `HALFVEC(2048)` columns. Deferral keeps the ~4 KB vectors out of ordinary entity selects (map snapshot, bbox, and ledger reads) and out of the DB→API transfer; vector-consuming services select the column explicitly.
+9. **Typed Map Row Contract**: `EventService.get_events_by_bbox` and `get_map_events` return the `MapEventRow` protocol (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy's `Row` typing is positional, so the labeled attributes are asserted once at the query boundary and shared with `hermes-api` projections instead of being redeclared per consumer.
 
 ---
 

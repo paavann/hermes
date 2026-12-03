@@ -24,7 +24,7 @@ This document details the architectural decisions, design tradeoffs, execution p
 
 ## 2. Spatial Query Pipeline
 
-The world snapshot endpoint (`GET /api/v1/events/snapshot`) is the primary map data path. It returns all active, located events and the relationship edges between them in a single gzip-compressed payload. `@hermes/map` fetches it once per session and lets Mapbox cull/cluster locally, so panning generates no API traffic. The bounding-box endpoints (`GET /api/v1/events/bbox`, `GET /api/v1/events/relationships`) remain as viewport-scoped fallbacks.
+The world snapshot endpoint (`GET /api/v1/events/snapshot`) is the primary map data path. It returns all active, located events and the relationship edges between them in a single gzip-compressed payload. `@hermes/map` fetches it on mount, refreshes it every 15 minutes, and lets Mapbox cull/cluster locally, so panning generates no API traffic. The bounding-box endpoints (`GET /api/v1/events/bbox`, `GET /api/v1/events/relationships`) remain as viewport-scoped fallbacks.
 
 ```mermaid
 sequenceDiagram
@@ -63,7 +63,7 @@ sequenceDiagram
 2. **Direct Coordinate Projection**: Rather than deserializing Well-Known Binary (WKB) geometry objects in Python, the query projects `ST_X(Event.location)` and `ST_Y(Event.location)` directly in SQL. This strips binary geometry deserialization overhead and transmits native floating-point coordinates directly to Pydantic serialization.
 3. **Filtered Read Set**: Viewport queries exclude merged events (`merged_into_id IS NULL`), `DROP`-tier events, and inactive statuses (`status = 'ACTIVE'`), keeping payloads bounded.
 4. **Viewport Actors & Relationship Links**: `GET /api/v1/events/bbox` and `GET /api/v1/events/` attach `relationship_count` per event via `EventService.relationship_counts` and extracted `actors` (`EventActorItem[]`). `GET /api/v1/events/relationships` (registered before `/{event_id}`) returns cross-event `MapRelationshipEdgeResponse` edges for events intersecting the bounding box (`limit` default `400`, max `1000`), and `GET /api/v1/events/{event_id}` follows `merged_into_id` redirect chains and includes `actors` and connected `EventRelationshipItem` links.
-5. **World Snapshot & HTTP Caching**: `GET /api/v1/events/snapshot` executes two SQL queries (active map events, then edges whose endpoints are both in that set), derives `relationship_count` from the edge list instead of a third query, and caps the payload at 5,000 events / 10,000 edges (`truncated` flags overflow). `MapSnapshotService` serializes and gzips the response once, caches the bytes in-process for 60 s, and serves it with `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`; matching `If-None-Match` requests return `304`. Global `GZipMiddleware` compresses the remaining JSON responses.
+5. **World Snapshot & HTTP Caching**: `GET /api/v1/events/snapshot` executes two SQL queries (active map events, then edges whose endpoints are both in that set), derives `relationship_count` from the edge list instead of a third query, and caps the payload at 5,000 events / 10,000 edges (`truncated` flags overflow). `MapSnapshotService` serializes and gzips the response once, caches the bytes in-process for 60 s, and serves it with `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`; matching `If-None-Match` requests return `304`. Global `GZipMiddleware` compresses the remaining JSON responses. Snapshot and bbox reads project through the shared `MapEventRow` contract in `hermes_db.services.event`, and because `Event.embedding` is deferred, the ~4 KB vector is never fetched from Postgres for these reads.
 
 ---
 
@@ -274,7 +274,7 @@ The production workload is hosted on the **Nano tier** (`0.25 vCPU`, `512 MB RAM
   In [`Dockerfile`](../Dockerfile), the production entrypoint runs FastAPI on port `8000` under `uvicorn` (single process by default). Because FastAPI is built on `asyncio`, a single process handles 50–100 concurrent I/O-bound requests (database lookups, external HTTP calls) without blocking while eliminating multi-process memory duplication.
 - **Strict Memory Envelope**:
   - *Baseline Idle Footprint*: ~160 MB (Python 3.14 runtime, FastAPI, Pydantic-core, SQLAlchemy 2.0, `asyncpg`, GeoAlchemy2).
-  - *Active Viewport Queries (`GET /events/bbox`)*: Transmits native coordinate projections with transient Pydantic validation (~185 MB total).
+  - *Fallback Viewport Queries (`GET /events/bbox`)*: Transmits native coordinate projections with transient Pydantic validation (~185 MB total).
   - *World Snapshot Cache (`GET /events/snapshot`)*: Holds the pre-serialized JSON (~0.6 MB) and gzip payload (~0.1 MB) per worker for 60 s, well within the baseline envelope.
   - *Peak Timeline Synthesis (`POST /events/tl/{id}`)*: Batch processing of 50 Wikipedia articles and causal DAG construction bursts memory to ~270 MB.
   - *Safety Buffer*: Leaves ~240 MB (47%) of unused RAM, guaranteeing stability against Linux Out-Of-Memory (`OOMKilled`) termination in an environment without host swap.

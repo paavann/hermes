@@ -21,7 +21,7 @@ flowchart TD
     end
 
     subgraph BatchLayer["Autonomous Ingestion Layer (AWS ap-southeast-2)"]
-        EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 15m / build-events 1h / maintain-events 1d)"]
+        EventBridge["Amazon EventBridge Scheduler\n(ingest-articles 1h / build-events 1h / maintain-events 1d)"]
         ECR["Amazon ECR\nv1/hermes-worker (linux/arm64)"]
         Fargate["AWS ECS Fargate (hermes-cluster / hermes-worker)\n0.25 vCPU • 0.5 GB RAM • Ephemeral CLI"]
         CloudWatch["Amazon CloudWatch Logs\n/ecs/hermes-worker"]
@@ -106,7 +106,7 @@ flowchart TD
 ### C. Ingestion & Lifecycle Worker (`apps/hermes-worker`)
 - **Hosting Platform**: **AWS ECS Fargate** in **Sydney (`ap-southeast-2`)**, running Task Definition `hermes-worker` on ECS cluster `hermes-cluster` (`hermesWorkerExecutionRole`, egress-only security group `hermesworker-sg` with Auto-assign public IP enabled).
 - **Compute Sizing**: `0.25 vCPU` and `0.5 GB RAM` (`512 MB`) running a `linux/arm64` (AWS Graviton) container image hosted in the private **Amazon ECR** repository `v1/hermes-worker`. Sensitive credentials (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) are injected from **AWS Secrets Manager** (`prod/hermes/worker`).
-- **Scheduling & Task Tuning**: Three **Amazon EventBridge Scheduler** rules trigger ECS `RunTask` executions with JSON `containerOverrides` for `ingest-articles` (every 15 minutes), `build-events` (hourly), and `maintain-events` (daily). Production Task Definition Revision 2 (`hermes-worker:2`) configures `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` for NVIDIA NIM stability.
+- **Scheduling & Task Tuning**: Three **Amazon EventBridge Scheduler** rules trigger ECS `RunTask` executions with JSON `containerOverrides` for `ingest-articles` (hourly), `build-events` (hourly), and `maintain-events` (daily). Production Task Definition Revision 2 (`hermes-worker:2`) configures `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` for NVIDIA NIM stability.
 - **Ephemeral Run-and-Die Execution Model**:
   - The container entrypoint (`apps/hermes-worker/Dockerfile`) runs `alembic upgrade head` before executing the worker command under [`db_lifespan()`](../apps/hermes-worker/src/hermes_worker/core/lifespan.py).
   - [`advisory_lock()`](../apps/hermes-worker/src/hermes_worker/jobs/locks.py) handles closed idle Neon connections gracefully on `pg_advisory_unlock` so successful jobs do not exit with status `1`.
@@ -117,6 +117,7 @@ flowchart TD
 - **Extensions**:
   - `postgis`: Enables geospatial operations (`Geometry(POINT, 4326)`), R-tree GiST indexing, and native SQL spatial filtering (`ST_Within`, `ST_MakeEnvelope`).
   - `pgvector`: Enables dense vector storage using 16-bit half-precision floats (`halfvec(2048)`) and HNSW index traversal for sub-15ms approximate nearest-neighbor search.
+- **Deferred Embeddings**: `articles.embedding`, `events.embedding`, and `threads.embedding` use SQLAlchemy `deferred=True`, keeping the ~4 KB vectors out of ordinary entity reads (map snapshot, bbox, ledger) and reducing DB→API network transfer. Services that need vectors select the column explicitly.
 - **Connection Management**:
   - Async driver: `asyncpg` via SQLAlchemy 2.0 AsyncEngine.
   - Pooled through Neon's built-in **PgBouncer** proxy (transaction pooling).
@@ -143,7 +144,7 @@ flowchart LR
 
 | Command | Schedule | Stages & Purpose |
 | :--- | :--- | :--- |
-| `ingest-articles` | every 15 min | `INGEST -> ANALYZE`: Sync `sources.json`, fetch due RSS/Google News/GDELT feeds, write the canonical ledger, transiently fetch `FULL_TEXT` bodies, label, embed (`halfvec(2048)`), and assign syndication families. |
+| `ingest-articles` | hourly | `INGEST -> ANALYZE`: Sync `sources.json`, fetch due RSS/Google News/GDELT feeds, write the canonical ledger, transiently fetch `FULL_TEXT` bodies, label, embed (`halfvec(2048)`), and assign syndication families. |
 | `build-events` | hourly | `CLUSTER -> DESCRIBE -> SCORE -> RECONCILE -> RELATIONSHIP -> THREAD`: Cluster labeled articles into incident events, synthesize headlines/actors, compute `importance_score`, merge duplicate events, classify cross-event relationships, and group story threads. |
 | `maintain-events` | daily | `REQUEUE_CLAIMS -> EVENT_LIFECYCLE -> THREAD_LIFECYCLE -> MAINTENANCE`: Requeue stale claims, transition event/thread lifecycles, reconcile aggregate counters, prune retention windows, and check consistency. |
 | `healthcheck` | on demand | `HEALTHCHECK`: Read-only connectivity, schema, queue depth, and stale-claim probe. |
@@ -205,34 +206,36 @@ $$\text{freshness} = e^{-\frac{\text{age\_hours}}{\text{half\_life}}}, \quad \te
 
 ## 5. Spatial Query & WebGL Viewport Synchronization
 
-Serving live event pins, relationship arcs, and story threads across a global map requires tight coordination between Mapbox GL, TanStack Query, and PostGIS:
+The live dataset is small enough to ship as a single world snapshot: roughly 440 active events and 160 relationship edges, regenerated by the hourly `build-events` worker. `@hermes/map` therefore fetches the complete snapshot on mount, refreshes it every 15 minutes, and lets Mapbox cluster/cull locally; panning never issues a network request. The bbox endpoints remain available as viewport-scoped fallbacks.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant UI as Mapbox GL Canvas (apps/hermes)
     participant Store as Zustand (useMapStore)
-    participant Hook as TanStack Query (useMapDataSync / useMapRelationships)
+    participant Hook as TanStack Query (useMapSnapshot)
     participant Api as FastAPI (hermes-api)
     participant DB as PostGIS (Neon PostgreSQL)
 
-    UI->>Store: User pans/zooms map -> triggers onMoveEnd()
-    Store->>Hook: Updates viewport bounds {north, south, east, west}
-    Hook->>Api: GET /api/v1/events/bbox & /api/v1/events/relationships
-    Note over Hook: Query caching (staleTime: 5s events, 5s relationships)
-    Api->>DB: ST_Within(location, ST_MakeEnvelope(west, south, east, north, 4326))
-    Note over DB: Evaluated in sub-10ms using spatial GiST index
-    DB-->>Api: Projects ST_X(location) as lon, ST_Y(location) as lat
-    Api-->>Hook: Returns MapEventResponse[] + MapRelationshipEdgeResponse[]
-    Hook->>UI: Updates Mapbox GeoJSON Sources (pins, arcs, actor vectors)
-    Note over UI: GPU Canvas renders clusters, pins, arcs, and vectors via WebGL layers
+    Note over Hook: Session mount (and every 15 min)
+    Hook->>Api: GET /api/v1/events/snapshot
+    Api->>DB: Active events + pairwise edges (2 queries)
+    Note over DB: Filters ACTIVE, non-DROP, non-merged, located events
+    DB-->>Api: Event rows with ST_X/ST_Y + MapRelationshipView edges
+    Note over Api: Pre-serialize + gzip once, cache ~60 s
+    Api-->>Hook: 200 gzip JSON + ETag (≈95 KB) / 304 Not Modified
+    Hook->>UI: Populates events-source and relationship sources once
+    UI->>Store: User pans/zooms -> onMoveEnd() updates viewport
+    Note over UI: Mapbox clusters, culls, and renders locally — zero requests per pan
 ```
 
 ### Spatial Optimization Decisions
 
-1. **Direct Coordinate Projection**: Rather than serializing and transmitting Well-Known Binary (WKB) geometry objects from PostgreSQL and parsing them on the client, the query executes `ST_X(Event.location)` and `ST_Y(Event.location)` directly in the SQL select projection.
-2. **GPU Canvas Layers**: Event pins, clusters (`hermes-clusters`, `hermes-cluster-count`), relationship great-circle arcs (`hermes-relationship-arcs`, `hermes-relationship-arcs-glow`), partner rings, actor vectors/anchors, and citation rings render as Mapbox GL WebGL layers rather than DOM markers (`new mapboxgl.Marker()`). Floating overlays (`EventPopup`, `ClusterList`, `StoryPanel`) handle accessible drill-down.
-3. **Decoupled Viewport State**: Viewport coordinates, selected events, cited rings, and the relationship toggle (`showRelationships`) live in [`useMapStore`](../libs/map/src/lib/store/store.ts), while active thread IDs synchronize cleanly via URL `?thread=<id>`.
+1. **World Snapshot & Local Culling**: `GET /events/snapshot` returns every active, non-`DROP`, non-merged event with coordinates plus every edge whose endpoints are both in the snapshot. The frontend stores it under a stable TanStack Query key (`['map-snapshot']`, 15 min stale time, 15 min background refresh, no window-focus refetch). Mapbox performs clustering, viewport culling, and zoom-level styling on the client, removing the per-pan request amplification of exact-bbox query keys.
+2. **Pre-Serialized Gzip + ETag**: The API serializes the snapshot once, compresses it with gzip, and keeps the bytes in an in-process cache for 60 s. Responses carry `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`; `If-None-Match` revalidation returns `304`. Global `GZipMiddleware` compresses the remaining JSON endpoints.
+3. **Direct Coordinate Projection**: Rather than serializing and transmitting Well-Known Binary (WKB) geometry objects from PostgreSQL and parsing them on the client, the query executes `ST_X(Event.location)` and `ST_Y(Event.location)` directly in the SQL select projection.
+4. **GPU Canvas Layers**: Event pins, clusters (`hermes-clusters`, `hermes-cluster-count`), relationship great-circle arcs (`hermes-relationship-arcs`, `hermes-relationship-arcs-glow`), partner rings, actor vectors/anchors, and citation rings render as Mapbox GL WebGL layers rather than DOM markers (`new mapboxgl.Marker()`). Floating overlays (`EventPopup`, `ClusterList`, `StoryPanel`) handle accessible drill-down.
+5. **Decoupled Viewport State**: Viewport coordinates, selected events, cited rings, and the relationship toggle (`showRelationships`) live in [`useMapStore`](../libs/map/src/lib/store/store.ts), while active thread IDs synchronize cleanly via URL `?thread=<id>`. The viewport now drives HUD telemetry, chat scope, and local filtering only; it no longer determines the data fetch.
 
 ---
 
