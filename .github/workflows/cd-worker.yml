@@ -84,3 +84,168 @@ jobs:
             ${{ steps.login-ecr.outputs.registry }}/${{ secrets.AWS_ECR_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: update ecs task definition
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ secrets.AWS_ECR_REPOSITORY }}:${{ github.sha }}
+          TASK_DEF_FAMILY: ${{ secrets.ECS_TASK_DEFINITION }}
+          CONTAINER_NAME: ${{ secrets.ECS_CONTAINER_NAME }}
+          PROD_ENV_SECRET: ${{ secrets.HERMES_WORKER_PROD_ENV }}
+          CFG_ENV: ${{ secrets.ENV }}
+          CFG_DB_HOST: ${{ secrets.DB_HOST }}
+          CFG_DB_PORT: ${{ secrets.DB_PORT }}
+          CFG_DB_NAME: ${{ secrets.DB_NAME }}
+          CFG_DB_USER: ${{ secrets.DB_USER }}
+          CFG_DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          CFG_LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          CFG_LLM_MODEL_1: ${{ secrets.LLM_MODEL_1 }}
+          CFG_LLM_MODEL_KWARGS: ${{ secrets.LLM_MODEL_KWARGS }}
+          CFG_LLM_REQUEST_TIMEOUT_SECONDS: ${{ secrets.LLM_REQUEST_TIMEOUT_SECONDS }}
+          CFG_EMBED_MODEL: ${{ secrets.EMBED_MODEL }}
+          CFG_EMBED_MODEL_1: ${{ secrets.EMBED_MODEL_1 }}
+          CFG_RPM_LIMIT: ${{ secrets.RPM_LIMIT }}
+          CFG_EMBED_RPM_LIMIT: ${{ secrets.EMBED_RPM_LIMIT }}
+          CFG_LABEL_MODEL: ${{ secrets.LABEL_MODEL }}
+          CFG_LABEL_MODEL_KWARGS: ${{ secrets.LABEL_MODEL_KWARGS }}
+          CFG_ADJUDICATE_MODEL: ${{ secrets.ADJUDICATE_MODEL }}
+          CFG_ADJUDICATE_MODEL_KWARGS: ${{ secrets.ADJUDICATE_MODEL_KWARGS }}
+          CFG_DESCRIBE_MODEL: ${{ secrets.DESCRIBE_MODEL }}
+          CFG_DESCRIBE_MODEL_KWARGS: ${{ secrets.DESCRIBE_MODEL_KWARGS }}
+          CFG_THREAD_MODEL: ${{ secrets.THREAD_MODEL }}
+          CFG_THREAD_MODEL_KWARGS: ${{ secrets.THREAD_MODEL_KWARGS }}
+          CFG_RELATIONSHIP_MODEL: ${{ secrets.RELATIONSHIP_MODEL }}
+          CFG_RELATIONSHIP_MODEL_KWARGS: ${{ secrets.RELATIONSHIP_MODEL_KWARGS }}
+          CFG_NOMINATIM_USER_AGENT: ${{ secrets.NOMINATIM_USER_AGENT }}
+          CFG_LANGFUSE_HOST: ${{ secrets.LANGFUSE_HOST }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          family = os.environ.get("TASK_DEF_FAMILY", "").strip() or "hermes-worker"
+          target_container = os.environ.get("CONTAINER_NAME", "").strip() or "hermes-worker"
+          image_uri = os.environ["IMAGE_URI"]
+          raw_prod_env = os.environ.get("PROD_ENV_SECRET", "").strip()
+          sensitive_key_re = re.compile(r"(PASSWORD|SECRET|TOKEN|_API$|_API_|_KEY$|_KEY_)")
+
+          desc_cmd = [
+              "aws", "ecs", "describe-task-definition",
+              "--task-definition", family,
+              "--query", "taskDefinition",
+              "--output", "json",
+          ]
+          desc_res = subprocess.run(desc_cmd, capture_output=True, text=True)
+          if desc_res.returncode != 0 or not desc_res.stdout.strip():
+              print(
+                  f"ERROR: Failed to describe ECS task definition '{family}': {desc_res.stderr.strip()}",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+
+          task_def = json.loads(desc_res.stdout)
+          containers = task_def.get("containerDefinitions") or []
+          container = next((c for c in containers if c.get("name") == target_container), None)
+          if container is None and len(containers) == 1:
+              container = containers[0]
+          if container is None:
+              names = [c.get("name") for c in containers]
+              print(
+                  f"ERROR: Container '{target_container}' not found in '{family}' (available: {names}).",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+
+          env_dict = {
+              item["name"]: str(item.get("value", ""))
+              for item in container.get("environment", [])
+              if item.get("name")
+          }
+
+          for env_k, env_v in os.environ.items():
+              if env_k.startswith("CFG_") and env_v.strip():
+                  env_dict[env_k[4:]] = env_v.strip()
+
+          if raw_prod_env:
+              print("Merging non-sensitive variables from HERMES_WORKER_PROD_ENV secret...")
+              for line in raw_prod_env.splitlines():
+                  line = line.strip()
+                  if not line or line.startswith("#") or "=" not in line:
+                      continue
+                  k, v = line.split("=", 1)
+                  k, v = k.strip(), v.strip()
+                  if not k:
+                      continue
+                  if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+                      v = v[1:-1]
+                  if sensitive_key_re.search(k.upper()):
+                      print(f"Skipping sensitive key '{k}' from HERMES_WORKER_PROD_ENV (keep secrets in AWS Secrets Manager).")
+                      continue
+                  env_dict[k] = v
+
+          managed_secret_names = {
+              item["name"]
+              for item in container.get("secrets", [])
+              if item.get("name")
+          }
+          for secret_name in sorted(managed_secret_names & set(env_dict)):
+              print(f"Skipping '{secret_name}' in environment because it is already managed via ECS secrets.")
+              env_dict.pop(secret_name, None)
+
+          container["image"] = image_uri
+          container["environment"] = [
+              {"name": k, "value": v} for k, v in sorted(env_dict.items())
+          ]
+
+          allowed_keys = (
+              "family",
+              "taskRoleArn",
+              "executionRoleArn",
+              "networkMode",
+              "containerDefinitions",
+              "volumes",
+              "placementConstraints",
+              "requiresCompatibilities",
+              "cpu",
+              "memory",
+              "pidMode",
+              "ipcMode",
+              "proxyConfiguration",
+              "inferenceAccelerators",
+              "ephemeralStorage",
+              "runtimePlatform",
+              "enableFaultInjection",
+          )
+          payload = {
+              k: task_def[k]
+              for k in allowed_keys
+              if k in task_def and task_def[k] is not None
+          }
+
+          print(f"Registering '{family}' with image '{image_uri}' and env keys: {sorted(env_dict.keys())}")
+          payload_path = "task-def.json"
+          try:
+              with open(payload_path, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, indent=2)
+
+              reg_cmd = [
+                  "aws", "ecs", "register-task-definition",
+                  "--cli-input-json", f"file://{payload_path}",
+                  "--query", "taskDefinition.{taskDefinitionArn:taskDefinitionArn,revision:revision,status:status}",
+                  "--output", "json",
+              ]
+              reg_res = subprocess.run(reg_cmd, capture_output=True, text=True)
+              if reg_res.returncode != 0:
+                  print(
+                      f"ERROR: Failed to register ECS task definition '{family}': {reg_res.stderr.strip()}",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              print(f"Registered new task definition revision: {reg_res.stdout.strip()}")
+          finally:
+              if os.path.exists(payload_path):
+                  os.remove(payload_path)
+          EOF
