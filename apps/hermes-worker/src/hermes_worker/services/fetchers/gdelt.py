@@ -7,7 +7,7 @@ from hermes_ai.utils.rate_limiter import TbRateLimiter
 from hermes_db.services.source import DueSource
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.core.config import Settings, get_settings
-from hermes_worker.services.fetchers.base import BaseArticleFetcher, ParsedArticle
+from hermes_worker.services.fetchers.base import BaseFetcher, ParsedArticle
 
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def _extract_domain(url: str | None) -> str:
     return domain.split("/")[0].strip()
 
 
-class GDELTFetcher(BaseArticleFetcher):
+class GDELTFetcher(BaseFetcher):
     def __init__(
         self,
         rate_limiter: TbRateLimiter | None = None,

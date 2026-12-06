@@ -6,7 +6,7 @@ import feedparser
 import httpx
 from hermes_ai.utils.sanitization import strip_html_text
 from hermes_db.services.source import DueSource
-from hermes_worker.services.fetchers.base import BaseArticleFetcher, ParsedArticle
+from hermes_worker.services.fetchers.base import BaseFetcher, ParsedArticle
 
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ def _extract_content(entry: Mapping[str, object]) -> str | None:
 
 
 async def fetch_feed(
-    feed_url: str, *, user_agent: str = DEFAULT_USER_AGENT
+    feed_url: str, user_agent: str = DEFAULT_USER_AGENT
 ) -> list[ParsedArticle]:
     async with httpx.AsyncClient() as client:
         res = await client.get(
@@ -88,7 +88,7 @@ async def fetch_feed(
     return articles
 
 
-class RSSFetcher(BaseArticleFetcher):
+class RSSFetcher(BaseFetcher):
     def __init__(self, *, user_agent: str = DEFAULT_USER_AGENT) -> None:
         self._user_agent = user_agent
 

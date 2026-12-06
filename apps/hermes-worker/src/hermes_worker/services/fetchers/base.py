@@ -31,5 +31,5 @@ class ParsedArticle(BaseModel):
         return self.description
 
 
-class BaseArticleFetcher(Protocol):
+class BaseFetcher(Protocol):
     async def fetch_articles(self, source: DueSource) -> list[ParsedArticle]: ...

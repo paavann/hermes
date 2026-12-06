@@ -1,7 +1,7 @@
 import argparse
 from datetime import UTC, datetime
 from hermes_worker.handlers.commands import (
-    WorkerCmd,
+    WorkerCommands,
     handle_audit_sources,
     handle_build_events,
     handle_healthcheck,
@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     ingest = subparsers.add_parser(
-        WorkerCmd.INGEST_ARTICLES.value,
+        WorkerCommands.INGEST_ARTICLES.value,
         help="Fetch due sources and write the article ledger",
     )
     ingest.add_argument(
@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     build = subparsers.add_parser(
-        WorkerCmd.BUILD_EVENTS.value,
+        WorkerCommands.BUILD_EVENTS.value,
         help="Cluster articles into events, describe, score, thread, and reconcile",
     )
     build.set_defaults(
@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     maintain = subparsers.add_parser(
-        WorkerCmd.MAINTAIN_EVENTS.value,
+        WorkerCommands.MAINTAIN_EVENTS.value,
         help="Apply lifecycle transitions, reconcile counts, and retention",
     )
     maintain.add_argument(
@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     audit = subparsers.add_parser(
-        WorkerCmd.AUDIT_SOURCES.value,
+        WorkerCommands.AUDIT_SOURCES.value,
         help="Probe configured feeds and sample articles without writing to the database",
     )
     audit.set_defaults(
@@ -82,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     healthcheck = subparsers.add_parser(
-        WorkerCmd.HEALTHCHECK.value,
+        WorkerCommands.HEALTHCHECK.value,
         help="Check database connectivity, schema, queue depth, and stale claims",
     )
     healthcheck.set_defaults(
@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     reset = subparsers.add_parser(
-        WorkerCmd.RESET.value,
+        WorkerCommands.RESET.value,
         help="Drop all local database objects and recreate PostGIS/vector extensions",
     )
     reset.add_argument(

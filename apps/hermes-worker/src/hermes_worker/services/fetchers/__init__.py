@@ -1,5 +1,5 @@
 from hermes_worker.services.fetchers.base import (
-    BaseArticleFetcher,
+    BaseFetcher,
     ParsedArticle,
 )
 from hermes_worker.services.fetchers.gdelt import GDELTFetcher
@@ -8,7 +8,7 @@ from hermes_worker.services.fetchers.sitemap import SitemapFetcher
 
 
 __all__ = [
-    "BaseArticleFetcher",
+    "BaseFetcher",
     "GDELTFetcher",
     "ParsedArticle",
     "RSSFetcher",

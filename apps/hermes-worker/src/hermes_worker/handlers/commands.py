@@ -1,7 +1,7 @@
 import argparse
 import enum
 import logging
-from hermes_db.services import load_sources_config
+from hermes_db.services import load_sources_config, reset_local_schema
 from hermes_db.session import AsyncSessionLocal
 from hermes_worker.core.config import Settings, get_settings
 from hermes_worker.jobs.commands import (
@@ -10,11 +10,7 @@ from hermes_worker.jobs.commands import (
     run_ingest_articles,
     run_maintain_events,
 )
-from hermes_worker.services.reset import (
-    ResetGuardError,
-    reset_local_schema,
-    validate_reset_target,
-)
+from hermes_worker.services.reset import ResetGuardError, validate_reset_target
 from hermes_worker.services.source_audit import audit_sources, format_audit
 
 
@@ -22,7 +18,7 @@ logger = logging.getLogger(__name__)
 settings: Settings = get_settings()
 
 
-class WorkerCmd(enum.StrEnum):
+class WorkerCommands(enum.StrEnum):
     INGEST_ARTICLES = "ingest-articles"
     BUILD_EVENTS = "build-events"
     MAINTAIN_EVENTS = "maintain-events"
