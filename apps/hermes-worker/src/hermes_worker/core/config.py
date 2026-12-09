@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     EVENT_CLUSTER_COUNTRY_LIMIT: int = Field(default=20, gt=0)
     EVENT_CLUSTER_CANDIDATE_CAP: int = Field(default=40, gt=0)
     EVENT_CLUSTER_ADJUDICATION_BATCH_SIZE: int = Field(default=10, gt=0, le=20)
-    EVENT_CLUSTER_LLM_PAIRS_PER_RUN: int = Field(default=25, ge=0)
+    EVENT_CLUSTER_LLM_PAIRS_PER_RUN: int = Field(default=40, ge=0)
 
     # event description synthesis.
     EVENT_DESCRIBE_BATCH_SIZE: int = Field(default=5, gt=0, le=20)
@@ -110,9 +110,15 @@ class Settings(BaseSettings):
     THREAD_MIN_GROUP: int = Field(default=2, ge=2)
 
     # duplicate event reconciliation.
-    EVENT_RECONCILE_WINDOW_HOURS: int = Field(default=48, gt=0)
-    EVENT_RECONCILE_LIMIT: int = Field(default=200, gt=0)
-    EVENT_MERGE_LLM_PAIRS_PER_RUN: int = Field(default=10, ge=0)
+    EVENT_RECONCILE_WINDOW_HOURS: int = Field(default=72, gt=0)
+    EVENT_RECONCILE_LIMIT: int = Field(default=300, gt=0)
+    EVENT_MERGE_LLM_PAIRS_PER_RUN: int = Field(default=25, ge=0)
+
+    # group-level occurrence consolidation.
+    EVENT_CONSOLIDATE_WINDOW_HOURS: int = Field(default=72, gt=0)
+    EVENT_CONSOLIDATE_THREAD_LIMIT: int = Field(default=50, gt=0)
+    EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT: int = Field(default=20, gt=1)
+    EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN: int = Field(default=20, ge=0)
 
     # pairwise event relationships.
     RELATIONSHIP_EVENT_LIMIT: int = Field(default=100, gt=0)
@@ -127,7 +133,7 @@ class Settings(BaseSettings):
     ARTICLE_CLAIM_BATCH_SIZE: int = Field(default=50, gt=0)
     ARTICLE_CLAIM_STALE_MINUTES: int = Field(default=30, gt=0)
     ARTICLE_MAX_ATTEMPTS: int = Field(default=3, ge=1)
-    MAX_LLM_CALLS_PER_RUN: int = Field(default=120, gt=0)
+    MAX_LLM_CALLS_PER_RUN: int = Field(default=160, gt=0)
 
     # ingestion window and fetch fan-out.
     ARTICLE_MAX_AGE_HOURS: int = Field(default=72, gt=0)
