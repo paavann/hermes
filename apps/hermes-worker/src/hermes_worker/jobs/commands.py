@@ -3,12 +3,12 @@ import logging
 from collections.abc import Sequence
 from datetime import datetime
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import Stage, create_job_context
+from hermes_worker.jobs.context import create_job_context
 from hermes_worker.jobs.locks import LockName
-from hermes_worker.jobs.runner import StageResult, run_stages
 from hermes_worker.jobs.stages import (
     AnalyzeStage,
     ClusterStage,
+    ConsolidateStage,
     DescribeStage,
     EventLifecycleStage,
     HealthcheckStage,
@@ -22,26 +22,11 @@ from hermes_worker.jobs.stages import (
     ThreadLifecycleStage,
     ThreadStage,
 )
+from hermes_worker.jobs.stages.runner import StageResult, run_stages
+from hermes_worker.jobs.stages.types import Stage
 
 
 logger = logging.getLogger(__name__)
-
-
-BUILD_STAGES: tuple[Stage, ...] = (
-    ClusterStage(),
-    DescribeStage(),
-    ScoreStage(),
-    ReconcileStage(),
-    RelationshipStage(),
-    ThreadStage(),
-)
-MAINTAIN_STAGES: tuple[Stage, ...] = (
-    RequeueStaleClaimsStage(),
-    EventLifecycleStage(),
-    ThreadLifecycleStage(),
-    MaintenanceStage(),
-)
-HEALTHCHECK_STAGES: tuple[Stage, ...] = (HealthcheckStage(),)
 
 
 def _summarize(results: Sequence[StageResult]) -> str:
@@ -52,7 +37,7 @@ def _summarize(results: Sequence[StageResult]) -> str:
     )
 
 
-async def run_ingest_articles(*, settings: Settings, force: bool) -> None:
+async def run_ingest_articles(settings: Settings, force: bool) -> None:
     async with create_job_context(settings, with_ai=True) as ctx:
         results = await run_stages(
             ctx,
@@ -70,7 +55,15 @@ async def run_build_events(settings: Settings) -> None:
     ) as ctx:
         results = await run_stages(
             ctx,
-            BUILD_STAGES,
+            (
+                ClusterStage(),
+                DescribeStage(),
+                ScoreStage(),
+                ReconcileStage(),
+                ThreadStage(),
+                ConsolidateStage(),
+                RelationshipStage(),
+            ),
             lock_name=LockName.BUILD_EVENTS,
         )
     logger.info("build-events finished: %s.", _summarize(results))
@@ -81,6 +74,12 @@ async def run_maintain_events(
     *,
     requeue_since: datetime | None = None,
 ) -> None:
+    MAINTAIN_STAGES: tuple[Stage, ...] = (
+        RequeueStaleClaimsStage(),
+        EventLifecycleStage(),
+        ThreadLifecycleStage(),
+        MaintenanceStage(),
+    )
     stages: tuple[Stage, ...] = MAINTAIN_STAGES
     if requeue_since is not None:
         stages = (RequeueArticlesStage(since=requeue_since), *MAINTAIN_STAGES)
@@ -95,5 +94,5 @@ async def run_maintain_events(
 
 async def run_healthcheck(*, settings: Settings) -> None:
     async with create_job_context(settings) as ctx:
-        results = await run_stages(ctx, HEALTHCHECK_STAGES)
+        results = await run_stages(ctx, (HealthcheckStage(),))
     logger.info("healthcheck finished: %s.", _summarize(results))

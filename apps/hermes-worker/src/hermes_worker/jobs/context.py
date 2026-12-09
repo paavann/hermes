@@ -1,12 +1,10 @@
 from __future__ import annotations
-import enum
 import logging
 import os
 import socket
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
-from typing import Protocol
+from dataclasses import dataclass
 from hermes_ai import GeocodingService, HermesAi
 from hermes_db.services import GeocodeCacheService
 from hermes_db.session import AsyncSessionLocal, get_engine
@@ -17,36 +15,6 @@ from hermes_worker.jobs.errors import BudgetExhaustedError, JobError
 
 
 logger = logging.getLogger(__name__)
-
-
-class StageName(enum.StrEnum):
-    INGEST = "ingest"
-    ANALYZE = "analyze"
-    CLUSTER = "cluster"
-    DESCRIBE = "describe"
-    SCORE = "score"
-    THREAD = "thread"
-    RECONCILE = "reconcile"
-    RELATIONSHIP = "relationship"
-    REQUEUE_CLAIMS = "requeue-claims"
-    REQUEUE_ARTICLES = "requeue-articles"
-    EVENT_LIFECYCLE = "event-lifecycle"
-    THREAD_LIFECYCLE = "thread-lifecycle"
-    MAINTENANCE = "maintenance"
-    HEALTHCHECK = "healthcheck"
-
-
-class StageOutcome(enum.StrEnum):
-    SUCCEEDED = "succeeded"
-    SKIPPED = "skipped"
-
-
-@dataclass(slots=True)
-class StageStats:
-    counters: dict[str, int] = field(default_factory=dict)
-
-    def add(self, name: str, amount: int = 1) -> None:
-        self.counters[name] = self.counters.get(name, 0) + amount
 
 
 @dataclass(slots=True)
@@ -70,17 +38,16 @@ class LlmBudget:
 
 
 @dataclass(frozen=True, slots=True)
-class WorkerIdentity:
+class WorkerId:
     hostname: str
     pid: int
-
     @property
     def id(self) -> str:
         return f"{self.hostname}:{self.pid}"[:128]
 
 
-def build_worker_identity() -> WorkerIdentity:
-    return WorkerIdentity(hostname=socket.gethostname(), pid=os.getpid())
+def build_worker_identity() -> WorkerId:
+    return WorkerId(hostname=socket.gethostname(), pid=os.getpid())
 
 
 @dataclass(slots=True)
@@ -88,7 +55,7 @@ class JobContext:
     settings: Settings
     engine: AsyncEngine
     session_factory: async_sessionmaker[AsyncSession]
-    identity: WorkerIdentity
+    identity: WorkerId
     budget: LlmBudget
     ai: HermesAi | None = None
     geocoder: GeocodingService | None = None
@@ -108,9 +75,9 @@ class JobContext:
     async def flush_telemetry(self) -> None:
         if self._telemetry_flushed or self.ai is None:
             return
-        self._telemetry_flushed = True
         try:
             await self.ai.aclose()
+            self._telemetry_flushed = True
         except Exception as exc:
             logger.warning("failed to flush telemetry: %s.", exc)
 
@@ -119,12 +86,6 @@ class JobContext:
         if self.geocode_session is not None:
             await self.geocode_session.close()
             self.geocode_session = None
-
-
-class Stage(Protocol):
-    name: StageName
-
-    async def run(self, ctx: JobContext) -> StageStats: ...
 
 
 @asynccontextmanager
