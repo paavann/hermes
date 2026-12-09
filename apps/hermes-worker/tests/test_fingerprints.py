@@ -1,4 +1,4 @@
-from hermes_worker.jobs.fingerprints import (
+from hermes_worker.services.fingerprints import (
     cosine_similarity,
     hamming_distance_hex,
     normalize_tokens,

@@ -11,7 +11,7 @@ from hermes_db.enums import (
     EventStatus,
 )
 from hermes_db.services import AssignableArticle, EventCandidate, EventPairState
-from hermes_worker.jobs.pair_score import (
+from hermes_worker.services.pair_score import (
     AUTO_ATTACH_THRESHOLD,
     LLM_BAND_THRESHOLD,
     GeoLocation,
@@ -210,15 +210,24 @@ def test_article_pair_auto_attach_for_identical_story() -> None:
     assert result.components["location"] == 1.0
 
 
-def test_article_pair_vetoes_incompatible_forms() -> None:
+def test_article_pair_caps_incompatible_forms_below_auto_attach() -> None:
     result = score_pair(
-        _article(event_form=EventForm.INCIDENT),
-        _candidate(event_form=EventForm.PLANNED_EVENT),
+        _article(
+            event_form=EventForm.INCIDENT,
+            embedding=(1.0, 0.0),
+        ),
+        _candidate(
+            event_form=EventForm.PLANNED_EVENT,
+            embedding=(1.0, 0.0),
+        ),
         article_location=None,
     )
 
-    assert result.veto == "event_form"
-    assert result.score == 0.0
+    assert result.veto is None
+    assert result.components["event_form"] == 0.0
+    assert result.score < AUTO_ATTACH_THRESHOLD
+    assert result.score >= LLM_BAND_THRESHOLD
+    assert result.band == "llm"
 
 
 def test_article_pair_vetoes_time_window_beyond_seven_days() -> None:

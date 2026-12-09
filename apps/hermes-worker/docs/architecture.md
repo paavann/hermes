@@ -52,9 +52,10 @@ flowchart LR
     Cluster --> Describe["Describe\nevent synthesis"]
     Describe --> Score["Score\nimportance_score"]
     Score --> Reconcile["Reconcile\nduplicate-event merge"]
-    Reconcile --> Relationship["Relationship\ntyped cross-event links"]
-    Relationship --> Thread["Thread\npersistent topic grouping"]
-    Thread --> Serve["API + map"]
+    Reconcile --> Thread["Thread\npersistent topic grouping"]
+    Thread --> Consolidate["Consolidate\nsame-occurrence grouping"]
+    Consolidate --> Relationship["Relationship\ntyped cross-event links"]
+    Relationship --> Serve["API + map"]
 ```
 
 ### 2.1 Command Cadence
@@ -62,7 +63,7 @@ flowchart LR
 | Command | Schedule | Scope | LLM |
 | :--- | :--- | :--- | :--- |
 | `ingest-articles` | hourly | Fetch feeds, write the article ledger, label, embed, and assign syndication families | yes |
-| `build-events` | hourly | Cluster articles into events, describe, verify, score, merge duplicates, discover pairwise relationships, update threads | yes |
+| `build-events` | hourly | Cluster articles into events, describe, verify, score, merge duplicates, thread events, consolidate same-occurrence coverage, discover pairwise relationships | yes |
 | `maintain-events` | daily | Requeue stale claims, lifecycle transitions, retention, consistency checks | no |
 | `healthcheck` | on demand | Connectivity, schema, queue depth, stale claims | no |
 
@@ -96,7 +97,7 @@ stateDiagram-v2
 2. Select due active sources, respecting `fetch_interval_minutes` and failure backoff.
 3. Fetch feeds with `SOURCE_FETCH_CONCURRENCY` (default `5`).
 4. Drop entries older than `ARTICLE_MAX_AGE_HOURS` (default `72`) and clamp future timestamps beyond `ARTICLE_FUTURE_SKEW_HOURS` (default `2`).
-5. Canonicalize URLs (`jobs/urls.py`) and insert ledger rows with `ON CONFLICT DO NOTHING`.
+5. Canonicalize URLs (`services/urls.py`) and insert ledger rows with `ON CONFLICT DO NOTHING`.
 6. Record source success/failure health.
 
 The ledger stores `title`, original `url`, `canonical_url`, `canonical_url_hash`, `source_id`, `published_at`, `feed_summary`, and `language`. Raw article bodies are processed transiently in memory and never persisted to disk.
@@ -212,12 +213,32 @@ if SINGLE_SOURCE: score = min(score, 65)
 
 ```
 jobs/
-  actors.py         normalized actor labels and coordinates
-  context.py        JobContext, LlmBudget, Stage, StageStats, WorkerIdentity
-  runner.py         ordered stage execution and optional advisory lock
-  errors.py         error formatting helpers
+  context.py        JobContext, LlmBudget, WorkerId
+  types.py          Stage, StageName, StageOutcome, StageStats
+  errors.py         job exceptions and error formatting helpers
   locks.py          per-command Postgres advisory locks
   queue.py          ArticleQueue claim/mark/fail/requeue
+  commands.py       ingest-articles, build-events, maintain-events, healthcheck
+  stages/
+    runner.py       ordered stage execution and optional advisory lock
+    ingestion/
+      ingest.py     source sync, feed fetch, ledger insert, source health
+      analyze.py    transient fetch, labels, embeddings, family assignment
+    events/
+      cluster.py      incident clustering, adjudication, verification
+      describe.py     event synthesis, actor extraction, geocoding
+      score.py        importance score recompute for all active events
+      reconcile.py    event merge deduplication, gray adjudication
+      relationship.py pairwise cross-event relationship classification and upsert
+      thread.py       thread assignment, candidate scoring, creation
+      consolidate.py  same-occurrence event consolidation
+    ops/
+      maintenance.py  stale claims, event lifecycle, thread lifecycle,
+                      count reconciliation, retention, consistency report
+      healthcheck.py  connectivity, schema, queue depth, stale claims
+
+services/
+  actors.py         normalized actor labels and coordinates
   urls.py           URL canonicalization and ledger hash
   fingerprints.py   token normalization, SimHash, cosine similarity
   fetch.py          SSRF-safe, robots-aware transient body fetcher + Google News URL resolver (DotsSplashUi RPC)
@@ -225,19 +246,8 @@ jobs/
   labels.py         label payload, gate policy, text selection, hashes
   families.py       syndication-family matching
   pair_score.py     article-pair and event-pair scoring, vetoes, bands
-  commands.py       ingest-articles, build-events, maintain-events, healthcheck
-  stages/
-    ingest.py       source sync, feed fetch, ledger insert, source health
-    analyze.py      transient fetch, labels, embeddings, family assignment
-    cluster.py      incident clustering, adjudication, verification
-    describe.py     event synthesis, actor extraction, geocoding
-    score.py        importance score recompute for all active events
-    reconcile.py    event merge deduplication, gray adjudication
-    relationship.py pairwise cross-event relationship classification and upsert
-    thread.py       thread assignment, candidate scoring, creation
-    maintenance.py  stale claims, event lifecycle, thread lifecycle,
-                    count reconciliation, retention, consistency report
-    healthcheck.py  connectivity, schema, queue depth, stale claims
+  source_audit.py   read-only manual feed and paywall probe
+  reset.py          local database reset target guard
 ```
 
 ### 5.2 Command Surface
@@ -305,10 +315,11 @@ score = 0.40 * embedding_cosine
 
 **Hard vetoes** (immediately score 0):
 
-- Incompatible `event_form` values (e.g. `INCIDENT` vs. `PLANNED_EVENT`).
 - Conflicting specific locations > 100 km apart with different admin regions.
 - Time delta > 7 days.
 - Non-empty, disjoint top entity sets.
+
+Incompatible `event_form` values (e.g. `INCIDENT` vs. `PLANNED_EVENT`) no longer veto. They cap the pair below the auto-attach band so preview, hearing, and reaction coverage reaches LLM adjudication without ever auto-attaching across forms.
 
 **Bands**:
 
@@ -437,16 +448,26 @@ Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `me
 
 **Survivor selection**: more members wins; on a tie, the older event wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), and `EventMergeService` deletes direct survivor↔loser edges and repoints third-party `event_relationships` rows to the survivor. The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
 
+### 6.6 Same-Occurrence Consolidation (`CONSOLIDATE` stage)
+
+`CONSOLIDATE` runs after threading and before relationship discovery. Pairwise scoring and adjudication only compare one pair at a time, so coverage forms of a single occurrence can survive as separate pins. This stage loads story threads with at least two recently touched events, sends up to `EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT` (default 20) events to one LLM call per thread, and merges events assigned to the same `occurrence` number.
+
+- The prompt distinguishes occurrence from storyline: a preview, the milestone, and reactions to it are one occurrence; a separate hearing, policy decision, protest, retaliation, or cross-border official statement is a distinct occurrence.
+- Events below `CONSOLIDATION_MIN_CONFIDENCE = 0.60` and groups that span multiple country codes stay separate.
+- Survivor selection follows the merge policy (most members, then earliest report). The survivor is rescored and the thread is recomputed in the same transaction.
+- Clean all-distinct results are cached in `cluster_decisions` keyed by thread id, event ids, member hashes, and prompt version. The key changes after a merge because the loser leaves the thread, so stale groupings cannot suppress a later consolidation.
+- Per-run spend is capped by `EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN` (default 20) and the shared `MAX_LLM_CALLS_PER_RUN` budget.
+
 #### Pairwise Event Relationships (`RELATIONSHIP` stage)
 
-After duplicate merges settle in `RECONCILE`, `RelationshipStage` recalls distinct active/stale non-dropped event pairs within `RELATIONSHIP_WINDOW_DAYS` (default `10`) using:
+After duplicate merges settle in `RECONCILE` and same-occurrence coverage collapses in `CONSOLIDATE`, `RelationshipStage` recalls distinct active/stale non-dropped event pairs within `RELATIONSHIP_WINDOW_DAYS` (default `10`) using:
 1. pgvector ANN similarity (`>= RELATIONSHIP_MIN_EMBEDDING_SIM`, default `0.62`, up to `RELATIONSHIP_NEIGHBORS_PER_EVENT = 8` per anchor),
 2. Shared extracted actors (`MAX_ACTOR_NEIGHBORS_PER_EVENT = 6` per anchor), and
 3. Soft shared-entity fallback without country restrictions (pairs sharing only 1 entity require embedding cosine `>= 0.50` when both vectors share a model).
 
 Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1>|<id2>|<hash1>|<hash2>|<prompt_version>"`, capped at `RELATIONSHIP_LLM_PAIRS_PER_RUN = 30`) are classified via `HermesAi.relationships` into `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, or `NONE`. Confidence-gated relationships (`>= RELATIONSHIP_MIN_CONFIDENCE = 0.70`) persist to `event_relationships`, while high-confidence `SAME_INCIDENT` classifications trigger guarded `_try_auto_merge_same_incident` merges followed by survivor rescoring and thread recomputation.
 
-### 6.6 Maintenance (Phase 7)
+### 6.7 Maintenance (Phase 7)
 
 `maintain-events` runs four stages daily:
 

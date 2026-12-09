@@ -7,6 +7,7 @@ from hermes_ai.services.geocoding import (
     _NOT_FOUND,
     GeocodingResult,
     GeocodingService,
+    _cache_key,
     clean_location_name,
 )
 from hermes_db.models import GeocodeCache
@@ -72,7 +73,7 @@ class TestWorkerGeocodingService:
 
                 assert res == expected
                 mock_cache_service.save_geocode_result.assert_awaited_once_with(
-                    location_name="tokyo, japan|",
+                    location_name=_cache_key("Tokyo, Japan", None),
                     latitude=35.6762,
                     longitude=139.6503,
                     display_name="Tokyo, Japan",
@@ -92,7 +93,7 @@ class TestWorkerGeocodingService:
 
                 assert res is None
                 mock_cache_service.save_geocode_result.assert_awaited_once_with(
-                    location_name="unreachable fantasy land|",
+                    location_name=_cache_key("Unreachable Fantasy Land", None),
                     latitude=None,
                     longitude=None,
                     display_name=None,

@@ -1,6 +1,6 @@
 """Unit tests for worker healthcheck schema evaluation."""
 
-from hermes_worker.jobs.stages.healthcheck import (
+from hermes_worker.jobs.stages.ops.healthcheck import (
     EXPECTED_COLUMNS,
     SchemaReport,
     evaluate_schema,

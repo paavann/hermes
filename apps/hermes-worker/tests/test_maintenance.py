@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from hermes_db.services.event_lifecycle import LifecycleResult
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.stages.maintenance import (
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.ops.maintenance import (
     EventLifecycleStage,
     RequeueStaleClaimsStage,
     ThreadLifecycleStage,
@@ -37,7 +37,7 @@ def _context(settings: Settings) -> tuple[JobContext, AsyncMock]:
         settings=settings,
         engine=MagicMock(),
         session_factory=MagicMock(return_value=session_cm),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=1),
     )
     return ctx, session
@@ -47,7 +47,7 @@ def test_requeue_stale_claims_stage_commits_and_counts() -> None:
     async def _test() -> None:
         ctx, session = _context(_settings())
 
-        with patch("hermes_worker.jobs.stages.maintenance.ArticleQueue") as queue_cls:
+        with patch("hermes_worker.jobs.stages.ops.maintenance.ArticleQueue") as queue_cls:
             queue = queue_cls.return_value
             queue.requeue_stale = AsyncMock(return_value=(2, 1))
 
@@ -71,7 +71,7 @@ def test_event_lifecycle_stage_commits_and_counts() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.maintenance.EventLifecycleService"
+            "hermes_worker.jobs.stages.ops.maintenance.EventLifecycleService"
         ) as service_cls:
             service = service_cls.return_value
             service.run = AsyncMock(return_value=LifecycleResult(staled=4, archived=2))
@@ -94,7 +94,7 @@ def test_event_lifecycle_stage_does_not_commit_on_failure() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.maintenance.EventLifecycleService"
+            "hermes_worker.jobs.stages.ops.maintenance.EventLifecycleService"
         ) as service_cls:
             service = service_cls.return_value
             service.run = AsyncMock(side_effect=RuntimeError("database unavailable"))
@@ -112,7 +112,7 @@ def test_thread_lifecycle_stage_commits_and_counts() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.maintenance.ThreadService"
+            "hermes_worker.jobs.stages.ops.maintenance.ThreadService"
         ) as service_cls:
             service = service_cls.return_value
             service.run_lifecycle = AsyncMock(return_value={"dormant": 3, "ended": 1})

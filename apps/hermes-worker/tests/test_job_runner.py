@@ -5,17 +5,11 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 import pytest
-from hermes_worker.jobs.context import (
-    JobContext,
-    LlmBudget,
-    StageName,
-    StageOutcome,
-    StageStats,
-    WorkerIdentity,
-)
-from hermes_worker.jobs.errors import BudgetExhaustedError
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.errors import BudgetExhaustedError, format_error
 from hermes_worker.jobs.locks import LockName
-from hermes_worker.jobs.runner import format_error, run_stages
+from hermes_worker.jobs.stages.runner import run_stages
+from hermes_worker.jobs.stages.types import StageName, StageOutcome, StageStats
 
 
 def test_budget_reserves_and_reports_remaining() -> None:
@@ -68,7 +62,7 @@ def _context() -> JobContext:
         settings=MagicMock(),
         engine=MagicMock(),
         session_factory=MagicMock(),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=1),
     )
 
@@ -80,7 +74,7 @@ async def _acquired(_engine: object, _key: int) -> AsyncGenerator[bool]:
 
 def test_runner_returns_empty_for_no_stages(monkeypatch: pytest.MonkeyPatch) -> None:
     opened = MagicMock()
-    monkeypatch.setattr("hermes_worker.jobs.runner.advisory_lock", opened)
+    monkeypatch.setattr("hermes_worker.jobs.stages.runner.advisory_lock", opened)
 
     results = asyncio.run(
         run_stages(_context(), [], lock_name=LockName.MAINTAIN_EVENTS)
@@ -92,7 +86,7 @@ def test_runner_returns_empty_for_no_stages(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_runner_runs_success(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "hermes_worker.jobs.runner.advisory_lock",
+        "hermes_worker.jobs.stages.runner.advisory_lock",
         _acquired,
     )
     ctx = _context()
@@ -108,7 +102,7 @@ def test_runner_runs_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_runner_reraises_stage_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "hermes_worker.jobs.runner.advisory_lock",
+        "hermes_worker.jobs.stages.runner.advisory_lock",
         _acquired,
     )
     ctx = _context()
@@ -124,7 +118,7 @@ def test_runner_skips_when_lock_is_held(monkeypatch: pytest.MonkeyPatch) -> None
         yield False
 
     monkeypatch.setattr(
-        "hermes_worker.jobs.runner.advisory_lock",
+        "hermes_worker.jobs.stages.runner.advisory_lock",
         _held,
     )
     ctx = _context()
@@ -141,7 +135,7 @@ def test_runner_without_lock_does_not_touch_advisory_locks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     opened = MagicMock()
-    monkeypatch.setattr("hermes_worker.jobs.runner.advisory_lock", opened)
+    monkeypatch.setattr("hermes_worker.jobs.stages.runner.advisory_lock", opened)
     stage = _FakeStage(StageName.HEALTHCHECK)
 
     results = asyncio.run(run_stages(_context(), [stage]))
@@ -152,7 +146,7 @@ def test_runner_without_lock_does_not_touch_advisory_locks(
 
 def test_runner_flushes_telemetry_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "hermes_worker.jobs.runner.advisory_lock",
+        "hermes_worker.jobs.stages.runner.advisory_lock",
         _acquired,
     )
     ctx = _context()

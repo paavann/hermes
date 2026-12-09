@@ -16,8 +16,8 @@ from hermes_ai.models.labels import LabelLocation, LabelScope
 from hermes_db.enums import EventScope, ImpactLevel
 from hermes_db.services import MemberRecord
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, StageStats, WorkerIdentity
-from hermes_worker.jobs.stages.describe import (
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.events.describe import (
     MAX_HEADLINE_CHARS,
     MAX_SUMMARY_CHARS,
     _apply_description,
@@ -28,6 +28,7 @@ from hermes_worker.jobs.stages.describe import (
     _member_locations,
     _one_per_family,
 )
+from hermes_worker.jobs.stages.types import StageStats
 
 
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -211,7 +212,7 @@ def _context(geocoder: object) -> JobContext:
         settings=Settings(_env_file=None, DB_PASSWORD="worker-secret-pass"),
         engine=MagicMock(),
         session_factory=MagicMock(),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=1),
         geocoder=geocoder,  # type: ignore[arg-type]
     )

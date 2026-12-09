@@ -3,13 +3,14 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock
 import pytest
 from hermes_db.enums import IngestStatus
 from hermes_db.models.article import Article
 from sqlalchemy import delete, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from hermes_worker.jobs.queue import ArticleQueue
+from hermes_db.services import ArticleQueue
 from tests.integration_utils import make_engine, require_schema
 
 
@@ -31,14 +32,22 @@ def _article(
     )
 
 
-class TestClaimStatement:
+class TestClaim:
     def test_uses_skip_locked_limit_and_returning(self) -> None:
-        stmt = ArticleQueue.claim_statement(
-            status=IngestStatus.NEW,
-            limit=10,
-            worker_id="worker-a",
-            max_attempts=3,
+        session = AsyncMock()
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = []
+        session.execute.return_value = result
+
+        asyncio.run(
+            ArticleQueue(session).claim(
+                status=IngestStatus.NEW,
+                limit=10,
+                worker_id="worker-a",
+                max_attempts=3,
+            )
         )
+        stmt = session.execute.call_args.args[0]
         sql = str(
             stmt.compile(
                 dialect=postgresql.dialect(),
@@ -54,13 +63,17 @@ class TestClaimStatement:
         assert "ANALYZING" in sql
 
     def test_rejects_non_positive_limit(self) -> None:
+        session = AsyncMock()
         with pytest.raises(ValueError, match="claim limit"):
-            ArticleQueue.claim_statement(
-                status=IngestStatus.NEW,
-                limit=0,
-                worker_id="worker-a",
-                max_attempts=3,
+            asyncio.run(
+                ArticleQueue(session).claim(
+                    status=IngestStatus.NEW,
+                    limit=0,
+                    worker_id="worker-a",
+                    max_attempts=3,
+                )
             )
+        session.execute.assert_not_awaited()
 
 
 @pytest.mark.integration

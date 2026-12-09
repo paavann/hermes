@@ -1,5 +1,5 @@
 import pytest
-from hermes_worker.jobs.urls import (
+from hermes_worker.services.urls import (
     canonical_url_hash,
     canonicalize_url,
 )

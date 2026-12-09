@@ -15,8 +15,8 @@ from hermes_ai import (
 from hermes_db.enums import ClusterDecisionKind, EventRelationshipType
 from hermes_db.services import RelationshipAnchorEvent, canonical_pair_key
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.stages.relationship import (
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.events.relationship import (
     RelationshipStage,
     _build_candidate_pair,
     _event_side,
@@ -56,7 +56,7 @@ def _context(
         settings=settings,
         engine=MagicMock(),
         session_factory=MagicMock(return_value=session_cm),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=budget),
         ai=ai,  # type: ignore[arg-type]
     )
@@ -323,7 +323,7 @@ class TestRelationshipStageRun:
             ctx, _session = _context(_settings())
 
             with patch(
-                "hermes_worker.jobs.stages.relationship.EventRelationshipService"
+                "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
             ) as service_cls:
                 service_cls.return_value.recent_anchor_events = AsyncMock(
                     return_value=[_anchor()]
@@ -357,10 +357,10 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.relationship.EventRelationshipService"
+                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
                 ) as service_cls,
                 patch(
-                    "hermes_worker.jobs.stages.relationship.ClusterDecisionService"
+                    "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
             ):
                 service = service_cls.return_value
@@ -452,10 +452,10 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.relationship.EventRelationshipService"
+                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
                 ) as service_cls,
                 patch(
-                    "hermes_worker.jobs.stages.relationship.ClusterDecisionService"
+                    "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
             ):
                 service = service_cls.return_value
@@ -504,10 +504,10 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.relationship.EventRelationshipService"
+                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
                 ) as service_cls,
                 patch(
-                    "hermes_worker.jobs.stages.relationship.ClusterDecisionService"
+                    "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
             ):
                 service = service_cls.return_value
@@ -612,16 +612,16 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.relationship.EventRelationshipService"
+                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
                 ) as service_cls,
                 patch(
-                    "hermes_worker.jobs.stages.relationship.ClusterDecisionService"
+                    "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.relationship.EventMergeService"
+                    "hermes_worker.jobs.stages.events.relationship.EventMergeService"
                 ) as merge_cls,
                 patch(
-                    "hermes_worker.jobs.stages.relationship.EventScoringService"
+                    "hermes_worker.jobs.stages.events.relationship.EventScoringService"
                 ) as scoring_cls,
             ):
                 service = service_cls.return_value

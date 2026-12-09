@@ -2,7 +2,8 @@
 
 import asyncio
 import pytest
-from hermes_worker.jobs.locks import LOCK_KEYS, LockName, advisory_lock, lock_key
+from hermes_db import advisory_lock
+from hermes_worker.jobs.locks import LOCK_KEYS, LockName, lock_key
 from tests.integration_utils import make_engine, require_schema
 
 

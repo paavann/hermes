@@ -21,10 +21,10 @@ from hermes_db.enums import (
 )
 from hermes_db.services import AnalysisArticle
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.fetch import FetchResult
-from hermes_worker.jobs.labels import build_label_input, label_input_hash
-from hermes_worker.jobs.stages.analyze import AnalyzeStage
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
+from hermes_worker.services.fetch import FetchResult
+from hermes_worker.services.labels import build_label_input, label_input_hash
 
 
 NOW = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
@@ -172,7 +172,7 @@ def _context(ai: _Ai) -> JobContext:
         settings=_settings(),
         engine=MagicMock(),
         session_factory=_session_factory(sessions),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=10),
         ai=ai,
     )
@@ -219,19 +219,19 @@ def _run(
 ) -> dict[str, int]:
     with (
         patch(
-            "hermes_worker.jobs.stages.analyze.ArticleQueue",
+            "hermes_worker.jobs.stages.ingestion.analyze.ArticleQueue",
             return_value=queue,
         ),
         patch(
-            "hermes_worker.jobs.stages.analyze.ArticleAnalysisService",
+            "hermes_worker.jobs.stages.ingestion.analyze.ArticleAnalysisService",
             return_value=analysis,
         ),
         patch(
-            "hermes_worker.jobs.stages.analyze.ArticleLabelService",
+            "hermes_worker.jobs.stages.ingestion.analyze.ArticleLabelService",
             return_value=labels,
         ),
         patch(
-            "hermes_worker.jobs.stages.analyze.ArticleFamilyService",
+            "hermes_worker.jobs.stages.ingestion.analyze.ArticleFamilyService",
             return_value=families,
         ),
     ):

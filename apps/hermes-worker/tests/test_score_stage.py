@@ -4,8 +4,8 @@ import asyncio
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.stages.score import ScoreStage
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.events.score import ScoreStage
 
 
 def _settings(**overrides: object) -> Settings:
@@ -27,7 +27,7 @@ def _context(settings: Settings) -> tuple[JobContext, AsyncMock]:
         settings=settings,
         engine=MagicMock(),
         session_factory=MagicMock(return_value=session_cm),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=10),
     )
     return ctx, session
@@ -46,7 +46,7 @@ def test_score_stage_pages_until_short_page() -> None:
         second_page = [_state()]
 
         with patch(
-            "hermes_worker.jobs.stages.score.EventScoringService"
+            "hermes_worker.jobs.stages.events.score.EventScoringService"
         ) as service_cls:
             service = service_cls.return_value
             service.active_states = AsyncMock(side_effect=[first_page, second_page])
@@ -73,7 +73,7 @@ def test_score_stage_counts_capped_and_breaking() -> None:
         ctx, _session = _context(_settings(EVENT_SCORE_PAGE_SIZE=10))
 
         with patch(
-            "hermes_worker.jobs.stages.score.EventScoringService"
+            "hermes_worker.jobs.stages.events.score.EventScoringService"
         ) as service_cls:
             service = service_cls.return_value
             service.active_states = AsyncMock(return_value=[_state()])
@@ -97,7 +97,7 @@ def test_score_stage_counts_missing_events() -> None:
         ctx, _session = _context(_settings(EVENT_SCORE_PAGE_SIZE=10))
 
         with patch(
-            "hermes_worker.jobs.stages.score.EventScoringService"
+            "hermes_worker.jobs.stages.events.score.EventScoringService"
         ) as service_cls:
             service = service_cls.return_value
             service.active_states = AsyncMock(return_value=[_state()])
@@ -115,7 +115,7 @@ def test_score_stage_with_no_events_is_idempotent() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.score.EventScoringService"
+            "hermes_worker.jobs.stages.events.score.EventScoringService"
         ) as service_cls:
             service = service_cls.return_value
             service.active_states = AsyncMock(return_value=[])

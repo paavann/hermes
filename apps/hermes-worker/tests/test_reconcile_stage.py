@@ -12,8 +12,8 @@ from hermes_ai import (
 from hermes_db.enums import EventScope, EventStatus
 from hermes_db.services import EventPairState
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.stages.reconcile import (
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.events.reconcile import (
     ReconcileStage,
     _candidate_pairs,
     _event_side,
@@ -51,7 +51,7 @@ def _context(
         settings=settings,
         engine=MagicMock(),
         session_factory=MagicMock(return_value=session_cm),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=budget),
         ai=ai,  # type: ignore[arg-type]
     )
@@ -181,7 +181,7 @@ class TestCandidatePairs:
 
 class TestSurvivor:
     def _pair(self, left: EventPairState, right: EventPairState):
-        from hermes_worker.jobs.pair_score import PairScore
+        from hermes_worker.services.pair_score import PairScore
 
         return MagicMock(
             left=left,
@@ -273,7 +273,7 @@ class TestAdjudicationBudget:
             stage = ReconcileStage()
             state = MagicMock()
             state.adjudicated_pairs = 0
-            from hermes_worker.jobs.context import StageStats
+            from hermes_worker.jobs.stages.types import StageStats
 
             state.stats = StageStats()
 
@@ -282,7 +282,7 @@ class TestAdjudicationBudget:
             pair.right = _state()
             pair.left_entities = frozenset({"kyiv"})
             pair.right_entities = frozenset({"kyiv"})
-            from hermes_worker.jobs.pair_score import PairScore
+            from hermes_worker.services.pair_score import PairScore
 
             pair.score = PairScore(
                 score=0.88,
@@ -292,7 +292,7 @@ class TestAdjudicationBudget:
             )
 
             with patch(
-                "hermes_worker.jobs.stages.reconcile.ClusterDecisionService"
+                "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
             ) as cache_cls:
                 cache_cls.return_value.get = AsyncMock(return_value=None)
                 decisions = await stage._adjudicate_gray(ctx, [pair], state)
@@ -310,7 +310,7 @@ class TestReconcileRun:
             ctx, _session = _context(_settings())
 
             with patch(
-                "hermes_worker.jobs.stages.reconcile.EventMergeService"
+                "hermes_worker.jobs.stages.events.reconcile.EventMergeService"
             ) as service_cls:
                 service = service_cls.return_value
                 service.recent_states = AsyncMock(return_value=[_state()])
@@ -380,13 +380,13 @@ class TestReconcileRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.reconcile.EventMergeService"
+                    "hermes_worker.jobs.stages.events.reconcile.EventMergeService"
                 ) as service_cls,
                 patch(
-                    "hermes_worker.jobs.stages.reconcile.ClusterDecisionService"
+                    "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.reconcile.EventScoringService"
+                    "hermes_worker.jobs.stages.events.reconcile.EventScoringService"
                 ) as scoring_cls,
             ):
                 service = service_cls.return_value

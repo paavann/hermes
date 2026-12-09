@@ -1,8 +1,8 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from hermes_db.services import FamilyCandidate
-from hermes_worker.jobs.families import find_family, origin_group
-from hermes_worker.jobs.fingerprints import simhash_hex
+from hermes_worker.services.families import find_family, origin_group
+from hermes_worker.services.fingerprints import simhash_hex
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)

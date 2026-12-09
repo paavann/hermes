@@ -57,11 +57,17 @@ class TestWorkerSettingsDefaults:
         assert s.ARTICLE_CLAIM_BATCH_SIZE == 50
         assert s.ARTICLE_CLAIM_STALE_MINUTES == 30
         assert s.ARTICLE_MAX_ATTEMPTS == 3
-        assert s.MAX_LLM_CALLS_PER_RUN == 120
+        assert s.MAX_LLM_CALLS_PER_RUN == 160
 
     def test_reconcile_and_relationship_defaults(self):
         s = _make_settings()
-        assert s.EVENT_RECONCILE_WINDOW_HOURS == 48
+        assert s.EVENT_RECONCILE_WINDOW_HOURS == 72
+        assert s.EVENT_RECONCILE_LIMIT == 300
+        assert s.EVENT_MERGE_LLM_PAIRS_PER_RUN == 25
+        assert s.EVENT_CONSOLIDATE_WINDOW_HOURS == 72
+        assert s.EVENT_CONSOLIDATE_THREAD_LIMIT == 50
+        assert s.EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT == 20
+        assert s.EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN == 20
         assert s.RELATIONSHIP_MODEL is None
         assert s.RELATIONSHIP_API is None
         assert s.RELATIONSHIP_MODEL_KWARGS is None

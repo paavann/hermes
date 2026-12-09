@@ -2,7 +2,7 @@ import asyncio
 import ipaddress
 from collections.abc import Sequence
 import httpx
-from hermes_worker.jobs.fetch import (
+from hermes_worker.services.fetch import (
     BodyFetcher,
     FetchReason,
     IpAddress,

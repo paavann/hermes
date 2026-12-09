@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from hermes_db.enums import ThreadKind, ThreadStatus
 from hermes_db.services import ThreadCandidate, ThreadEventSnapshot, ThreadMatch
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.stages.thread import (
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.events.thread import (
     ThreadStage,
     _centroid,
     _event_side,
@@ -45,7 +45,7 @@ def _context(settings: Settings) -> tuple[JobContext, AsyncMock]:
         settings=settings,
         engine=MagicMock(),
         session_factory=MagicMock(return_value=session_cm),
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=10),
     )
     return ctx, session
@@ -192,7 +192,7 @@ class TestThreadRun:
         async def _test() -> None:
             ctx, _session = _context(_settings())
 
-            with patch("hermes_worker.jobs.stages.thread.ThreadService") as service_cls:
+            with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service_cls.return_value.unthreaded_events = AsyncMock(return_value=[])
 
                 stats = await ThreadStage().run(ctx)
@@ -207,7 +207,7 @@ class TestThreadRun:
             event = _snapshot()
             match = _match(score=0.90)
 
-            with patch("hermes_worker.jobs.stages.thread.ThreadService") as service_cls:
+            with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[event])
                 service.ranked_candidates = AsyncMock(return_value=[match])
@@ -231,7 +231,7 @@ class TestThreadRun:
             thread.id = uuid.uuid4()
             thread.kind = ThreadKind.DEVELOPING
 
-            with patch("hermes_worker.jobs.stages.thread.ThreadService") as service_cls:
+            with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[first, second])
                 service.ranked_candidates = AsyncMock(return_value=[])
@@ -254,7 +254,7 @@ class TestThreadRun:
             first = _snapshot(entities=frozenset({"kyiv"}))
             second = _snapshot(entities=frozenset({"odesa"}))
 
-            with patch("hermes_worker.jobs.stages.thread.ThreadService") as service_cls:
+            with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[first, second])
                 service.ranked_candidates = AsyncMock(return_value=[])

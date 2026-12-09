@@ -6,8 +6,8 @@ import pytest
 from hermes_db.enums import CredibilityTier, SourceType
 from hermes_db.services import DueSource
 from hermes_worker.core.config import Settings
-from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerIdentity
-from hermes_worker.jobs.stages.ingest import (
+from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.stages.ingestion.ingest import (
     IngestStage,
     normalize_published_at,
     prepare_rows,
@@ -54,7 +54,7 @@ def _context(settings: Settings) -> tuple[JobContext, list[AsyncMock]]:
         settings=settings,
         engine=MagicMock(),
         session_factory=factory,
-        identity=WorkerIdentity(hostname="host", pid=1),
+        identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=1),
     )
     return ctx, sessions
@@ -96,13 +96,11 @@ async def _run_stage(
     due: list[DueSource],
     insert_count: int | list[int] = 1,
     sync_stats: dict[str, int] | None = None,
-    fetch_success: AsyncMock | None = None,
-    fetch_failure: AsyncMock | None = None,
+    fetch_result: AsyncMock | None = None,
 ) -> tuple[dict[str, int], MagicMock, MagicMock]:
     service = MagicMock()
     service.get_due_sources = AsyncMock(return_value=due)
-    service.record_fetch_success = fetch_success or AsyncMock()
-    service.record_fetch_failure = fetch_failure or AsyncMock()
+    service.record_fetch_result = fetch_result or AsyncMock()
 
     article_service = MagicMock()
     article_service.insert_ledger_rows = AsyncMock(
@@ -112,16 +110,16 @@ async def _run_stage(
 
     with (
         patch(
-            "hermes_worker.jobs.stages.ingest.sync_sources_from_config",
+            "hermes_worker.jobs.stages.ingestion.ingest.sync_sources_from_config",
             new_callable=AsyncMock,
             return_value=sync_stats or {"inserted": 0, "updated": 0, "disabled": 0},
         ),
         patch(
-            "hermes_worker.jobs.stages.ingest.SourceService",
+            "hermes_worker.jobs.stages.ingestion.ingest.SourceService",
             return_value=service,
         ) as service_cls,
         patch(
-            "hermes_worker.jobs.stages.ingest.ArticleService",
+            "hermes_worker.jobs.stages.ingestion.ingest.ArticleService",
             return_value=article_service,
         ) as article_cls,
     ):
@@ -135,13 +133,13 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         ctx, sessions = _context(_settings())
         source = _source()
         fetcher = _Fetcher([_article()])
-        fetch_success = AsyncMock()
+        fetch_result = AsyncMock()
 
         counters, _, article_cls = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[source],
-            fetch_success=fetch_success,
+            fetch_result=fetch_result,
         )
 
         assert counters == {
@@ -164,7 +162,7 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         assert rows[0]["canonical_url"] == "https://example.com/world/flooding"
         assert rows[0]["canonical_url_hash"] is not None
         assert rows[0]["language"] == "en"
-        fetch_success.assert_awaited_once()
+        fetch_result.assert_awaited_once_with(source.id, error=None)
         sessions[0].commit.assert_awaited_once()
 
     asyncio.run(_test())
@@ -259,19 +257,19 @@ def test_ingest_stage_records_fetch_failure() -> None:
     async def _test() -> None:
         ctx, _ = _context(_settings())
         fetcher = _Fetcher(error=RuntimeError("feed exploded"))
-        fetch_failure = AsyncMock()
+        fetch_result = AsyncMock()
 
         counters, _, article_cls = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[_source()],
-            fetch_failure=fetch_failure,
+            fetch_result=fetch_result,
         )
 
         assert counters["errors"] == 1
         assert counters["fetched"] == 0
-        fetch_failure.assert_awaited_once()
-        assert "RuntimeError: feed exploded" in fetch_failure.await_args.args[1]
+        fetch_result.assert_awaited_once()
+        assert "RuntimeError: feed exploded" in fetch_result.await_args.kwargs["error"]
         article_cls.return_value.insert_ledger_rows.assert_not_awaited()
 
     asyncio.run(_test())
@@ -280,17 +278,18 @@ def test_ingest_stage_records_fetch_failure() -> None:
 def test_ingest_stage_records_missing_fetcher() -> None:
     async def _test() -> None:
         ctx, _ = _context(_settings())
-        fetch_failure = AsyncMock()
+        fetch_result = AsyncMock()
 
         counters, _, _ = await _run_stage(
             IngestStage(fetchers={}),
             ctx,
             due=[_source()],
-            fetch_failure=fetch_failure,
+            fetch_result=fetch_result,
         )
 
         assert counters["errors"] == 1
-        fetch_failure.assert_awaited_once()
+        fetch_result.assert_awaited_once()
+        assert fetch_result.await_args.kwargs["error"] is not None
 
     asyncio.run(_test())
 

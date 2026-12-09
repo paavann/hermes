@@ -10,7 +10,7 @@ from hermes_db.enums import (
     ImpactLevel,
 )
 from hermes_db.services import AssignableArticle, EventCandidate
-from hermes_worker.jobs.stages.cluster import (
+from hermes_worker.jobs.stages.events.cluster import (
     _article_location,
     _article_side,
     _event_side,

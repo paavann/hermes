@@ -12,8 +12,8 @@ from hermes_db.enums import (
     SourceFetchPolicy,
 )
 from hermes_db.services import AnalysisArticle
-from hermes_worker.jobs.fetch import FetchReason, FetchResult
-from hermes_worker.jobs.labels import (
+from hermes_worker.services.fetch import FetchReason, FetchResult
+from hermes_worker.services.labels import (
     GateDecision,
     LabelPayload,
     build_embedding_text,
