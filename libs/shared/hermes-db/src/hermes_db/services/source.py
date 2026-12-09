@@ -93,6 +93,7 @@ class SourceService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    # get 
     async def get_due_sources(self, force: bool = False) -> list[DueSource]:
         stmt = select(Source).where(
             Source.is_active.is_(True),
@@ -111,43 +112,30 @@ class SourceService:
             if last is None:
                 due_sources.append(_to_due_source(source, last_fetched_at=None))
                 continue
-
             last = ensure_utc(last)
-
             if force or now >= last + _fetch_delay(source):
                 due_sources.append(_to_due_source(source, last_fetched_at=last))
 
         return due_sources
 
-    async def record_fetch_success(
-        self, source_id: uuid.UUID, fetched_at: datetime | None = None
-    ) -> None:
-        now = ensure_utc(fetched_at) if fetched_at is not None else datetime.now(UTC)
-        stmt = (
-            update(Source)
-            .where(Source.id == source_id)
-            .values(
-                last_fetched_at=now,
-                last_error=None,
-                consecutive_failures=0,
-            )
-        )
-        await self._session.execute(stmt)
-
-    async def record_fetch_failure(
+    async def record_fetch_result(
         self,
         source_id: uuid.UUID,
-        error: str,
-        failed_at: datetime | None = None,
+        *,
+        error: str | None = None,
+        recorded_at: datetime | None = None,
     ) -> None:
-        now = ensure_utc(failed_at) if failed_at is not None else datetime.now(UTC)
+        """Record a source fetch outcome, resetting or incrementing failure backoff."""
+        now = ensure_utc(recorded_at) if recorded_at is not None else datetime.now(UTC)
         stmt = (
             update(Source)
             .where(Source.id == source_id)
             .values(
                 last_fetched_at=now,
-                last_error=error[:MAX_SOURCE_ERROR_CHARS],
-                consecutive_failures=Source.consecutive_failures + 1,
+                last_error=None if error is None else error[:MAX_SOURCE_ERROR_CHARS],
+                consecutive_failures=(
+                    0 if error is None else Source.consecutive_failures + 1
+                ),
             )
         )
         await self._session.execute(stmt)
@@ -230,7 +218,6 @@ async def sync_sources_from_config(
     session: AsyncSession, config_path: Path | None = None
 ) -> dict[str, int]:
     stats = {"inserted": 0, "updated": 0, "disabled": 0}
-
     try:
         config_sources = await load_sources_config(config_path)
     except FileNotFoundError:
@@ -272,7 +259,7 @@ async def sync_sources_from_config(
                     setattr(existing, field, new_value)
                     changed = True
 
-            # Feed metadata is fully config-owned, so removals clear the row
+            # feed metadata is fully config-owned, so removals clear the row
             # instead of leaving a stale fallback or fetch policy behind.
             for field, new_value in (
                 (

@@ -4,9 +4,10 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol, cast
 
 from geoalchemy2.functions import ST_X, ST_Y
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import Select, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import EventScope, EventStatus, EventTlStatus
@@ -42,6 +43,93 @@ class EventPairState:
     actors: tuple[dict[str, object], ...] = ()
 
 
+class _StateRow(Protocol):
+    id: uuid.UUID
+    ai_headline: str
+    ai_summary: str | None
+    category: str
+    event_time: datetime | None
+    latest_published_at: datetime | None
+    first_reported_at: datetime
+    country_code: str | None
+    location_name: str | None
+    latitude: float | None
+    longitude: float | None
+    embedding: Sequence[float] | None
+    embedding_model: str | None
+    member_hash: str | None
+    article_count: int
+    thread_id: uuid.UUID | None
+    status: EventStatus
+    scope: EventScope
+    actors: Sequence[dict[str, object]] | None
+
+
+def _state_select() -> Select[tuple[object, ...]]:
+    return select(
+        Event.id,
+        Event.ai_headline,
+        Event.ai_summary,
+        Event.category,
+        Event.event_time,
+        Event.latest_published_at,
+        Event.first_reported_at,
+        Event.country_code,
+        Event.location_name,
+        ST_Y(Event.location).label("latitude"),
+        ST_X(Event.location).label("longitude"),
+        Event.embedding,
+        Event.embedding_model,
+        Event.member_hash,
+        Event.article_count,
+        Event.thread_id,
+        Event.status,
+        Event.scope,
+        Event.actors,
+    )
+
+
+def _states_from_rows(rows: Sequence[_StateRow]) -> list[EventPairState]:
+    states: list[EventPairState] = []
+    for row in rows:
+        embedding: tuple[float, ...] | None = None
+        if row.embedding is not None:
+            embedding = tuple(float(value) for value in row.embedding)
+        actors = tuple(
+            dict(actor) for actor in (row.actors or ()) if isinstance(actor, dict)
+        )
+        states.append(
+            EventPairState(
+                id=row.id,
+                ai_headline=row.ai_headline,
+                ai_summary=row.ai_summary,
+                category=row.category,
+                event_time=(
+                    ensure_utc(row.event_time) if row.event_time is not None else None
+                ),
+                latest_published_at=(
+                    ensure_utc(row.latest_published_at)
+                    if row.latest_published_at is not None
+                    else None
+                ),
+                first_reported_at=ensure_utc(row.first_reported_at),
+                country_code=row.country_code,
+                location_name=row.location_name,
+                latitude=float(row.latitude) if row.latitude is not None else None,
+                longitude=float(row.longitude) if row.longitude is not None else None,
+                embedding=embedding,
+                embedding_model=row.embedding_model,
+                member_hash=row.member_hash,
+                article_count=row.article_count,
+                thread_id=row.thread_id,
+                status=row.status,
+                scope=EventScope(row.scope),
+                actors=actors,
+            )
+        )
+    return states
+
+
 class EventMergeService:
     """Merges duplicate events by reassigning membership, never by deleting."""
 
@@ -69,27 +157,7 @@ class EventMergeService:
         limit: int = 200,
     ) -> list[EventPairState]:
         stmt = (
-            select(
-                Event.id,
-                Event.ai_headline,
-                Event.ai_summary,
-                Event.category,
-                Event.event_time,
-                Event.latest_published_at,
-                Event.first_reported_at,
-                Event.country_code,
-                Event.location_name,
-                ST_Y(Event.location).label("latitude"),
-                ST_X(Event.location).label("longitude"),
-                Event.embedding,
-                Event.embedding_model,
-                Event.member_hash,
-                Event.article_count,
-                Event.thread_id,
-                Event.status,
-                Event.scope,
-                Event.actors,
-            )
+            _state_select()
             .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
             .where(Event.merged_into_id.is_(None))
             .where(Event.last_updated_at >= since)
@@ -97,49 +165,63 @@ class EventMergeService:
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).all()
-        states: list[EventPairState] = []
-        for row in rows:
-            embedding: tuple[float, ...] | None = None
-            if row.embedding is not None:
-                embedding = tuple(float(value) for value in row.embedding)
-            raw_actors = getattr(row, "actors", None) or ()
-            actors = tuple(
-                dict(actor) for actor in raw_actors if isinstance(actor, dict)
+        return _states_from_rows(cast(Sequence[_StateRow], rows))
+
+    async def thread_states(
+        self,
+        *,
+        since: datetime,
+        thread_limit: int = 100,
+    ) -> dict[uuid.UUID, list[EventPairState]]:
+        """Load recent threads grouped for consolidation.
+
+        Threads qualify when at least two events were touched since ``since``.
+        Their full active/stale event history is returned so a recent event can
+        be consolidated with an older preview or first report of the same
+        occurrence.
+        """
+        thread_stmt = (
+            select(Event.thread_id)
+            .where(Event.thread_id.is_not(None))
+            .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
+            .where(Event.merged_into_id.is_(None))
+            .where(Event.last_updated_at >= since)
+            .group_by(Event.thread_id)
+            .having(func.count(Event.id) >= 2)
+            .order_by(func.max(Event.importance_score).desc())
+            .limit(thread_limit)
+        )
+        thread_ids = [
+            thread_id
+            for thread_id in (await self._session.scalars(thread_stmt)).all()
+            if thread_id is not None
+        ]
+        if not thread_ids:
+            return {}
+
+        stmt = (
+            _state_select()
+            .where(Event.thread_id.in_(thread_ids))
+            .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
+            .where(Event.merged_into_id.is_(None))
+            .order_by(
+                Event.thread_id,
+                func.coalesce(
+                    Event.event_time,
+                    Event.latest_published_at,
+                    Event.first_reported_at,
+                ),
+                Event.id,
             )
-            states.append(
-                EventPairState(
-                    id=row.id,
-                    ai_headline=row.ai_headline,
-                    ai_summary=row.ai_summary,
-                    category=row.category,
-                    event_time=(
-                        ensure_utc(row.event_time)
-                        if row.event_time is not None
-                        else None
-                    ),
-                    latest_published_at=(
-                        ensure_utc(row.latest_published_at)
-                        if row.latest_published_at is not None
-                        else None
-                    ),
-                    first_reported_at=ensure_utc(row.first_reported_at),
-                    country_code=row.country_code,
-                    location_name=row.location_name,
-                    latitude=float(row.latitude) if row.latitude is not None else None,
-                    longitude=float(row.longitude)
-                    if row.longitude is not None
-                    else None,
-                    embedding=embedding,
-                    embedding_model=row.embedding_model,
-                    member_hash=row.member_hash,
-                    article_count=row.article_count,
-                    thread_id=row.thread_id,
-                    status=row.status,
-                    scope=EventScope(row.scope),
-                    actors=actors,
-                )
-            )
-        return states
+        )
+        rows = (await self._session.execute(stmt)).all()
+        grouped: dict[uuid.UUID, list[EventPairState]] = {
+            thread_id: [] for thread_id in thread_ids
+        }
+        for state in _states_from_rows(cast(Sequence[_StateRow], rows)):
+            if state.thread_id is not None:
+                grouped[state.thread_id].append(state)
+        return {thread_id: events for thread_id, events in grouped.items() if events}
 
     async def family_sets(
         self,
@@ -160,10 +242,7 @@ class EventMergeService:
         }
         for event_id, family_id in (await self._session.execute(stmt)).all():
             grouped[event_id].add(family_id)
-        return {
-            event_id: frozenset(families)
-            for event_id, families in grouped.items()
-        }
+        return {event_id: frozenset(families) for event_id, families in grouped.items()}
 
     async def candidate_entities(
         self,

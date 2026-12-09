@@ -77,12 +77,14 @@ class MapRelationshipView:
     source_category: str
     source_category_color: str
     source_location_name: str | None
+    source_country_code: str | None
     source_latitude: float
     source_longitude: float
     target_headline: str
     target_category: str
     target_category_color: str
     target_location_name: str | None
+    target_country_code: str | None
     target_latitude: float
     target_longitude: float
     relationship_type: EventRelationshipType
@@ -486,12 +488,14 @@ class EventRelationshipService:
                 source_ev.category.label("src_category"),
                 source_ev.category_color.label("src_color"),
                 source_ev.location_name.label("src_location"),
+                source_ev.country_code.label("src_country"),
                 ST_Y(source_ev.location).label("src_lat"),
                 ST_X(source_ev.location).label("src_lng"),
                 target_ev.ai_headline.label("tgt_headline"),
                 target_ev.category.label("tgt_category"),
                 target_ev.category_color.label("tgt_color"),
                 target_ev.location_name.label("tgt_location"),
+                target_ev.country_code.label("tgt_country"),
                 ST_Y(target_ev.location).label("tgt_lat"),
                 ST_X(target_ev.location).label("tgt_lng"),
             )
@@ -519,12 +523,14 @@ class EventRelationshipService:
                 source_category=row.src_category,
                 source_category_color=row.src_color,
                 source_location_name=row.src_location,
+                source_country_code=row.src_country,
                 source_latitude=float(row.src_lat),
                 source_longitude=float(row.src_lng),
                 target_headline=row.tgt_headline,
                 target_category=row.tgt_category,
                 target_category_color=row.tgt_color,
                 target_location_name=row.tgt_location,
+                target_country_code=row.tgt_country,
                 target_latitude=float(row.tgt_lat),
                 target_longitude=float(row.tgt_lng),
                 relationship_type=EventRelationshipType(row.relationship_type),
