@@ -1,12 +1,16 @@
 """Tests for hermes_db.services.articles.family — ArticleFamilyService."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from conftest import make_async_session, make_uuid, run
 
 from hermes_db.models.article_family import ArticleFamily
-from hermes_db.services.articles.family import ArticleFamilyService
+from hermes_db.services.articles.family import (
+    ArticleFamilyService,
+    FamilyEmbeddingMatch,
+)
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
@@ -65,6 +69,101 @@ class TestRecentCandidates:
 
         assert candidates[0].representative_embedding is None
         assert candidates[0].representative_article_id is None
+
+    def test_metadata_only_skips_embedding_and_limit_when_requested(self):
+        family_id = make_uuid()
+        row = SimpleNamespace(
+            id=family_id,
+            representative_article_id=make_uuid(),
+            title_simhash="0" * 16,
+            body_simhash=None,
+            primary_origin_group="example",
+            representative_time=NOW,
+        )
+        session = make_async_session(execute_all=[row])
+
+        candidates = run(
+            ArticleFamilyService(session).recent_candidates(
+                since=NOW,
+                limit=None,
+                include_embeddings=False,
+            )
+        )
+
+        assert len(candidates) == 1
+        assert candidates[0].family_id == family_id
+        assert candidates[0].representative_embedding is None
+
+        sql = str(session.execute.call_args.args[0])
+        assert "articles.embedding" not in sql
+        assert "LIMIT" not in sql
+
+
+class TestFindBestEmbeddingMatch:
+    def test_empty_embedding_skips_query(self):
+        session = make_async_session()
+
+        match = run(
+            ArticleFamilyService(session).find_best_embedding_match(
+                embedding=[],
+                since=NOW - timedelta(days=7),
+                min_similarity=0.97,
+                event_time=NOW,
+                max_day_delta=timedelta(hours=36),
+            )
+        )
+
+        assert match is None
+        session.execute.assert_not_awaited()
+
+    def test_returns_best_match_with_time_window_filter(self):
+        family_id = make_uuid()
+        row = SimpleNamespace(
+            id=family_id,
+            similarity=0.985,
+            representative_time=NOW,
+        )
+        session = make_async_session()
+        session.execute.return_value.first = MagicMock(return_value=row)
+
+        match = run(
+            ArticleFamilyService(session).find_best_embedding_match(
+                embedding=[1.0, 0.0, 0.0],
+                since=NOW - timedelta(days=7),
+                min_similarity=0.97,
+                event_time=NOW,
+                max_day_delta=timedelta(hours=36),
+            )
+        )
+
+        assert match == FamilyEmbeddingMatch(
+            family_id=family_id,
+            similarity=0.985,
+            representative_time=NOW,
+        )
+        sql = str(session.execute.call_args.args[0])
+        assert "articles.embedding <=>" in sql
+        assert "ORDER BY similarity DESC" in sql
+        assert "LIMIT" in sql
+        assert "IS NULL" in sql
+
+    def test_omits_event_time_filter_when_none_and_handles_no_match(self):
+        session = make_async_session()
+        session.execute.return_value.first = MagicMock(return_value=None)
+
+        match = run(
+            ArticleFamilyService(session).find_best_embedding_match(
+                embedding=[1.0, 0.0],
+                since=NOW - timedelta(days=7),
+                min_similarity=0.97,
+                event_time=None,
+                max_day_delta=timedelta(hours=36),
+            )
+        )
+
+        assert match is None
+        sql = str(session.execute.call_args.args[0])
+        assert "representative_time IS NULL" not in sql
 
 
 class TestCreate:

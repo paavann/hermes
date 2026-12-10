@@ -20,7 +20,13 @@ from hermes_db.services import (
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
-from hermes_worker.services.families import find_family, origin_group
+from hermes_worker.services.families import (
+    MAX_DAY_DELTA,
+    MIN_EMBEDDING_SIMILARITY,
+    FamilyMatch,
+    find_family,
+    origin_group,
+)
 from hermes_worker.services.fetch import BodyFetcher, FetchResult
 from hermes_worker.services.labels import (
     GateDecision,
@@ -164,11 +170,13 @@ class AnalyzeStage:
                             read_session
                         ).recent_candidates(
                             since=candidate_since,
-                            limit=settings.ARTICLE_FAMILY_MAX_CANDIDATES,
+                            limit=None,
+                            include_embeddings=False,
                         )
                 await self._persist_group(
                     ctx,
                     result,
+                    candidate_since=candidate_since,
                     cached_candidates=cached_candidates,
                     stats=stats,
                 )
@@ -459,6 +467,7 @@ class AnalyzeStage:
         ctx: JobContext,
         prepared: _PreparedGroup,
         *,
+        candidate_since: datetime,
         cached_candidates: list[FamilyCandidate] | None,
         stats: StageStats,
     ) -> None:
@@ -523,6 +532,7 @@ class AnalyzeStage:
                     payload=payload,
                     text=prepared.selected[article.id],
                     vector=vector,
+                    candidate_since=candidate_since,
                     group_candidates=group_candidates,
                     created_candidates=created_candidates,
                     adopted_candidates=adopted_candidates,
@@ -569,6 +579,7 @@ class AnalyzeStage:
         payload: LabelPayload,
         text: SelectedText,
         vector: Sequence[float],
+        candidate_since: datetime,
         group_candidates: list[FamilyCandidate],
         created_candidates: list[FamilyCandidate],
         adopted_candidates: dict[uuid.UUID, FamilyCandidate],
@@ -597,6 +608,27 @@ class AnalyzeStage:
             embedding=vector,
             event_time=event_time,
         )
+        if match is None or match.score < 1.0:
+            min_similarity = max(
+                MIN_EMBEDDING_SIMILARITY,
+                match.score if match is not None else 0.0,
+            )
+            embedding_match = await families.find_best_embedding_match(
+                embedding=vector,
+                since=candidate_since,
+                min_similarity=min_similarity,
+                event_time=event_time,
+                max_day_delta=MAX_DAY_DELTA,
+            )
+            if embedding_match is not None and (
+                match is None or embedding_match.similarity > match.score
+            ):
+                match = FamilyMatch(
+                    family_id=embedding_match.family_id,
+                    rule="embedding",
+                    score=embedding_match.similarity,
+                    representative_time=embedding_match.representative_time,
+                )
 
         def make_candidate(family_id: uuid.UUID) -> FamilyCandidate:
             return FamilyCandidate(

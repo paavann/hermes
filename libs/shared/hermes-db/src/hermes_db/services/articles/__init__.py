@@ -6,6 +6,7 @@ from hermes_db.services.articles.article import (
 from hermes_db.services.articles.family import (
     ArticleFamilyService,
     FamilyCandidate,
+    FamilyEmbeddingMatch,
 )
 from hermes_db.services.articles.label import ArticleLabelService
 from hermes_db.services.articles.queue import ArticleQueue
@@ -19,4 +20,5 @@ __all__ = [
     "ArticleQueue",
     "ArticleService",
     "FamilyCandidate",
+    "FamilyEmbeddingMatch",
 ]

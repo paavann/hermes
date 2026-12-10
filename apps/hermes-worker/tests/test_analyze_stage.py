@@ -19,7 +19,11 @@ from hermes_db.enums import (
     IngestStatus,
     SourceFetchPolicy,
 )
-from hermes_db.services import AnalysisArticle, FamilyCandidate
+from hermes_db.services import (
+    AnalysisArticle,
+    FamilyCandidate,
+    FamilyEmbeddingMatch,
+)
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
@@ -197,6 +201,7 @@ def _patch_services(
 
     families = MagicMock()
     families.recent_candidates = AsyncMock(return_value=candidates or [])
+    families.find_best_embedding_match = AsyncMock(return_value=None)
     families.create = AsyncMock(return_value=uuid.uuid4())
     families.add_member = AsyncMock()
 
@@ -515,6 +520,10 @@ def test_analyze_loads_recent_candidates_once_across_batches() -> None:
     )
 
     assert families.recent_candidates.await_count == 1
+    assert families.recent_candidates.await_args.kwargs["limit"] is None
+    assert (
+        families.recent_candidates.await_args.kwargs["include_embeddings"] is False
+    )
     assert stats["families_created"] == 1
     assert stats["family_members"] == 1
 
@@ -643,3 +652,115 @@ def test_analyze_applies_same_batch_create_and_adopt_to_next_batch() -> None:
     assert (
         families.add_member.await_args_list[1].kwargs["adopt_representative"] is False
     )
+
+
+def test_analyze_uses_sql_embedding_match_when_simhash_misses() -> None:
+    article = _article()
+    matched_family_id = uuid.uuid4()
+    ai = _Ai(ArticleLabelBatchResponse(labels=[_label()]))
+    ctx = _context(ai)
+    analysis, labels, families, queue = _patch_services(articles=[article])
+    families.find_best_embedding_match = AsyncMock(
+        return_value=FamilyEmbeddingMatch(
+            family_id=matched_family_id,
+            similarity=0.985,
+            representative_time=NOW,
+        )
+    )
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["family_members"] == 1
+    assert "families_created" not in stats
+    families.create.assert_not_awaited()
+    families.find_best_embedding_match.assert_awaited_once()
+    assert families.add_member.await_args.kwargs["family_id"] == matched_family_id
+
+
+def test_analyze_skips_sql_embedding_lookup_on_exact_simhash_match() -> None:
+    article = _article()
+    title_hash = simhash_hex(article.title)
+    assert title_hash is not None
+    existing = FamilyCandidate(
+        family_id=uuid.uuid4(),
+        representative_article_id=uuid.uuid4(),
+        title_simhash=title_hash,
+        body_simhash=None,
+        origin_group="wire",
+        representative_time=NOW,
+        representative_embedding=None,
+    )
+    ai = _Ai(ArticleLabelBatchResponse(labels=[_label()]))
+    ctx = _context(ai)
+    analysis, labels, families, queue = _patch_services(
+        articles=[article],
+        candidates=[existing],
+    )
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["family_members"] == 1
+    families.find_best_embedding_match.assert_not_awaited()
+
+
+def test_analyze_prefers_higher_scoring_sql_embedding_over_partial_simhash() -> None:
+    article = _article()
+    body_hash = simhash_hex(article.feed_summary or "")
+    assert body_hash is not None
+    partial_family_id = uuid.uuid4()
+    better_family_id = uuid.uuid4()
+    flipped_body_hash = f"{(int(body_hash, 16) ^ 0x1):016x}"
+    unrelated_title_hash = simhash_hex("Central bank monetary policy announcement")
+    assert unrelated_title_hash is not None
+    partial = FamilyCandidate(
+        family_id=partial_family_id,
+        representative_article_id=uuid.uuid4(),
+        title_simhash=unrelated_title_hash,
+        body_simhash=flipped_body_hash,
+        origin_group="wire",
+        representative_time=NOW,
+        representative_embedding=None,
+    )
+    ai = _Ai(ArticleLabelBatchResponse(labels=[_label()]))
+    ctx = _context(ai)
+    analysis, labels, families, queue = _patch_services(
+        articles=[article],
+        candidates=[partial],
+    )
+    families.find_best_embedding_match = AsyncMock(
+        return_value=FamilyEmbeddingMatch(
+            family_id=better_family_id,
+            similarity=0.99,
+            representative_time=NOW,
+        )
+    )
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["family_members"] == 1
+    assert (
+        families.find_best_embedding_match.await_args.kwargs["min_similarity"]
+        == 1.0 - 1 / 64
+    )
+    assert families.add_member.await_args.kwargs["family_id"] == better_family_id

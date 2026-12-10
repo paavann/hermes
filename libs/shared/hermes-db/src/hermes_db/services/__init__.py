@@ -6,6 +6,7 @@ from hermes_db.services.articles import (
     ArticleQueue,
     ArticleService,
     FamilyCandidate,
+    FamilyEmbeddingMatch,
 )
 from hermes_db.services.cluster_decision import ClusterDecisionService
 from hermes_db.services.event import EventService
@@ -107,6 +108,7 @@ __all__ = [
     "EventScoringService",
     "EventService",
     "FamilyCandidate",
+    "FamilyEmbeddingMatch",
     "GeocodeCacheEntry",
     "GeocodeCacheService",
     "LifecycleResult",

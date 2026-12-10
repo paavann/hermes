@@ -3,9 +3,9 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.models.article import Article
@@ -23,30 +23,40 @@ class FamilyCandidate:
     representative_embedding: tuple[float, ...] | None
 
 
+@dataclass(frozen=True, slots=True)
+class FamilyEmbeddingMatch:
+    family_id: uuid.UUID
+    similarity: float
+    representative_time: datetime | None
+
+
 class ArticleFamilyService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def recent_candidates(
         self,
-        *,
         since: datetime,
-        limit: int,
+        limit: int | None = None,
+        include_embeddings: bool = True,
     ) -> list[FamilyCandidate]:
         representative_time = func.coalesce(
             Article.published_at,
             ArticleFamily.created_at,
         ).label("representative_time")
+        columns = [
+            ArticleFamily.id,
+            ArticleFamily.representative_article_id,
+            ArticleFamily.title_simhash,
+            ArticleFamily.body_simhash,
+            ArticleFamily.primary_origin_group,
+            representative_time,
+        ]
+        if include_embeddings:
+            columns.append(Article.embedding)
+
         stmt = (
-            select(
-                ArticleFamily.id,
-                ArticleFamily.representative_article_id,
-                ArticleFamily.title_simhash,
-                ArticleFamily.body_simhash,
-                ArticleFamily.primary_origin_group,
-                representative_time,
-                Article.embedding,
-            )
+            select(*columns)
             .join(
                 Article,
                 Article.id == ArticleFamily.representative_article_id,
@@ -54,13 +64,15 @@ class ArticleFamilyService:
             )
             .where(ArticleFamily.updated_at >= since)
             .order_by(ArticleFamily.updated_at.desc())
-            .limit(limit)
         )
+        if limit is not None:
+            stmt = stmt.limit(limit)
+
         rows = (await self._session.execute(stmt)).all()
         candidates: list[FamilyCandidate] = []
         for row in rows:
             embedding: tuple[float, ...] | None = None
-            if row.embedding is not None:
+            if include_embeddings and row.embedding is not None:
                 embedding = tuple(float(value) for value in row.embedding)
             candidates.append(
                 FamilyCandidate(
@@ -74,6 +86,62 @@ class ArticleFamilyService:
                 )
             )
         return candidates
+
+    async def find_best_embedding_match(
+        self,
+        *,
+        embedding: Sequence[float],
+        since: datetime,
+        min_similarity: float,
+        event_time: datetime | None,
+        max_day_delta: timedelta,
+    ) -> FamilyEmbeddingMatch | None:
+        if not embedding:
+            return None
+
+        representative_time_expr = func.coalesce(
+            Article.published_at,
+            ArticleFamily.created_at,
+        )
+        representative_time = representative_time_expr.label("representative_time")
+        distance = Article.embedding.cosine_distance(list(embedding))
+        similarity_expr = 1.0 - distance
+        similarity = similarity_expr.label("similarity")
+
+        stmt = (
+            select(
+                ArticleFamily.id,
+                similarity,
+                representative_time,
+            )
+            .join(
+                Article,
+                Article.id == ArticleFamily.representative_article_id,
+            )
+            .where(ArticleFamily.updated_at >= since)
+            .where(Article.embedding.is_not(None))
+            .where(similarity_expr >= min_similarity)
+        )
+        if event_time is not None:
+            stmt = stmt.where(
+                or_(
+                    representative_time_expr.is_(None),
+                    and_(
+                        representative_time_expr >= event_time - max_day_delta,
+                        representative_time_expr <= event_time + max_day_delta,
+                    ),
+                )
+            )
+
+        stmt = stmt.order_by(similarity.desc()).limit(1)
+        row = (await self._session.execute(stmt)).first()
+        if row is None:
+            return None
+        return FamilyEmbeddingMatch(
+            family_id=row.id,
+            similarity=float(row.similarity),
+            representative_time=row.representative_time,
+        )
 
     async def create(
         self,
