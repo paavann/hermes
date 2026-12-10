@@ -20,7 +20,7 @@ Foundational asynchronous persistence library providing SQLAlchemy 2.0 models, P
 - Event scoring: `SCORING_CREDIBILITY`, `IMPACT_VALUE`, `VERIFY_VALUE`, half-lives, and tier cutoffs in `libs/shared/hermes-db/src/hermes_db/services/event_scoring.py`
 - Event lifecycle: `DEFAULT_STALE_HOURS` and `DEFAULT_ARCHIVE_HOURS` in `libs/shared/hermes-db/src/hermes_db/services/event_lifecycle.py`
 - Thread lifecycle: `THREAD_DORMANT_DAYS`, `THREAD_ENDED_DAYS`, and `THREAD_IMPORTANCE_HALF_LIFE_HOURS` in `libs/shared/hermes-db/src/hermes_db/services/thread.py`
-- Merge policy: `EventMergeService` survivor rules in `libs/shared/hermes-db/src/hermes_db/services/event_merge.py`; pair thresholds live in `apps/hermes-worker/src/hermes_worker/jobs/pair_score.py`
+- Merge policy: `EventMergeService` survivor rules in `libs/shared/hermes-db/src/hermes_db/services/event_merge.py`; pair thresholds live in `apps/hermes-worker/src/hermes_worker/services/pair_score.py`
 - Vector index parameters: `m` and `ef_construction` (`halfvec_cosine_ops`) in `libs/shared/hermes-db/src/hermes_db/models/event.py`, `libs/shared/hermes-db/src/hermes_db/models/article.py`, and `libs/shared/hermes-db/src/hermes_db/models/thread.py`
 
 ## 3. Domain Triggers (Code Modifications Only)

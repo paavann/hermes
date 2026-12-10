@@ -588,7 +588,7 @@ def test_source_service_records_fetch_success():
     fetched_at = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
     service = SourceService(session)
-    asyncio.run(service.record_fetch_success(source_id, fetched_at=fetched_at))
+    asyncio.run(service.record_fetch_result(source_id, recorded_at=fetched_at))
 
     stmt = session.execute.call_args.args[0]
     compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
@@ -606,10 +606,10 @@ def test_source_service_records_fetch_failure():
 
     service = SourceService(session)
     asyncio.run(
-        service.record_fetch_failure(
+        service.record_fetch_result(
             source_id,
-            "ConnectError: feed unreachable",
-            failed_at=failed_at,
+            error="ConnectError: feed unreachable",
+            recorded_at=failed_at,
         )
     )
 
@@ -625,7 +625,7 @@ def test_source_service_truncates_long_fetch_error():
     session = AsyncMock()
 
     service = SourceService(session)
-    asyncio.run(service.record_fetch_failure(uuid.uuid4(), "x" * 5000))
+    asyncio.run(service.record_fetch_result(uuid.uuid4(), error="x" * 5000))
 
     stmt = session.execute.call_args.args[0]
     value = stmt.compile().params["last_error"]

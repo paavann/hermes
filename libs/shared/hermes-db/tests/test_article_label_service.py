@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.article_label — ArticleLabelService.
+"""Tests for hermes_db.services.articles.label — ArticleLabelService.
 
 All tests use a mocked AsyncSession so no database is involved.
 """
@@ -16,7 +16,7 @@ from hermes_db.enums import (
     EventScope,
 )
 from hermes_db.models.article_label import ArticleLabel
-from hermes_db.services.article_label import ArticleLabelService
+from hermes_db.services.articles.label import ArticleLabelService
 
 
 class _Label:

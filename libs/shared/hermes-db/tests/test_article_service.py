@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.article — ArticleService.
+"""Tests for hermes_db.services.articles.article — ArticleService.
 
 All tests use a mocked AsyncSession so no database is involved.
 """
@@ -12,7 +12,7 @@ from sqlalchemy.engine import CursorResult
 
 from hermes_db.enums import IngestStatus
 from hermes_db.models.article import Article
-from hermes_db.services.article import ArticleService
+from hermes_db.services.articles.article import ArticleService
 
 
 # ---------------------------------------------------------------------------

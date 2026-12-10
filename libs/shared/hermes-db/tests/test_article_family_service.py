@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.article_family — ArticleFamilyService."""
+"""Tests for hermes_db.services.articles.family — ArticleFamilyService."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from conftest import make_async_session, make_uuid, run
 
 from hermes_db.models.article_family import ArticleFamily
-from hermes_db.services.article_family import ArticleFamilyService
+from hermes_db.services.articles.family import ArticleFamilyService
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)

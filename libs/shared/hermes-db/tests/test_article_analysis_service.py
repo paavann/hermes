@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.article_analysis — ArticleAnalysisService."""
+"""Tests for hermes_db.services.articles.analysis — ArticleAnalysisService."""
 
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
@@ -12,7 +12,7 @@ from hermes_db.enums import (
     SourceFetchPolicy,
 )
 from hermes_db.models.article import Article
-from hermes_db.services.article_analysis import ArticleAnalysisService
+from hermes_db.services.articles.analysis import ArticleAnalysisService
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
