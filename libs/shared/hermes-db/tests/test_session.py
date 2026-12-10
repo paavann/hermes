@@ -152,6 +152,7 @@ class TestInitDb:
             patch(
                 "hermes_db.session.create_async_engine", return_value=new_engine
             ) as mock_create,
+            patch("hermes_db.session.register_pgvector_on_engine") as mock_register,
             patch("hermes_db.session.AsyncSessionLocal", mock_factory),
         ):
             from hermes_db.session import init_db
@@ -168,6 +169,7 @@ class TestInitDb:
                 max_overflow=10,
                 connect_args={"statement_cache_size": 0},
             )
+            mock_register.assert_called_once_with(new_engine)
             mock_factory.configure.assert_called_once_with(bind=new_engine)
 
     def test_raises_value_error_when_no_url_and_uninitialized_engine(self):

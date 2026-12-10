@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from hermes_db.pgvector_codecs import register_pgvector_on_engine
+
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,7 @@ async def init_db(db_url: URL | None = None) -> None:
             max_overflow=10,
             connect_args={"statement_cache_size": 0},
         )
+        register_pgvector_on_engine(engine)
         AsyncSessionLocal.configure(bind=engine)
     elif engine is None:
         raise ValueError(
