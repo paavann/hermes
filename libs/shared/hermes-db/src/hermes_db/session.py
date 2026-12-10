@@ -29,7 +29,12 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
             raise
 
 
-async def init_db(db_url: URL | None = None) -> None:
+async def init_db(
+    db_url: URL | None = None,
+    *,
+    pool_size: int = 5,
+    max_overflow: int = 10,
+) -> None:
     global engine
 
     if db_url is not None:
@@ -38,9 +43,9 @@ async def init_db(db_url: URL | None = None) -> None:
         engine = create_async_engine(
             db_url,
             echo=False,
-            pool_size=5,
+            pool_size=pool_size,
             pool_pre_ping=True,
-            max_overflow=10,
+            max_overflow=max_overflow,
             connect_args={"statement_cache_size": 0},
         )
         register_pgvector_on_engine(engine)

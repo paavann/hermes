@@ -76,6 +76,49 @@ class TestClaim:
         session.execute.assert_not_awaited()
 
 
+class TestClaimIds:
+    def test_returns_only_article_ids(self) -> None:
+        expected = [uuid.uuid4(), uuid.uuid4()]
+        session = AsyncMock()
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = expected
+        session.execute.return_value = result
+
+        claimed_ids = asyncio.run(
+            ArticleQueue(session).claim_ids(
+                status=IngestStatus.NEW,
+                limit=10,
+                worker_id="worker-a",
+                max_attempts=3,
+            )
+        )
+
+        assert claimed_ids == expected
+        stmt = session.execute.call_args.args[0]
+        sql = str(
+            stmt.compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        assert "FOR UPDATE SKIP LOCKED" in sql
+        assert "RETURNING articles.id" in sql
+        assert "articles.title" not in sql.split("RETURNING", 1)[1]
+
+    def test_rejects_non_positive_limit(self) -> None:
+        session = AsyncMock()
+        with pytest.raises(ValueError, match="claim limit"):
+            asyncio.run(
+                ArticleQueue(session).claim_ids(
+                    status=IngestStatus.NEW,
+                    limit=0,
+                    worker_id="worker-a",
+                    max_attempts=3,
+                )
+            )
+        session.execute.assert_not_awaited()
+
+
 @pytest.mark.integration
 def test_claim_skips_rows_held_by_another_worker() -> None:
     async def run() -> None:

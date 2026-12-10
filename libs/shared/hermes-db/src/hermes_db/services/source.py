@@ -227,6 +227,10 @@ async def sync_sources_from_config(
         logger.error("failed to load sources config: %s. skipping source sync.", exc)
         return stats
 
+    all_result = await session.execute(select(Source))
+    all_sources = list(all_result.scalars().all())
+    by_slug = {source.slug: source for source in all_sources}
+
     config_slugs: set[str] = set()
     for entry in config_sources:
         slug = entry.get("slug")
@@ -236,9 +240,7 @@ async def sync_sources_from_config(
 
         config_slugs.add(slug)
 
-        stmt = select(Source).where(Source.slug == slug)
-        result = await session.execute(stmt)
-        existing: Source | None = result.scalar_one_or_none()
+        existing = by_slug.get(slug)
         if existing:
             changed = False
             for field in ("name", "url", "feed_url", "source_type", "credibility"):
@@ -313,12 +315,9 @@ async def sync_sources_from_config(
                 is_active=True,
             )
             session.add(source)
+            by_slug[slug] = source
             stats["inserted"] += 1
             logger.info("inserted new source: %s.", slug)
-
-    all_sources_stmt = select(Source)
-    all_result = await session.execute(all_sources_stmt)
-    all_sources = all_result.scalars().all()
 
     for source in all_sources:
         if source.slug not in config_slugs and source.is_active:

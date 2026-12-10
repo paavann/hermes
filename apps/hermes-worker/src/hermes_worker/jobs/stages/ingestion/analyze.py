@@ -89,8 +89,6 @@ def _needs_family_match(prepared: _PreparedGroup) -> bool:
 
 
 class AnalyzeStage:
-    """Fetch bodies, label/gate articles, embed accepted events, and group wire copies."""
-
     name = StageName.ANALYZE
 
     def __init__(self, *, fetcher: BodyFetcher | None = None) -> None:
@@ -205,14 +203,14 @@ class AnalyzeStage:
         limit: int,
     ) -> list[uuid.UUID]:
         async with ctx.session_factory() as session:
-            claimed = await ArticleQueue(session).claim(
+            claimed_ids = await ArticleQueue(session).claim_ids(
                 status=IngestStatus.NEW,
                 limit=limit,
                 worker_id=ctx.identity.id,
                 max_attempts=ctx.settings.ARTICLE_MAX_ATTEMPTS,
             )
             await session.commit()
-        return [article.id for article in claimed]
+        return claimed_ids
 
     async def _prepare_groups(
         self,
@@ -497,6 +495,7 @@ class AnalyzeStage:
                     labeler.prompt_version,
                     model_name,
                     payload,
+                    returning=False,
                 )
                 decision = prepared.decisions[article.id]
                 if decision.rejected:

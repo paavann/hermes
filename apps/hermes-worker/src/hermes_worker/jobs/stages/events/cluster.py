@@ -51,14 +51,12 @@ class _PendingArticle:
     article: AssignableArticle
     candidates: tuple[tuple[EventCandidate, PairScore], ...]
 
-
 @dataclass(slots=True)
 class _RunState:
     since: datetime
     now: datetime
     adjudicated_pairs: int = 0
     stats: StageStats = field(default_factory=StageStats)
-
 
 @dataclass(frozen=True, slots=True)
 class _Decision:
@@ -67,15 +65,12 @@ class _Decision:
 
 
 class ClusterStage:
-    """Assign analyzed articles to incident-level events."""
-
     name = StageName.CLUSTER
 
     async def run(self, ctx: JobContext) -> StageStats:
         settings = ctx.settings
         state = _RunState(
-            since=datetime.now(UTC)
-            - timedelta(days=settings.EVENT_CLUSTER_WINDOW_DAYS),
+            since=datetime.now(UTC) - timedelta(days=settings.EVENT_CLUSTER_WINDOW_DAYS),
             now=datetime.now(UTC),
         )
 

@@ -16,14 +16,14 @@ class ArticleQueue:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def claim(
+    def _claim_update_stmt(
         self,
         *,
         status: IngestStatus,
         limit: int,
         worker_id: str,
         max_attempts: int,
-    ) -> list[Article]:
+    ):
         if limit <= 0:
             raise ValueError("claim limit must be positive.")
         candidates = (
@@ -37,7 +37,7 @@ class ArticleQueue:
             .with_for_update(skip_locked=True)
             .scalar_subquery()
         )
-        stmt = (
+        return (
             update(Article)
             .where(Article.id.in_(candidates))
             .values(
@@ -47,9 +47,40 @@ class ArticleQueue:
                 attempt_count=Article.attempt_count + 1,
                 last_error=None,
             )
-            .returning(Article)
             .execution_options(synchronize_session=False)
         )
+
+    async def claim(
+        self,
+        *,
+        status: IngestStatus,
+        limit: int,
+        worker_id: str,
+        max_attempts: int,
+    ) -> list[Article]:
+        stmt = self._claim_update_stmt(
+            status=status,
+            limit=limit,
+            worker_id=worker_id,
+            max_attempts=max_attempts,
+        ).returning(Article)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def claim_ids(
+        self,
+        *,
+        status: IngestStatus,
+        limit: int,
+        worker_id: str,
+        max_attempts: int,
+    ) -> list[uuid.UUID]:
+        stmt = self._claim_update_stmt(
+            status=status,
+            limit=limit,
+            worker_id=worker_id,
+            max_attempts=max_attempts,
+        ).returning(Article.id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -108,7 +139,6 @@ class ArticleQueue:
         return status
 
     async def release(self, article_ids: Sequence[uuid.UUID]) -> int:
-        """Return claimed articles to NEW without consuming an attempt."""
         ids = list(article_ids)
         if not ids:
             return 0

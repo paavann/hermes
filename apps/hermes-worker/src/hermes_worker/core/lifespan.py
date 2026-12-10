@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 async def db_lifespan() -> AsyncGenerator[None]:
     settings: Settings = get_settings()
     logger.info("initializing database connection for %s...", settings.APP)
-    await init_db(db_url=settings.db_url)
+    await init_db(db_url=settings.db_url, pool_size=2, max_overflow=3)
     logger.info("database connection initialized.")
     try:
         yield

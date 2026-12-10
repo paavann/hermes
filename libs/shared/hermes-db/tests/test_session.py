@@ -172,6 +172,34 @@ class TestInitDb:
             mock_register.assert_called_once_with(new_engine)
             mock_factory.configure.assert_called_once_with(bind=new_engine)
 
+    def test_accepts_custom_pool_sizing(self):
+        new_engine = self._make_engine_mock()
+        new_engine.dispose = AsyncMock()
+        mock_factory = MagicMock()
+        mock_factory.configure = MagicMock()
+
+        with (
+            patch("hermes_db.session.engine", None),
+            patch(
+                "hermes_db.session.create_async_engine", return_value=new_engine
+            ) as mock_create,
+            patch("hermes_db.session.register_pgvector_on_engine"),
+            patch("hermes_db.session.AsyncSessionLocal", mock_factory),
+        ):
+            from hermes_db.session import init_db
+
+            custom_url = "postgresql+asyncpg://user:pass@dbhost:5432/custom_db"
+            run(init_db(db_url=custom_url, pool_size=2, max_overflow=3))
+
+            mock_create.assert_called_once_with(
+                custom_url,
+                echo=False,
+                pool_size=2,
+                pool_pre_ping=True,
+                max_overflow=3,
+                connect_args={"statement_cache_size": 0},
+            )
+
     def test_raises_value_error_when_no_url_and_uninitialized_engine(self):
         """When db_url is None and engine is None, ValueError must be raised."""
         with patch("hermes_db.session.engine", None):

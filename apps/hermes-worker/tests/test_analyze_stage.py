@@ -206,8 +206,8 @@ def _patch_services(
     families.add_member = AsyncMock()
 
     queue = MagicMock()
-    queue.claim = AsyncMock(
-        return_value=[SimpleNamespace(id=article.id) for article in articles]
+    queue.claim_ids = AsyncMock(
+        return_value=[article.id for article in articles]
     )
     queue.fail_id = AsyncMock(return_value=IngestStatus.NEW)
     queue.release = AsyncMock()
@@ -275,6 +275,7 @@ def test_analyze_accepts_event_and_creates_family() -> None:
 
     labels.upsert_label.assert_awaited_once()
     assert labels.upsert_label.await_args.args[1] == PROMPT_VERSION
+    assert labels.upsert_label.await_args.kwargs["returning"] is False
 
     analysis.save_embedding.assert_awaited_once()
     assert analysis.save_embedding.await_args.kwargs["model"] == "test/embed-model"
@@ -439,7 +440,7 @@ def test_analyze_skips_when_budget_is_empty() -> None:
     )
 
     assert stats == {"budget_empty": 1}
-    queue.claim.assert_not_awaited()
+    queue.claim_ids.assert_not_awaited()
 
 
 def test_analyze_adds_member_to_existing_family() -> None:

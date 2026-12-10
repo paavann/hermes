@@ -518,6 +518,32 @@ def test_sync_reactivates_inactive_source():
     assert existing.is_active is True
 
 
+def test_sync_queries_sources_once_across_all_entries():
+    """Config sync should load all existing sources in one query rather than per slug."""
+    config = [
+        {
+            "slug": f"source-{i}",
+            "name": f"Source {i}",
+            "url": f"https://example{i}.com",
+            "feed_url": f"https://example{i}.com/rss",
+        }
+        for i in range(5)
+    ]
+    existing = _make_source("source-0", name="Source 0", url="https://example0.com")
+    session = _mock_session(existing_sources=[existing])
+    session.execute = AsyncMock(side_effect=session.execute)
+
+    with patch(
+        "hermes_db.services.source.load_sources_config",
+        new_callable=AsyncMock,
+        return_value=config,
+    ):
+        stats = asyncio.run(sync_sources_from_config(session))
+
+    assert stats["inserted"] == 4
+    assert session.execute.await_count == 1
+
+
 # --- Tests for SourceService ---
 
 

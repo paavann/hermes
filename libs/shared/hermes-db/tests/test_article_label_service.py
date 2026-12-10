@@ -96,6 +96,24 @@ class TestUpsertLabel:
         )
         assert params["reject_reason"] is None
 
+    def test_skips_returning_clause_when_disabled(self):
+        session = make_async_session()
+        svc = ArticleLabelService(session)
+
+        result = run(
+            svc.upsert_label(
+                article_id=make_uuid(),
+                prompt_version="label-v1",
+                model="test/model",
+                label=_Label(),
+                returning=False,
+            )
+        )
+
+        assert result is None
+        stmt = session.execute.call_args.args[0]
+        assert "RETURNING" not in str(stmt)
+
 
 class TestReadLabels:
     def test_get_label_returns_match(self):

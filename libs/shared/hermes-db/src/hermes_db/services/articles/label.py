@@ -44,6 +44,8 @@ class ArticleLabelService:
         prompt_version: str,
         model: str,
         label: ArticleLabelData,
+        *,
+        returning: bool = True,
     ) -> ArticleLabel | None:
         values = {
             "article_id": article_id,
@@ -82,10 +84,13 @@ class ArticleLabelService:
                     if key not in {"article_id", "prompt_version"}
                 },
             )
-            .returning(ArticleLabel)
         )
-        result = await self._session.execute(stmt)
-        return result.scalar_one_or_none()
+        if returning:
+            stmt = stmt.returning(ArticleLabel)
+            result = await self._session.execute(stmt)
+            return result.scalar_one_or_none()
+        await self._session.execute(stmt)
+        return None
 
     async def list_labels(
         self,
