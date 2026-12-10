@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from hermes_ai.models.labels import (
@@ -19,11 +19,12 @@ from hermes_db.enums import (
     IngestStatus,
     SourceFetchPolicy,
 )
-from hermes_db.services import AnalysisArticle
+from hermes_db.services import AnalysisArticle, FamilyCandidate
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
 from hermes_worker.services.fetch import FetchResult
+from hermes_worker.services.fingerprints import simhash_hex
 from hermes_worker.services.labels import build_label_input, label_input_hash
 
 
@@ -223,7 +224,7 @@ def _run(
             return_value=queue,
         ),
         patch(
-            "hermes_worker.jobs.stages.ingestion.analyze.ArticleAnalysisService",
+            "hermes_worker.jobs.stages.ingestion.analyze.ArticleService",
             return_value=analysis,
         ),
         patch(
@@ -457,3 +458,188 @@ def test_analyze_adds_member_to_existing_family() -> None:
     families.create.assert_not_awaited()
     analysis.finalize.assert_awaited_once()
     assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.LABELED
+
+
+class _SequenceLabeler:
+    prompt_version = PROMPT_VERSION
+    model_name = "test/label-model"
+
+    def __init__(self, responses: list[ArticleLabelBatchResponse]) -> None:
+        self._responses = list(responses)
+
+    async def label(
+        self,
+        _inputs: list[LabelArticleInput],
+    ) -> ArticleLabelBatchResponse | None:
+        return self._responses.pop(0)
+
+
+def _batch_context(
+    ai: _Ai,
+    *,
+    label_batch_size: int = 1,
+    sessions: list[AsyncMock] | None = None,
+) -> JobContext:
+    settings = Settings(
+        _env_file=None,
+        DB_PASSWORD="worker-secret-pass",
+        LLM_MODEL="test/label-model",
+        EMBED_MODEL="test/embed-model",
+        ARTICLE_LABEL_BATCH_SIZE=label_batch_size,
+        ARTICLE_ANALYZE_BATCH_SIZE=50,
+    )
+    session_list = sessions if sessions is not None else []
+    return JobContext(
+        settings=settings,
+        engine=MagicMock(),
+        session_factory=_session_factory(session_list),
+        identity=WorkerId(hostname="host", pid=1),
+        budget=LlmBudget(max_llm_calls=10),
+        ai=ai,
+    )
+
+
+def test_analyze_loads_recent_candidates_once_across_batches() -> None:
+    articles = [_article(), _article()]
+    ai = _Ai(ArticleLabelBatchResponse(labels=[_label(index=0)]))
+    ctx = _batch_context(ai, label_batch_size=1)
+    analysis, labels, families, queue = _patch_services(articles=articles)
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert families.recent_candidates.await_count == 1
+    assert stats["families_created"] == 1
+    assert stats["family_members"] == 1
+
+
+def test_analyze_does_not_leak_uncommitted_families_on_rollback() -> None:
+    articles = [_article(), _article()]
+    sessions: list[AsyncMock] = []
+    ai = _Ai(ArticleLabelBatchResponse(labels=[_label(index=0)]))
+    ctx = _batch_context(ai, label_batch_size=1, sessions=sessions)
+    analysis, labels, families, queue = _patch_services(articles=articles)
+
+    # Sessions opened in order: claim, load, group1 save_text, group1 list_labels,
+    # group2 save_text, group2 list_labels, read_candidates, group1 persist (fail),
+    # group2 persist, failures persist.
+    def _factory() -> AsyncMock:
+        session = AsyncMock()
+        if len(sessions) == 7:
+            session.commit.side_effect = RuntimeError("commit failed")
+        cm = AsyncMock()
+        cm.__aenter__ = AsyncMock(return_value=session)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        sessions.append(session)
+        return cm
+
+    ctx.session_factory = _factory
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["failed_retry"] == 1
+    assert families.create.await_count == 2
+    families.add_member.assert_not_awaited()
+
+
+def test_analyze_updates_adopted_representative_across_batches() -> None:
+    earlier = NOW - timedelta(hours=4)
+    middle = NOW - timedelta(hours=3)
+    article_1 = _article()
+    article_2 = _article()
+    title_hash = simhash_hex(article_1.title)
+    assert title_hash is not None
+    existing = FamilyCandidate(
+        family_id=uuid.uuid4(),
+        representative_article_id=uuid.uuid4(),
+        title_simhash=title_hash,
+        body_simhash=None,
+        origin_group="wire",
+        representative_time=NOW,
+        representative_embedding=(1.0, 0.0, 0.0),
+    )
+
+    label_1 = _label(index=0)
+    label_1.event_time = earlier
+    label_2 = _label(index=0)
+    label_2.event_time = middle
+    ai = _Ai(None)
+    ai.labels = _SequenceLabeler(
+        [
+            ArticleLabelBatchResponse(labels=[label_1]),
+            ArticleLabelBatchResponse(labels=[label_2]),
+        ]
+    )
+    ctx = _batch_context(ai, label_batch_size=1)
+    analysis, labels, families, queue = _patch_services(
+        articles=[article_1, article_2],
+        candidates=[existing],
+    )
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["family_members"] == 2
+    assert families.recent_candidates.await_count == 1
+    assert families.add_member.await_args_list[0].kwargs["adopt_representative"] is True
+    assert (
+        families.add_member.await_args_list[1].kwargs["adopt_representative"] is False
+    )
+
+
+def test_analyze_applies_same_batch_create_and_adopt_to_next_batch() -> None:
+    later = NOW
+    earlier = NOW - timedelta(hours=4)
+    middle = NOW - timedelta(hours=3)
+    articles = [_article(), _article(), _article()]
+
+    g1_label_0 = _label(index=0)
+    g1_label_0.event_time = later
+    g1_label_1 = _label(index=1)
+    g1_label_1.event_time = earlier
+    g2_label_0 = _label(index=0)
+    g2_label_0.event_time = middle
+
+    ai = _Ai(None)
+    ai.labels = _SequenceLabeler(
+        [
+            ArticleLabelBatchResponse(labels=[g1_label_0, g1_label_1]),
+            ArticleLabelBatchResponse(labels=[g2_label_0]),
+        ]
+    )
+    ctx = _batch_context(ai, label_batch_size=2)
+    analysis, labels, families, queue = _patch_services(articles=articles)
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["families_created"] == 1
+    assert stats["family_members"] == 2
+    assert families.add_member.await_args_list[0].kwargs["adopt_representative"] is True
+    assert (
+        families.add_member.await_args_list[1].kwargs["adopt_representative"] is False
+    )

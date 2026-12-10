@@ -1,8 +1,8 @@
-from hermes_db.services.articles.analysis import (
+from hermes_db.services.articles.article import (
     AnalysisArticle,
-    ArticleAnalysisService,
+    ArticleLedgerRow,
+    ArticleService,
 )
-from hermes_db.services.articles.article import ArticleLedgerRow, ArticleService
 from hermes_db.services.articles.family import (
     ArticleFamilyService,
     FamilyCandidate,
@@ -13,7 +13,6 @@ from hermes_db.services.articles.queue import ArticleQueue
 
 __all__ = [
     "AnalysisArticle",
-    "ArticleAnalysisService",
     "ArticleFamilyService",
     "ArticleLabelService",
     "ArticleLedgerRow",

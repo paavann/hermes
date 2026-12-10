@@ -1,6 +1,5 @@
 from hermes_db.services.articles import (
     AnalysisArticle,
-    ArticleAnalysisService,
     ArticleFamilyService,
     ArticleLabelService,
     ArticleLedgerRow,
@@ -83,7 +82,6 @@ from hermes_db.services.verification import (
 
 __all__ = [
     "AnalysisArticle",
-    "ArticleAnalysisService",
     "ArticleFamilyService",
     "ArticleLabelService",
     "ArticleLedgerRow",

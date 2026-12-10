@@ -21,7 +21,7 @@ from hermes_db.enums import (
 )
 from hermes_db.models.event import Event
 from hermes_db.services import (
-    ArticleAnalysisService,
+    ArticleService,
     AssignableArticle,
     ClusterDecisionService,
     EventAssignmentService,
@@ -375,7 +375,7 @@ class ClusterStage:
             # Membership changed, so the description is stale.
             event.member_hash = None
 
-        await ArticleAnalysisService(session).finalize(
+        await ArticleService(session).finalize(
             article.id,
             status=IngestStatus.CLUSTERED,
         )
@@ -435,7 +435,7 @@ class ClusterStage:
             assigned_at=state.now,
         )
         await membership.recompute(event.id)
-        await ArticleAnalysisService(session).finalize(
+        await ArticleService(session).finalize(
             article.id,
             status=IngestStatus.CLUSTERED,
         )
