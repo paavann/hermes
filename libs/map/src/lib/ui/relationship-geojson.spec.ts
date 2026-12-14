@@ -6,8 +6,10 @@ import type {
 } from '@hermes/util-types';
 
 import {
+  buildActiveRelationshipEdges,
   buildActorGeoJson,
-  buildRelationshipGeoJson,
+  buildRelationshipEdges,
+  buildRelationshipPartners,
   greatCircleSegments,
 } from './relationship-geojson';
 
@@ -82,16 +84,21 @@ describe('greatCircleSegments', () => {
   });
 });
 
-describe('buildRelationshipGeoJson', () => {
-  it('marks baseline arcs inactive and emits no partners when no event is selected', () => {
-    const result = buildRelationshipGeoJson([makeEdge()], null);
+describe('relationship edge geometry', () => {
+  it('builds a static feature for every edge without an active flag', () => {
+    const result = buildRelationshipEdges([makeEdge()]);
 
-    expect(result.edges.features).toHaveLength(1);
-    expect(result.edges.features[0].properties.is_active).toBe(false);
-    expect(result.partners.features).toHaveLength(0);
+    expect(result.features).toHaveLength(1);
+    expect(result.features[0].properties.is_corridor).toBe(false);
+    expect(result.features[0].properties.relationship_types).toEqual([
+      'REACTION',
+    ]);
+    expect(result.features[0].properties.source_headline).toBe(
+      'Pakistani astronaut boards China space station',
+    );
   });
 
-  it('highlights the selected event ego-network and deduplicates partner points', () => {
+  it('builds only the selected event ego-network plus a hovered edge', () => {
     const chinaToPak = makeEdge();
     const pakToKorea = makeEdge({
       id: 'rel-2',
@@ -104,19 +111,45 @@ describe('buildRelationshipGeoJson', () => {
       relationship_type: 'CAUSED',
     });
 
-    const result = buildRelationshipGeoJson(
+    const ego = buildActiveRelationshipEdges(
+      [chinaToPak, pakToKorea],
+      'evt-pakistan',
+    );
+    expect(ego.features).toHaveLength(1);
+    expect(ego.features[0].properties.id).toBe('rel-1');
+
+    const hovered = buildActiveRelationshipEdges(
+      [chinaToPak, pakToKorea],
+      'evt-pakistan',
+      'rel-2',
+    );
+    expect(hovered.features.map((feature) => feature.properties.id)).toEqual([
+      'rel-1',
+      'rel-2',
+    ]);
+  });
+
+  it('deduplicates partner points for the active event', () => {
+    const chinaToPak = makeEdge();
+    const pakToKorea = makeEdge({
+      id: 'rel-2',
+      source_event_id: 'evt-north-korea',
+      target_event_id: 'evt-south-korea',
+      source_latitude: 39.03,
+      source_longitude: 125.75,
+      target_latitude: 37.56,
+      target_longitude: 126.97,
+      relationship_type: 'CAUSED',
+    });
+
+    const partners = buildRelationshipPartners(
       [chinaToPak, pakToKorea],
       'evt-pakistan',
     );
 
-    expect(result.edges.features[0].properties.is_active).toBe(true);
-    expect(result.edges.features[1].properties.is_active).toBe(false);
-    expect(result.partners.features).toHaveLength(1);
-    expect(result.partners.features[0].properties.id).toBe('evt-china');
-    expect(result.partners.features[0].geometry.coordinates).toEqual([
-      103.71,
-      34.79,
-    ]);
+    expect(partners.features).toHaveLength(1);
+    expect(partners.features[0].properties.id).toBe('evt-china');
+    expect(partners.features[0].geometry.coordinates).toEqual([103.71, 34.79]);
   });
 });
 
@@ -177,15 +210,11 @@ function makeMapEvent(
 }
 
 describe('buildActorGeoJson', () => {
-  it('draws subtle cross-border dashed vectors without cluttering anchors when idle', () => {
+  it('emits inactive vectors without a selection and no anchor badges', () => {
     const result = buildActorGeoJson([makeMapEvent()], null);
 
     expect(result.vectors.features).toHaveLength(1);
-    expect(result.vectors.features[0].properties).toMatchObject({
-      event_id: 'evt-gaza',
-      actor_name: 'Israel',
-      is_active: false,
-    });
+    expect(result.vectors.features[0].properties.is_active).toBe(false);
     expect(result.anchors.features).toHaveLength(0);
   });
 
@@ -197,8 +226,7 @@ describe('buildActorGeoJson', () => {
     expect(result.anchors.features).toHaveLength(1);
     expect(result.anchors.features[0].properties.name).toBe('Israel');
     expect(result.anchors.features[0].geometry.coordinates).toEqual([
-      34.8516,
-      31.0461,
+      34.8516, 31.0461,
     ]);
   });
 });

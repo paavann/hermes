@@ -1,4 +1,7 @@
 from hermes_ai.models.adjudicate import (
+    OccurrenceGroupAssignment,
+    OccurrenceGroupingResponse,
+    OccurrenceGroupInput,
     PairAdjudication,
     PairAdjudicationInput,
     PairAdjudicationResponse,
@@ -74,6 +77,9 @@ __all__ = [
     "LabelEventForm",
     "LabelLocation",
     "LabelScope",
+    "OccurrenceGroupAssignment",
+    "OccurrenceGroupInput",
+    "OccurrenceGroupingResponse",
     "PairAdjudication",
     "PairAdjudicationInput",
     "PairAdjudicationResponse",

@@ -62,7 +62,9 @@ function createWrapper(client: QueryClient) {
   };
 }
 
-function renderDataSync(): ReturnType<typeof renderHook<ReturnType<typeof useMapDataSync>, unknown>> {
+function renderDataSync(): ReturnType<
+  typeof renderHook<ReturnType<typeof useMapDataSync>, unknown>
+> {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

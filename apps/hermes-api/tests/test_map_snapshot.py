@@ -11,7 +11,7 @@ from hermes_db.enums import (
     SelectionTier,
     VerificationStatus,
 )
-from hermes_db.services.event_relationship import MapRelationshipView
+from hermes_db.queries.events.relationships import MapRelationshipView
 from hermes_api.schemas.events import MapSnapshotResponse
 from hermes_api.services import map_snapshot as snapshot_module
 from hermes_api.services.map_snapshot import MapSnapshotCache, MapSnapshotService
@@ -24,6 +24,7 @@ def _event(event_id: uuid.UUID) -> MagicMock:
     event.category = "POLITICS"
     event.category_color = "#3b82f6"
     event.location_name = "Berlin"
+    event.country_code = "DE"
     event.importance_score = 62.5
     event.verification_status = VerificationStatus.CORROBORATED
     event.selection_tier = SelectionTier.PRIMARY
@@ -56,44 +57,20 @@ def _edge(source_id: uuid.UUID, target_id: uuid.UUID) -> MapRelationshipView:
         source_category="POLITICS",
         source_category_color="#3b82f6",
         source_location_name="Berlin",
+        source_country_code="DE",
         source_latitude=52.52,
         source_longitude=13.4,
         target_headline="Target headline",
         target_category="CONFLICT",
         target_category_color="#ef4444",
         target_location_name="Kyiv",
+        target_country_code="UA",
         target_latitude=50.45,
         target_longitude=30.52,
         relationship_type=EventRelationshipType.REACTION,
         confidence=0.91,
         rationale="Shared actors across events.",
     )
-
-
-class FakeEventService:
-    def __init__(self, rows: list[SimpleNamespace]) -> None:
-        self.rows = rows
-        self.limits: list[int] = []
-
-    async def get_map_events(self, limit: int) -> list[SimpleNamespace]:
-        self.limits.append(limit)
-        return self.rows
-
-
-class FakeRelationshipService:
-    def __init__(self, edges: list[MapRelationshipView]) -> None:
-        self.edges = edges
-        self.calls: list[tuple[list[uuid.UUID], int, bool]] = []
-
-    async def relationships_for_event_ids(
-        self,
-        event_ids: list[uuid.UUID],
-        *,
-        limit: int = 400,
-        require_both: bool = False,
-    ) -> list[MapRelationshipView]:
-        self.calls.append((list(event_ids), limit, require_both))
-        return self.edges
 
 
 class FakeBuilder:
@@ -120,30 +97,68 @@ def test_build_truncates_payload_at_configured_caps(monkeypatch) -> None:
         _row(_event(event_ids[1]), latitude=50.45, longitude=30.52),
     ]
     edges = [_edge(event_ids[0], event_ids[1]), _edge(event_ids[1], event_ids[0])]
-    event_service = FakeEventService(rows)
-    relationship_service = FakeRelationshipService(edges)
-    service = MapSnapshotService(event_service, relationship_service)
+    db = MagicMock()
+    event_limits: list[int] = []
+    rel_calls: list[tuple[list[uuid.UUID], int, bool]] = []
+
+    async def fake_get_map_events(_db: object, limit: int) -> list[SimpleNamespace]:
+        event_limits.append(limit)
+        return rows
+
+    async def fake_relationships_for_event_ids(
+        _db: object,
+        ids: list[uuid.UUID],
+        *,
+        limit: int = 400,
+        require_both: bool = False,
+    ) -> list[MapRelationshipView]:
+        rel_calls.append((list(ids), limit, require_both))
+        return edges
+
+    monkeypatch.setattr(snapshot_module.read, "get_map_events", fake_get_map_events)
+    monkeypatch.setattr(
+        snapshot_module.relationships,
+        "relationships_for_event_ids",
+        fake_relationships_for_event_ids,
+    )
+    service = MapSnapshotService(db)
 
     snapshot = asyncio.run(service.build())
 
     assert snapshot.truncated is True
     assert [event.id for event in snapshot.events] == [event_ids[0]]
     assert len(snapshot.relationships) == 1
-    assert event_service.limits == [2]
-    assert relationship_service.calls == [([event_ids[0]], 2, True)]
+    assert event_limits == [2]
+    assert rel_calls == [([event_ids[0]], 2, True)]
 
 
-def test_build_derives_relationship_counts_from_returned_edges() -> None:
+def test_build_derives_relationship_counts_from_returned_edges(monkeypatch) -> None:
     event_ids = [uuid.uuid4(), uuid.uuid4()]
     rows = [
         _row(_event(event_ids[0]), latitude=52.52, longitude=13.4),
         _row(_event(event_ids[1]), latitude=50.45, longitude=30.52),
     ]
     edges = [_edge(event_ids[0], event_ids[1])]
-    service = MapSnapshotService(
-        FakeEventService(rows),
-        FakeRelationshipService(edges),
+
+    async def fake_get_map_events(_db: object, limit: int) -> list[SimpleNamespace]:
+        return rows
+
+    async def fake_relationships_for_event_ids(
+        _db: object,
+        ids: list[uuid.UUID],
+        *,
+        limit: int = 400,
+        require_both: bool = False,
+    ) -> list[MapRelationshipView]:
+        return edges
+
+    monkeypatch.setattr(snapshot_module.read, "get_map_events", fake_get_map_events)
+    monkeypatch.setattr(
+        snapshot_module.relationships,
+        "relationships_for_event_ids",
+        fake_relationships_for_event_ids,
     )
+    service = MapSnapshotService(MagicMock())
 
     snapshot = asyncio.run(service.build())
 

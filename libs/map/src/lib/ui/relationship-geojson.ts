@@ -19,10 +19,13 @@ export interface RelationshipEdgeProperties {
   id: string;
   source_event_id: string;
   target_event_id: string;
+  source_headline: string;
+  target_headline: string;
   relationship_type: EventRelationshipType;
+  relationship_types: EventRelationshipType[];
   confidence: number;
   rationale: string;
-  is_active: boolean;
+  is_corridor: boolean;
 }
 
 export interface RelationshipPartnerProperties {
@@ -33,11 +36,6 @@ export interface RelationshipPartnerProperties {
   location_name: string | null;
   relationship_type: EventRelationshipType;
   rationale: string;
-}
-
-export interface RelationshipGeoJson {
-  edges: FeatureCollection<LineString, RelationshipEdgeProperties>;
-  partners: FeatureCollection<Point, RelationshipPartnerProperties>;
 }
 
 export interface ActorVectorProperties {
@@ -86,25 +84,44 @@ function hasExternalActorCoords(
   );
 }
 
-/** Build dashed geodesic WHO -> WHERE vectors and active non-event actor anchors. */
+const ACTOR_ARC_SEGMENTS = 12;
+const DUPLICATE_ACTOR_MIN_DEGREES = 0.001;
+
+/**
+ * Build dashed geodesic WHO -> WHERE vectors for every event, plus anchor badges
+ * for the active event. Vectors stay visible without a selection; the selected
+ * event's vectors are flagged active so the layer can emphasize them.
+ */
 export function buildActorGeoJson(
   events: readonly MapEventResponse[],
   activeEventId: string | null,
-  segments: number = DEFAULT_ARC_SEGMENTS,
+  segments: number = ACTOR_ARC_SEGMENTS,
 ): ActorOverlayGeoJson {
   const vectorFeatures: Feature<LineString, ActorVectorProperties>[] = [];
   const anchorMap = new Map<string, Feature<Point, ActorAnchorProperties>>();
+  const vectorSeen = new Set<string>();
 
   for (const event of events) {
     if (!Array.isArray(event.actors) || event.actors.length === 0) {
       continue;
     }
-    const isActive = activeEventId !== null && event.id === activeEventId;
+    const isActive = event.id === activeEventId;
 
     for (const actor of event.actors) {
       if (!hasExternalActorCoords(actor, event)) {
         continue;
       }
+
+      const vectorKey = [
+        event.id,
+        actor.name.trim().toLowerCase(),
+        (actor.longitude / DUPLICATE_ACTOR_MIN_DEGREES).toFixed(0),
+        (actor.latitude / DUPLICATE_ACTOR_MIN_DEGREES).toFixed(0),
+      ].join('|');
+      if (vectorSeen.has(vectorKey)) {
+        continue;
+      }
+      vectorSeen.add(vectorKey);
 
       const properties: ActorVectorProperties = {
         event_id: event.id,
@@ -135,7 +152,6 @@ export function buildActorGeoJson(
       if (!isActive) {
         continue;
       }
-
       const dedupeKey = `${actor.name.trim().toLowerCase()}|${actor.longitude.toFixed(3)}|${actor.latitude.toFixed(3)}`;
       if (!anchorMap.has(dedupeKey)) {
         anchorMap.set(dedupeKey, {
@@ -177,11 +193,7 @@ function toCartesian(lng: number, lat: number): [number, number, number] {
   const phi = lat * DEG_TO_RAD;
   const lambda = lng * DEG_TO_RAD;
   const cosPhi = Math.cos(phi);
-  return [
-    cosPhi * Math.cos(lambda),
-    cosPhi * Math.sin(lambda),
-    Math.sin(phi),
-  ];
+  return [cosPhi * Math.cos(lambda), cosPhi * Math.sin(lambda), Math.sin(phi)];
 }
 
 function toLngLat(vec: readonly [number, number, number]): LngLat {
@@ -282,7 +294,8 @@ export function splitAntimeridian(points: readonly LngLat[]): LngLat[][] {
     const exitLng = diff > 180 ? -180 : 180;
     const enterLng = diff > 180 ? 180 : -180;
     const wrappedDelta = diff > 180 ? diff - 360 : diff + 360;
-    const fraction = wrappedDelta !== 0 ? (exitLng - prev[0]) / wrappedDelta : 0.5;
+    const fraction =
+      wrappedDelta !== 0 ? (exitLng - prev[0]) / wrappedDelta : 0.5;
     const crossLat = prev[1] + (next[1] - prev[1]) * clamp(fraction, 0, 1);
 
     current.push([exitLng, crossLat]);
@@ -302,55 +315,104 @@ export function greatCircleSegments(
   return splitAntimeridian(interpolateGreatCircle(start, end, segments));
 }
 
-export function buildRelationshipGeoJson(
+function edgeFeaturesFor(
+  edge: MapRelationshipEdgeResponse,
+  segments: number,
+): Feature<LineString, RelationshipEdgeProperties>[] {
+  const properties: RelationshipEdgeProperties = {
+    id: edge.id,
+    source_event_id: edge.source_event_id,
+    target_event_id: edge.target_event_id,
+    source_headline: edge.source_headline,
+    target_headline: edge.target_headline,
+    relationship_type: edge.relationship_type,
+    relationship_types: [edge.relationship_type],
+    confidence: edge.confidence,
+    rationale: edge.rationale,
+    is_corridor: false,
+  };
+
+  return greatCircleSegments(
+    [edge.source_longitude, edge.source_latitude],
+    [edge.target_longitude, edge.target_latitude],
+    segments,
+  ).map((coordinates) => ({
+    type: 'Feature',
+    geometry: {
+      type: 'LineString',
+      coordinates,
+    },
+    properties,
+  }));
+}
+
+/** Build static geometry for every relationship edge. Rebuilt only when edges change. */
+export function buildRelationshipEdges(
   edges: readonly MapRelationshipEdgeResponse[],
-  selectedEventId: string | null,
   segments: number = DEFAULT_ARC_SEGMENTS,
-): RelationshipGeoJson {
-  const edgeFeatures: Feature<LineString, RelationshipEdgeProperties>[] = [];
+): FeatureCollection<LineString, RelationshipEdgeProperties> {
+  const features = edges.flatMap((edge) => edgeFeaturesFor(edge, segments));
+  return {
+    type: 'FeatureCollection',
+    features,
+  };
+}
+
+/** Build bright ego-network arcs for the selected/hovered event plus any hovered edge. */
+export function buildActiveRelationshipEdges(
+  edges: readonly MapRelationshipEdgeResponse[],
+  activeEventId: string | null,
+  hoveredEdgeId: string | null = null,
+  segments: number = DEFAULT_ARC_SEGMENTS,
+): FeatureCollection<LineString, RelationshipEdgeProperties> {
+  if (activeEventId === null && hoveredEdgeId === null) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const seen = new Set<string>();
+  const features: Feature<LineString, RelationshipEdgeProperties>[] = [];
+
+  for (const edge of edges) {
+    const isEgo =
+      activeEventId !== null &&
+      (edge.source_event_id === activeEventId ||
+        edge.target_event_id === activeEventId);
+    if (!isEgo && edge.id !== hoveredEdgeId) {
+      continue;
+    }
+    if (seen.has(edge.id)) {
+      continue;
+    }
+    seen.add(edge.id);
+    features.push(...edgeFeaturesFor(edge, segments));
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features,
+  };
+}
+
+/** Project the connected counterpart of every ego edge for the active event. */
+export function buildRelationshipPartners(
+  edges: readonly MapRelationshipEdgeResponse[],
+  activeEventId: string | null,
+): FeatureCollection<Point, RelationshipPartnerProperties> {
   const partnerMap = new Map<
     string,
     Feature<Point, RelationshipPartnerProperties>
   >();
 
+  if (activeEventId === null) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
   for (const edge of edges) {
-    const isActive =
-      selectedEventId !== null &&
-      (edge.source_event_id === selectedEventId ||
-        edge.target_event_id === selectedEventId);
-
-    const properties: RelationshipEdgeProperties = {
-      id: edge.id,
-      source_event_id: edge.source_event_id,
-      target_event_id: edge.target_event_id,
-      relationship_type: edge.relationship_type,
-      confidence: edge.confidence,
-      rationale: edge.rationale,
-      is_active: isActive,
-    };
-
-    const arcParts = greatCircleSegments(
-      [edge.source_longitude, edge.source_latitude],
-      [edge.target_longitude, edge.target_latitude],
-      segments,
-    );
-
-    for (const coordinates of arcParts) {
-      edgeFeatures.push({
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates,
-        },
-        properties,
-      });
-    }
-
-    if (!isActive || selectedEventId === null) {
+    const isSourceSelected = edge.source_event_id === activeEventId;
+    if (!isSourceSelected && edge.target_event_id !== activeEventId) {
       continue;
     }
 
-    const isSourceSelected = edge.source_event_id === selectedEventId;
     const partnerId = isSourceSelected
       ? edge.target_event_id
       : edge.source_event_id;
@@ -366,8 +428,12 @@ export function buildRelationshipGeoJson(
         },
         properties: {
           id: partnerId,
-          headline: isSourceSelected ? edge.target_headline : edge.source_headline,
-          category: isSourceSelected ? edge.target_category : edge.source_category,
+          headline: isSourceSelected
+            ? edge.target_headline
+            : edge.source_headline,
+          category: isSourceSelected
+            ? edge.target_category
+            : edge.source_category,
           category_color: isSourceSelected
             ? edge.target_category_color
             : edge.source_category_color,
@@ -382,13 +448,7 @@ export function buildRelationshipGeoJson(
   }
 
   return {
-    edges: {
-      type: 'FeatureCollection',
-      features: edgeFeatures,
-    },
-    partners: {
-      type: 'FeatureCollection',
-      features: Array.from(partnerMap.values()),
-    },
+    type: 'FeatureCollection',
+    features: Array.from(partnerMap.values()),
   };
 }

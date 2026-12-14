@@ -123,6 +123,7 @@ def _source() -> ChatSource:
 
 def _done(*, total_tokens: int = 15) -> DoneEvent:
     return DoneEvent(
+        scope=ChatScope(type=ScopeType.GLOBAL),
         provenance=Provenance(events=1),
         coverage=Coverage(level=CoverageLevel.SUFFICIENT, result_count=1),
         usage=ChatUsage(
@@ -235,6 +236,7 @@ def test_stream_emits_ordered_sse_and_reconciles_usage() -> None:
     assert parsed[0][1] == {"type": "status", "stage": "accepted"}
     assert parsed[2][1] == {"type": "token", "text": "Hello "}
     assert parsed[4][1]["sources"][0]["kind"] == "event"
+    assert parsed[5][1]["scope"] == {"type": "global"}
     assert parsed[5][1]["usage"]["total_tokens"] == 15
     assert parsed[5][1]["degraded"] == ["planner_fallback"]
 

@@ -731,14 +731,17 @@ class ChatEngine:
         provenance = _provenance(sources, validation)
         flags = {DegradedFlag(value) for value in state.get("degraded") or []}
         degraded = tuple(sorted(flags, key=lambda flag: flag.value))
+        scope = ChatScope.model_validate(state["scope"])
         get_stream_writer()(SourcesEvent(sources=tuple(sources)))
         get_stream_writer()(
             DoneEvent(
+                scope=scope,
                 provenance=provenance,
                 coverage=retrieval.coverage,
                 usage=_state_usage(state),
                 web_used=bool(state.get("web_results")),
                 degraded=degraded,
+                answer=validation.cleaned_text,
             )
         )
         return {}

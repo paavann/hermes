@@ -5,8 +5,9 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
-from sqlalchemy import select, update
+from sqlalchemy import select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import (
@@ -17,8 +18,11 @@ from hermes_db.enums import (
     SelectionTier,
     VerificationStatus,
 )
+from hermes_db.models.article import Article
+from hermes_db.models.article_label import ArticleLabel
 from hermes_db.models.event import Event
-from hermes_db.queries.events.membership import MemberRecord, current_members
+from hermes_db.models.event_member import EventMember
+from hermes_db.models.source import Source
 from hermes_db.utils.datetime import ensure_utc
 
 
@@ -83,7 +87,27 @@ def _component(value: float, weight: float) -> dict[str, object]:
     }
 
 
-def _family_credibility(members: Sequence[MemberRecord]) -> list[float]:
+class ScoreMemberProtocol(Protocol):
+    article_id: uuid.UUID
+    family_id: uuid.UUID | None
+    source_credibility: CredibilityTier | None
+    article_type: ArticleType | None
+    consequence: int | None
+    specificity: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreMember:
+    event_id: uuid.UUID
+    article_id: uuid.UUID
+    family_id: uuid.UUID | None
+    source_credibility: CredibilityTier | None
+    article_type: ArticleType | None
+    consequence: int | None
+    specificity: int | None
+
+
+def _family_credibility(members: Sequence[ScoreMemberProtocol]) -> list[float]:
     best: dict[str, float] = {}
     for member in members:
         key = (
@@ -101,7 +125,7 @@ def _family_credibility(members: Sequence[MemberRecord]) -> list[float]:
     return list(best.values())
 
 
-def _quality(members: Sequence[MemberRecord]) -> float:
+def _quality(members: Sequence[ScoreMemberProtocol]) -> float:
     specificity = max((member.specificity or 3) for member in members)
     consequence = max((member.consequence or 3) for member in members)
     raw = 1.0 - 0.15 * (5 - specificity) - 0.10 * (5 - consequence)
@@ -131,7 +155,7 @@ def _half_life(impact: ImpactLevel) -> float:
 
 def compute_score(
     *,
-    members: Sequence[MemberRecord],
+    members: Sequence[ScoreMemberProtocol],
     impact: ImpactLevel,
     verification: VerificationStatus,
     latest_published_at: datetime | None,
@@ -347,6 +371,103 @@ async def apply(
     )
 
 
+async def _score_members_by_event(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, list[ScoreMember]]:
+    if not event_ids:
+        return {}
+    latest_label = (
+        select(
+            ArticleLabel.specificity,
+            ArticleLabel.consequence,
+            ArticleLabel.article_type,
+        )
+        .where(ArticleLabel.article_id == Article.id)
+        .order_by(ArticleLabel.labeled_at.desc(), ArticleLabel.id)
+        .limit(1)
+        .correlate(Article)
+        .lateral("latest_label")
+    )
+    stmt = (
+        select(
+            EventMember.event_id,
+            Article.id.label("article_id"),
+            Article.family_id,
+            Source.credibility.label("source_credibility"),
+            latest_label.c.specificity,
+            latest_label.c.consequence,
+            latest_label.c.article_type,
+        )
+        .select_from(EventMember)
+        .join(Article, Article.id == EventMember.article_id)
+        .outerjoin(Source, Source.id == Article.source_id)
+        .outerjoin(latest_label, true())
+        .where(EventMember.event_id.in_(event_ids))
+        .where(EventMember.is_current.is_(True))
+    )
+    grouped: dict[uuid.UUID, list[ScoreMember]] = {}
+    for row in (await session.execute(stmt)).all():
+        grouped.setdefault(row.event_id, []).append(
+            ScoreMember(
+                event_id=row.event_id,
+                article_id=row.article_id,
+                family_id=row.family_id,
+                source_credibility=row.source_credibility,
+                article_type=row.article_type,
+                consequence=row.consequence,
+                specificity=row.specificity,
+            )
+        )
+    return grouped
+
+
+async def rescore_page(
+    session: AsyncSession,
+    states: Sequence[EventScoreState],
+    *,
+    now: datetime,
+) -> list[ScoreResult]:
+    """Recompute and bulk-persist importance scores for a page of active events."""
+    if not states:
+        return []
+    members_by_event = await _score_members_by_event(
+        session,
+        [state.id for state in states],
+    )
+    results: list[ScoreResult] = []
+    updates: list[dict[str, object]] = []
+    for state in states:
+        result = compute_score(
+            members=members_by_event.get(state.id, ()),
+            impact=state.impact_level,
+            verification=state.verification_status,
+            latest_published_at=state.latest_published_at,
+            event_time=state.event_time,
+            now=now,
+        )
+        tier, reason = select_tier(
+            result.score,
+            previous=state.selection_tier,
+            breaking_override=result.breaking_override,
+        )
+        results.append(result)
+        updates.append(
+            {
+                "id": state.id,
+                "importance_score": result.score,
+                "score_breakdown": result.breakdown,
+                "score_version": SCORE_VERSION,
+                "scored_at": now,
+                "selection_tier": tier,
+                "selection_reason": reason,
+                "selected_at": now,
+            }
+        )
+    await session.execute(update(Event), updates)
+    return results
+
+
 async def rescore(
     session: AsyncSession,
     event_id: uuid.UUID,
@@ -357,7 +478,8 @@ async def rescore(
     event = await session.get(Event, event_id)
     if event is None:
         return None
-    members = await current_members(session, [event_id])
+    members_by_event = await _score_members_by_event(session, [event_id])
+    members = members_by_event.get(event_id, ())
     result = compute_score(
         members=members,
         impact=event.impact_level,

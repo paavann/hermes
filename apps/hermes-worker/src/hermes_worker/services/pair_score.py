@@ -4,8 +4,8 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from hermes_db.enums import EventForm, EventScope
-from hermes_db.services import AssignableArticle, EventCandidate, EventPairState
-from hermes_worker.services.fingerprints import cosine_similarity, normalize_tokens
+from hermes_db.queries.events import AssignableArticle, EventCandidate, EventPairState
+from hermes_worker.services.fingerprints import normalize_tokens
 
 
 EMBEDDING_WEIGHT = 0.40
@@ -408,6 +408,21 @@ def _event_location_match(
     return 0.4, False
 
 
+def event_pair_passes_prefilter(
+    left: EventPairState,
+    right: EventPairState,
+) -> bool:
+    """Return whether two events pass deterministic time and location vetoes."""
+    _, time_veto = _time_proximity(
+        left.event_time or left.latest_published_at,
+        right.event_time or right.latest_published_at,
+    )
+    if time_veto:
+        return False
+    _, location_veto = _event_location_match(left, right)
+    return not location_veto
+
+
 def score_event_pair(
     left: EventPairState,
     right: EventPairState,
@@ -415,6 +430,7 @@ def score_event_pair(
     left_entities: frozenset[str],
     right_entities: frozenset[str],
     shared_families: int,
+    embedding_similarity: float = 0.0,
 ) -> PairScore:
     """Score whether two events describe the same incident."""
     time_score, time_veto = _time_proximity(
@@ -428,16 +444,14 @@ def score_event_pair(
     if location_veto:
         return PairScore(score=0.0, components={"veto": 0.0}, veto="location")
 
-    embedding_score = 0.0
-    if (
-        left.embedding is not None
-        and right.embedding is not None
-        and left.embedding_model == right.embedding_model
-    ):
-        embedding_score = max(
-            0.0,
-            cosine_similarity(left.embedding, right.embedding),
+    embedding_score = (
+        max(0.0, embedding_similarity)
+        if (
+            left.embedding_model is not None
+            and left.embedding_model == right.embedding_model
         )
+        else 0.0
+    )
 
     used_fallback = False
     effective_left = left_entities
@@ -520,16 +534,7 @@ def score_pair(
     if location_veto:
         return PairScore(score=0.0, components={"veto": 0.0}, veto="location")
 
-    embedding_score = 0.0
-    if (
-        article.embedding is not None
-        and candidate.embedding is not None
-        and article.embedding_model == candidate.embedding_model
-    ):
-        embedding_score = max(
-            0.0,
-            cosine_similarity(article.embedding, candidate.embedding),
-        )
+    embedding_score = max(0.0, candidate.embedding_similarity)
 
     article_entity_set = article_entities(article)
     event_entity_set = candidate.entities
@@ -550,13 +555,22 @@ def score_pair(
         "time": round(time_score, 4),
         "action": round(_action_overlap(article, candidate), 4),
     }
-    score = (
-        EMBEDDING_WEIGHT * components["embedding"]
-        + ENTITY_WEIGHT * components["entities"]
+    non_embedding_score = (
+        ENTITY_WEIGHT * components["entities"]
         + LOCATION_WEIGHT * components["location"]
         + TIME_WEIGHT * components["time"]
         + ACTION_WEIGHT * components["action"]
     )
+    if article.embedding_model is not None:
+        score = EMBEDDING_WEIGHT * components["embedding"] + non_embedding_score
+    else:
+        # Re-normalize non-embedding signals when the article has no embedding,
+        # but require LLM adjudication rather than auto-attaching without a vector.
+        non_embedding_weight = 1.0 - EMBEDDING_WEIGHT
+        score = min(
+            non_embedding_score / non_embedding_weight,
+            AUTO_ATTACH_THRESHOLD - 0.01,
+        )
     if incompatible_form:
         # Preview, hearing, and reaction coverage legitimately pairs an
         # incident with a planned event or statement. Let the adjudicator

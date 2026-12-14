@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // eslint-disable-next-line @nx/enforce-module-boundaries -- this test exercises the documented public API directly
 import { ChatConfigProvider, ChatPanel, useChatStore } from '@hermes/chat';
-import type { AutoScope } from '@hermes/chat';
+import type { AutoScope, ChatEventContext } from '@hermes/chat';
 import type { BoundingBox, ChatSource } from '@hermes/util-types';
 
 interface MapChatProps {
-  selectedEventId: string | null;
+  attachedEvent: ChatEventContext | null;
   viewport: BoundingBox | null;
   onCitedEventsChange: (sources: ChatSource[]) => void;
   onCitationActivate: (source: ChatSource) => void;
@@ -15,13 +15,13 @@ interface MapChatProps {
 
 /** Mirrors the composition example in libs/chat/README.md. */
 function MapChat({
-  selectedEventId,
+  attachedEvent,
   viewport,
   onCitedEventsChange,
   onCitationActivate,
 }: MapChatProps): React.JSX.Element {
   const autoScope: AutoScope = {
-    eventId: selectedEventId,
+    event: attachedEvent,
     viewport,
   };
 
@@ -51,7 +51,7 @@ describe('README composition example', () => {
     render(
       <div className="relative h-screen">
         <MapChat
-          selectedEventId={null}
+          attachedEvent={null}
           viewport={{ north: 60, south: 30, east: 60, west: 20 }}
           onCitedEventsChange={vi.fn()}
           onCitationActivate={vi.fn()}

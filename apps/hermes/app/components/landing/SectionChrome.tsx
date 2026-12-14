@@ -22,12 +22,11 @@ export function SectionHeading({
   return (
     <div className={cn('space-y-3', className)}>
       <div className="flex items-center gap-2.5 whitespace-nowrap text-[11px] uppercase tracking-[0.22em] text-ivory">
-        <span className="h-1.5 w-1.5 shrink-0 bg-neon-blue" aria-hidden="true" />
         <span className="font-medium">{label}</span>
         <span className="shrink-0 tabular-nums text-slate-muted/40">/ {index}</span>
       </div>
       {meta !== undefined ? (
-        <p className="pl-4 text-[10px] uppercase tracking-[0.18em] text-slate-muted/50">
+        <p className="text-[10px] uppercase tracking-[0.18em] text-slate-muted/50">
           {meta}
         </p>
       ) : null}

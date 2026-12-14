@@ -9,6 +9,9 @@ from unittest.mock import AsyncMock, MagicMock
 from hermes_ai import (
     PAIR_ADJUDICATION_PROMPT_VERSION,
     PAIR_MERGE_PROMPT_VERSION,
+    OccurrenceGroupAssignment,
+    OccurrenceGroupingResponse,
+    OccurrenceGroupInput,
     PairAdjudication,
     PairAdjudicationInput,
     PairAdjudicationResponse,
@@ -17,7 +20,10 @@ from hermes_ai import (
     PairSide,
 )
 from hermes_ai.exceptions import SchemaValidationError
-from hermes_ai.extractors.adjudicate import build_pair_payload
+from hermes_ai.extractors.adjudicate import (
+    build_occurrence_payload,
+    build_pair_payload,
+)
 
 
 def _side(
@@ -48,7 +54,9 @@ def test_build_pair_payload_includes_actors_only_when_present() -> None:
                         "UK net migration falls to 77,000",
                         location="UK",
                         category="POLITICS",
-                        actors=["Office for National Statistics (ORGANIZATION/ACTOR/GB)"],
+                        actors=[
+                            "Office for National Statistics (ORGANIZATION/ACTOR/GB)"
+                        ],
                     ),
                     right=_side(
                         "International net migration 77,000 in UK",
@@ -88,7 +96,8 @@ def test_decide_merge_uses_merge_v1_prompt_and_filters_unknown_indexes() -> None
     adjudicator = PairAdjudicator(fake_llm)
     assert adjudicator.prompt_version == PAIR_ADJUDICATION_PROMPT_VERSION
     assert adjudicator.merge_prompt_version == PAIR_MERGE_PROMPT_VERSION
-    assert adjudicator.merge_prompt_version == "merge-v1"
+    assert adjudicator.merge_prompt_version == "merge-v2"
+    assert adjudicator.consolidate_prompt_version == "consolidate-v1"
 
     response = asyncio.run(
         adjudicator.decide_merge(
@@ -116,6 +125,85 @@ def test_decide_merge_uses_merge_v1_prompt_and_filters_unknown_indexes() -> None
     call_kwargs = fake_llm.complete_json.await_args.kwargs
     assert call_kwargs["task"] == "adjudicate"
     assert "duplicate-event reconciliation adjudicator" in call_kwargs["sys_prompt"]
+
+
+def test_consolidate_uses_consolidate_v1_prompt_and_filters_unknown_indexes() -> None:
+    fake_llm = MagicMock()
+    fake_llm.model_for.return_value = "mistral/consolidate"
+    fake_llm.complete_json = AsyncMock(
+        return_value=OccurrenceGroupingResponse(
+            assignments=[
+                OccurrenceGroupAssignment(index=0, occurrence=0, confidence=0.93),
+                OccurrenceGroupAssignment(index=42, occurrence=0, confidence=0.9),
+            ]
+        )
+    )
+    adjudicator = PairAdjudicator(fake_llm)
+
+    response = asyncio.run(
+        adjudicator.consolidate(
+            [
+                OccurrenceGroupInput(
+                    index=0,
+                    event=_side(
+                        "Nvidia CEO to testify at Senate hearing",
+                        location="Washington",
+                        category="TECHNOLOGY",
+                    ),
+                ),
+                OccurrenceGroupInput(
+                    index=1,
+                    event=_side(
+                        "Nvidia CEO testifies before Senate panel",
+                        location="Washington",
+                        category="TECHNOLOGY",
+                    ),
+                ),
+            ]
+        )
+    )
+
+    assert response is not None
+    assert [assignment.index for assignment in response.assignments] == [0]
+    assert response.assignments[0].occurrence == 0
+    call_kwargs = fake_llm.complete_json.await_args.kwargs
+    assert call_kwargs["task"] == "adjudicate"
+    assert call_kwargs["schema_name"] == "occurrence_groups"
+    assert "occurrence consolidator" in call_kwargs["sys_prompt"]
+
+
+def test_consolidate_empty_input_skips_llm() -> None:
+    fake_llm = MagicMock()
+    fake_llm.complete_json = AsyncMock()
+    adjudicator = PairAdjudicator(fake_llm)
+
+    response = asyncio.run(adjudicator.consolidate([]))
+
+    assert response is not None
+    assert response.assignments == []
+    fake_llm.complete_json.assert_not_awaited()
+
+
+def test_build_occurrence_payload_indexes_events() -> None:
+    payload = json.loads(
+        build_occurrence_payload(
+            [
+                OccurrenceGroupInput(
+                    index=0,
+                    event=_side(
+                        "Singapore charges man in spy case",
+                        location="Singapore",
+                        category="POLITICS",
+                        actors=["Ministry of Law (ORGANIZATION/ACTOR/SG)"],
+                    ),
+                )
+            ]
+        )
+    )
+
+    assert payload[0]["index"] == 0
+    assert payload[0]["event"]["location"] == "Singapore"
+    assert payload[0]["event"]["actors"] == ["Ministry of Law (ORGANIZATION/ACTOR/SG)"]
 
 
 def test_decide_merge_returns_none_on_schema_error() -> None:

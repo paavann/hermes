@@ -30,6 +30,7 @@ class WebResult(BaseModel):
 
 class ChatSource(BaseModel):
     kind: ChatSourceKind
+    marker: str | None = None
     id: str
     event_id: uuid.UUID | None = None
     title: str

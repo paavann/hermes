@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from hermes_db.services import FamilyCandidate
+from hermes_db.queries.articles import FamilyCandidate
 from hermes_worker.services.families import find_family, origin_group
 from hermes_worker.services.fingerprints import simhash_hex
 

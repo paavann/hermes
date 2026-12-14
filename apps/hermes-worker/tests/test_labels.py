@@ -11,7 +11,7 @@ from hermes_db.enums import (
     EventScope,
     SourceFetchPolicy,
 )
-from hermes_db.services import AnalysisArticle
+from hermes_db.queries.articles import AnalysisArticle
 from hermes_worker.services.fetch import FetchReason, FetchResult
 from hermes_worker.services.labels import (
     GateDecision,

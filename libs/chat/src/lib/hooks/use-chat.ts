@@ -15,10 +15,11 @@ import {
   chatErrorFromTransport,
   streamChat,
 } from '../transport/sse';
+import type { ChatEventContext } from '../types/chat-context.types';
 import type { StreamChatOptions } from '../types/sse.types';
 
 export interface AutoScope {
-  eventId: string | null;
+  event: ChatEventContext | null;
   viewport: ChatBoundingBox | null;
 }
 
@@ -45,13 +46,13 @@ export interface UseChatResult {
   activateCitation: (source: ChatSource) => void;
 }
 
-/** Build backend map context from the currently open popup and visible viewport. */
+/** Build backend map context from the pinned event and visible viewport. */
 export function buildMapContext({
-  eventId,
+  event,
   viewport: bbox,
 }: AutoScope): ChatMapContext {
   return {
-    event_id: eventId,
+    event_id: event?.id ?? null,
     bbox,
   };
 }
@@ -204,10 +205,11 @@ export function useChat({
   }, [abortStream]);
 
   const activateCitation = useCallback((source: ChatSource) => {
-    if (source.kind === 'web') {
-      if (source.url) {
-        window.open(source.url, '_blank', 'noopener,noreferrer');
-      }
+    if (
+      source.url !== null &&
+      (source.kind === 'web' || source.kind === 'article')
+    ) {
+      window.open(source.url, '_blank', 'noopener,noreferrer');
       return;
     }
     if (isFocusableSource(source)) {

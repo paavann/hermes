@@ -10,7 +10,7 @@ from hermes_ai import (
     PairDecision,
 )
 from hermes_db.enums import EventScope, EventStatus
-from hermes_db.services import EventPairState
+from hermes_db.queries.events import EventPairState, canonical_pair_key
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.reconcile import (
@@ -67,7 +67,7 @@ def _state(
     longitude: float | None = 30.52,
     location_name: str | None = "Kyiv",
     event_time: datetime = NOW,
-    embedding: tuple[float, ...] | None = None,
+    embedding_model: str | None = "test-embed",
     category: str = "CONFLICT",
     scope: EventScope = EventScope.CITY,
     actors: tuple[dict[str, object], ...] = (),
@@ -84,8 +84,7 @@ def _state(
         location_name=location_name,
         latitude=latitude,
         longitude=longitude,
-        embedding=embedding,
-        embedding_model="test-embed" if embedding is not None else None,
+        embedding_model=embedding_model,
         member_hash="hash",
         article_count=article_count,
         thread_id=None,
@@ -97,10 +96,9 @@ def _state(
 
 class TestCandidatePairs:
     def test_keeps_duplicate_pairs_sorted_by_score(self) -> None:
-        embedding = tuple([0.5] * 8)
-        first = _state(embedding=embedding)
-        second = _state(embedding=embedding)
-        third = _state(embedding=(0.9, 0.1) * 4)
+        first = _state()
+        second = _state()
+        third = _state()
 
         pairs = _candidate_pairs(
             [first, second, third],
@@ -110,6 +108,11 @@ class TestCandidatePairs:
                 second.id: {"kyiv"},
                 third.id: {"kyiv"},
             },
+            cosines={
+                canonical_pair_key(first.id, second.id): 1.0,
+                canonical_pair_key(first.id, third.id): 0.72,
+                canonical_pair_key(second.id, third.id): 0.72,
+            },
         )
 
         assert len(pairs) >= 1
@@ -117,9 +120,8 @@ class TestCandidatePairs:
         assert scores == sorted(scores, reverse=True)
 
     def test_drops_pairs_below_gray_threshold(self) -> None:
-        left = _state(embedding=(1.0, 0.0) * 4)
+        left = _state()
         right = _state(
-            embedding=(0.0, 1.0) * 4,
             category="POLITICS",
             location_name="Lviv",
             latitude=49.84,
@@ -130,6 +132,7 @@ class TestCandidatePairs:
             [left, right],
             families={},
             entities={left.id: {"kyiv"}, right.id: {"kyiv"}},
+            cosines={canonical_pair_key(left.id, right.id): 0.0},
         )
 
         assert pairs == []
@@ -142,7 +145,6 @@ class TestCandidatePairs:
             longitude=103.71,
             category="SCIENCE",
             scope=EventScope.COUNTRY,
-            embedding=(1.0, 0.0) * 4,
         )
         right = _state(
             country_code="CN",
@@ -151,7 +153,6 @@ class TestCandidatePairs:
             longitude=103.71,
             category="TECHNOLOGY",
             scope=EventScope.COUNTRY,
-            embedding=(0.86, 0.51) * 4,
         )
 
         pairs = _candidate_pairs(
@@ -161,6 +162,7 @@ class TestCandidatePairs:
                 left.id: {"muhammad zeeshan ali", "tiangong"},
                 right.id: {"zeeshan ali", "tiangong"},
             },
+            cosines={canonical_pair_key(left.id, right.id): 0.86},
         )
 
         assert len(pairs) == 1
@@ -230,15 +232,13 @@ class TestPairHash:
         assert _pair_hash(pair, "v1") == _pair_hash(reversed_pair, "v1")
 
     def test_changes_when_member_hash_changes(self) -> None:
-        import dataclasses
-
         left = _state()
         right = _state()
         pair = MagicMock(left=left, right=right)
         baseline = _pair_hash(pair, "v1")
 
         changed = MagicMock(
-            left=dataclasses.replace(left, member_hash="new-hash"),
+            left=left.model_copy(update={"member_hash": "new-hash"}),
             right=right,
         )
 
@@ -294,7 +294,7 @@ class TestAdjudicationBudget:
             with patch(
                 "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
             ) as cache_cls:
-                cache_cls.return_value.get = AsyncMock(return_value=None)
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
                 decisions = await stage._adjudicate_gray(ctx, [pair], state)
 
             assert decisions == {}
@@ -310,12 +310,11 @@ class TestReconcileRun:
             ctx, _session = _context(_settings())
 
             with patch(
-                "hermes_worker.jobs.stages.events.reconcile.EventMergeService"
-            ) as service_cls:
-                service = service_cls.return_value
-                service.recent_states = AsyncMock(return_value=[_state()])
-                service.family_sets = AsyncMock(return_value={})
-                service.candidate_entities = AsyncMock(return_value={})
+                "hermes_worker.jobs.stages.events.reconcile.merge"
+            ) as merge_mod:
+                merge_mod.recent_states = AsyncMock(return_value=[_state()])
+                merge_mod.family_sets = AsyncMock(return_value={})
+                merge_mod.candidate_entities = AsyncMock(return_value={})
 
                 stats = await ReconcileStage().run(ctx)
 
@@ -333,7 +332,6 @@ class TestReconcileRun:
                 longitude=-3.27,
                 scope=EventScope.COUNTRY,
                 category="POLITICS",
-                embedding=(0.78, 0.625, 0.0, 0.0),
                 actors=(
                     {
                         "name": "Office for National Statistics",
@@ -351,7 +349,6 @@ class TestReconcileRun:
                 longitude=-0.12,
                 scope=EventScope.CITY,
                 category="SCIENCE",
-                embedding=(1.0, 0.0, 0.0, 0.0),
                 actors=(
                     {
                         "name": "Office for National Statistics",
@@ -380,23 +377,28 @@ class TestReconcileRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.reconcile.EventMergeService"
-                ) as service_cls,
+                    "hermes_worker.jobs.stages.events.reconcile.merge"
+                ) as merge_mod,
+                patch(
+                    "hermes_worker.jobs.stages.events.reconcile.relationships"
+                ) as rel_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.reconcile.EventScoringService"
-                ) as scoring_cls,
+                    "hermes_worker.jobs.stages.events.reconcile.scoring"
+                ) as scoring_mod,
             ):
-                service = service_cls.return_value
-                service.recent_states = AsyncMock(return_value=[left, right])
-                service.family_sets = AsyncMock(return_value={})
-                service.candidate_entities = AsyncMock(return_value={})
-                service.merge = AsyncMock(return_value=True)
-                cache_cls.return_value.get = AsyncMock(return_value=None)
-                cache_cls.return_value.save = AsyncMock()
-                scoring_cls.return_value.rescore = AsyncMock()
+                merge_mod.recent_states = AsyncMock(return_value=[left, right])
+                merge_mod.family_sets = AsyncMock(return_value={})
+                merge_mod.candidate_entities = AsyncMock(return_value={})
+                rel_mod.pair_cosine_similarities = AsyncMock(
+                    return_value={canonical_pair_key(left.id, right.id): 0.78}
+                )
+                merge_mod.merge = AsyncMock(return_value=True)
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
+                scoring_mod.rescore = AsyncMock()
 
                 stats = await ReconcileStage().run(ctx)
 
@@ -406,6 +408,9 @@ class TestReconcileRun:
             assert sent_pair.left.actors == [
                 "Office for National Statistics (ORGANIZATION/ACTOR/GB)"
             ]
-            assert cache_cls.return_value.save.await_args.kwargs["prompt_version"] == "merge-v1"
+            assert (
+                cache_cls.return_value.save_many.await_args.args[0][0]["prompt_version"]
+                == "merge-v1"
+            )
 
         asyncio.run(_test())

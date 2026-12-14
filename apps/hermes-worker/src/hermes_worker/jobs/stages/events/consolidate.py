@@ -7,11 +7,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hermes_ai import OccurrenceGroupAssignment, OccurrenceGroupInput, PairSide
 from hermes_db.enums import ClusterDecisionKind
+from hermes_db.queries.events import merge, scoring
+from hermes_db.queries.events.merge import EventPairState
 from hermes_db.services import (
+    ClusterDecisionEntry,
     ClusterDecisionService,
-    EventMergeService,
-    EventPairState,
-    EventScoringService,
     ThreadService,
 )
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
@@ -49,7 +49,8 @@ class ConsolidateStage:
         since = state.now - timedelta(hours=settings.EVENT_CONSOLIDATE_WINDOW_HOURS)
 
         async with ctx.session_factory() as session:
-            threads = await EventMergeService(session).thread_states(
+            threads = await merge.thread_states(
+                session,
                 since=since,
                 thread_limit=settings.EVENT_CONSOLIDATE_THREAD_LIMIT,
             )
@@ -59,24 +60,75 @@ class ConsolidateStage:
 
         adjudicator = ctx.require_ai().adjudicator
         prompt_version = adjudicator.consolidate_prompt_version
-
+        considered: list[tuple[uuid.UUID, Sequence[EventPairState], str]] = []
         for thread_id, events in threads.items():
             limited = events[-settings.EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT :]
             if len(limited) < 2:
                 continue
             state.stats.add("threads_considered")
+            considered.append(
+                (thread_id, limited, _thread_hash(thread_id, limited, prompt_version))
+            )
+        if not considered:
+            return state.stats
+
+        async with ctx.session_factory() as session:
+            cached_by_hash = await ClusterDecisionService(session).get_many(
+                [cache_key for _, _, cache_key in considered]
+            )
+            uncached: list[tuple[uuid.UUID, Sequence[EventPairState], str]] = []
+            for thread_id, limited, cache_key in considered:
+                cached = cached_by_hash.get(cache_key)
+                if (
+                    cached is not None
+                    and cached.decision == ClusterDecisionKind.DIFFERENT
+                ):
+                    state.stats.add("consolidation_cached")
+                    continue
+                uncached.append((thread_id, limited, cache_key))
+
+            limit = settings.EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN
+            allowed_count = max(0, limit - state.llm_threads)
+            allowed = uncached[:allowed_count]
+            if len(allowed) < len(uncached):
+                state.stats.add(
+                    "consolidation_budget_spent",
+                    len(uncached) - len(allowed),
+                )
+            all_event_ids = [
+                event.id
+                for _, limited, _ in allowed
+                for event in limited
+            ]
+            entities = (
+                await merge.candidate_entities(session, all_event_ids)
+                if all_event_ids
+                else {}
+            )
+
+        cache_entries: list[ClusterDecisionEntry] = []
+        for thread_id, limited, cache_key in allowed:
             try:
                 await self._consolidate_thread(
                     ctx,
                     thread_id,
                     limited,
+                    cache_key,
+                    entities,
                     prompt_version,
+                    cache_entries,
                     state,
                 )
             except BudgetExhaustedError:
                 state.stats.add("budget_exhausted")
                 logger.warning("llm budget exhausted during event consolidation.")
                 break
+
+        if cache_entries:
+            async with ctx.session_factory() as session:
+                await ClusterDecisionService(session).save_many(cache_entries)
+                await session.commit()
+            state.stats.add("consolidation_cached", len(cache_entries))
 
         return state.stats
 
@@ -85,34 +137,23 @@ class ConsolidateStage:
         ctx: JobContext,
         thread_id: uuid.UUID,
         events: Sequence[EventPairState],
+        cache_key: str,
+        entities: dict[uuid.UUID, set[str]],
         prompt_version: str,
+        cache_entries: list[ClusterDecisionEntry],
         state: _RunState,
     ) -> None:
-        cache_key = _thread_hash(thread_id, events, prompt_version)
-        async with ctx.session_factory() as session:
-            cached = await ClusterDecisionService(session).get(cache_key)
-        if cached is not None and cached.decision == ClusterDecisionKind.DIFFERENT:
-            state.stats.add("consolidation_cached")
-            return
-
-        limit = ctx.settings.EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN
-        if state.llm_threads >= limit:
-            state.stats.add("consolidation_budget_spent")
-            return
-
-        event_ids = [event.id for event in events]
-        async with ctx.session_factory() as session:
-            entities = await EventMergeService(session).candidate_entities(event_ids)
+        thread_entities: dict[uuid.UUID, frozenset[str]] = {}
         for event in events:
+            combined = set(entities.get(event.id, set()))
             if event.actors:
-                entities.setdefault(event.id, set()).update(
-                    actor_name_keys(event.actors)
-                )
+                combined.update(actor_name_keys(event.actors))
+            thread_entities[event.id] = frozenset(combined)
 
         inputs = [
             OccurrenceGroupInput(
                 index=index,
-                event=_event_side(event, frozenset(entities.get(event.id, set()))),
+                event=_event_side(event, thread_entities[event.id]),
             )
             for index, event in enumerate(events)
         ]
@@ -149,16 +190,15 @@ class ConsolidateStage:
                 merge_failed = True
 
         if not merged and not merge_failed and _clean_partition(events, assignments):
-            async with ctx.session_factory() as session:
-                await ClusterDecisionService(session).save(
+            cache_entries.append(
+                ClusterDecisionEntry(
                     pair_hash=cache_key,
                     decision=ClusterDecisionKind.DIFFERENT,
                     confidence=None,
                     model=ctx.require_ai().adjudicator.model_name,
                     prompt_version=prompt_version,
                 )
-                await session.commit()
-            state.stats.add("consolidation_cached")
+            )
 
     async def _merge_group(
         self,
@@ -188,13 +228,13 @@ class ConsolidateStage:
 
         survivor = _survivor(group)
         merged = False
-        for loser in group:
-            if loser.id == survivor.id:
-                continue
-            async with ctx.session_factory() as session:
+        async with ctx.session_factory() as session:
+            for loser in group:
+                if loser.id == survivor.id:
+                    continue
                 try:
-                    service = EventMergeService(session)
-                    if not await service.merge(
+                    if not await merge.merge(
+                        session,
                         survivor_id=survivor.id,
                         loser_id=loser.id,
                         reason="llm:occurrence",
@@ -202,15 +242,6 @@ class ConsolidateStage:
                     ):
                         state.stats.add("merge_noop")
                         continue
-                    await EventScoringService(session).rescore(
-                        survivor.id,
-                        now=state.now,
-                    )
-                    await ThreadService(session).recompute(
-                        thread_id,
-                        now=state.now,
-                    )
-                    await session.commit()
                 except Exception as exc:
                     logger.error(
                         "occurrence merge %s/%s failed: %s.",
@@ -221,8 +252,20 @@ class ConsolidateStage:
                     )
                     state.stats.add("merge_errors")
                     continue
-            merged = True
-            state.stats.add("merged")
+                merged = True
+                state.stats.add("merged")
+
+            if merged:
+                await scoring.rescore(
+                    session,
+                    survivor.id,
+                    now=state.now,
+                )
+                await ThreadService(session).recompute(
+                    thread_id,
+                    now=state.now,
+                )
+                await session.commit()
         return merged
 
 

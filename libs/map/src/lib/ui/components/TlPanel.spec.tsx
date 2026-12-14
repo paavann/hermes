@@ -66,13 +66,15 @@ const READY: TlResponse = {
   generated_at: '2026-11-16T00:00:00Z',
 };
 
-function mockTl(overrides: {
-  data?: TlResponse | null;
-  isLoading?: boolean;
-  isError?: boolean;
-  isRegenerating?: boolean;
-  regenerate?: () => void;
-} = {}): void {
+function mockTl(
+  overrides: {
+    data?: TlResponse | null;
+    isLoading?: boolean;
+    isError?: boolean;
+    isRegenerating?: boolean;
+    regenerate?: () => void;
+  } = {},
+): void {
   useTlMock.mockReturnValue({
     query: {
       data: overrides.data ?? null,
@@ -256,8 +258,16 @@ describe('TlPanel', () => {
     expect(addLayer).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'tl-nodes-layer', type: 'circle' }),
     );
-    expect(on).toHaveBeenCalledWith('click', 'tl-nodes-layer', expect.any(Function));
-    expect(on).toHaveBeenCalledWith('mouseenter', 'tl-nodes-layer', expect.any(Function));
+    expect(on).toHaveBeenCalledWith(
+      'click',
+      'tl-nodes-layer',
+      expect.any(Function),
+    );
+    expect(on).toHaveBeenCalledWith(
+      'mouseenter',
+      'tl-nodes-layer',
+      expect.any(Function),
+    );
     expect(nodeClickHandlers).toHaveLength(1);
 
     const payloads = sourceSetData.mock.calls.map(([data]) => data);
@@ -280,7 +290,11 @@ describe('TlPanel', () => {
 
     unmount();
 
-    expect(off).toHaveBeenCalledWith('click', 'tl-nodes-layer', expect.any(Function));
+    expect(off).toHaveBeenCalledWith(
+      'click',
+      'tl-nodes-layer',
+      expect.any(Function),
+    );
     expect(removeLayer).toHaveBeenCalledWith('tl-nodes-layer');
     expect(removeLayer).toHaveBeenCalledWith('tl-edges-layer');
     expect(removeSource).toHaveBeenCalledWith('tl-nodes-source');
@@ -305,12 +319,11 @@ describe('TlPanel', () => {
       behavior: 'smooth',
       block: 'center',
     });
-    expect(setPaintProperty).toHaveBeenCalledWith('tl-nodes-layer', 'circle-opacity', [
-      'case',
-      ['==', ['get', 'id'], 'node-old'],
-      1,
-      0.3,
-    ]);
+    expect(setPaintProperty).toHaveBeenCalledWith(
+      'tl-nodes-layer',
+      'circle-opacity',
+      ['case', ['==', ['get', 'id'], 'node-old'], 1, 0.3],
+    );
   });
 
   it('activates a node when the map layer emits a click', () => {

@@ -9,14 +9,23 @@ from itertools import batched
 from hermes_ai import ConfigurationError, HermesAi
 from hermes_ai.models.labels import LabelArticleInput
 from hermes_db.enums import ArticleBodySource, IngestStatus, SourceFetchPolicy
-from hermes_db.services import (
+from hermes_db.queries.articles import (
     AnalysisArticle,
-    ArticleFamilyService,
-    ArticleLabelService,
-    ArticleQueue,
-    ArticleService,
     FamilyCandidate,
 )
+from hermes_db.queries.articles import (
+    article as article_queries,
+)
+from hermes_db.queries.articles import (
+    family as family_queries,
+)
+from hermes_db.queries.articles import (
+    label as label_queries,
+)
+from hermes_db.queries.articles import (
+    queue as queue_queries,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
@@ -112,8 +121,9 @@ class AnalyzeStage:
             return stats
 
         async with ctx.session_factory() as session:
-            articles = await ArticleService(session).load_for_analysis(
-                article_ids
+            articles = await article_queries.load_for_analysis(
+                session,
+                article_ids,
             )
         stats.add("loaded", len(articles))
 
@@ -143,8 +153,9 @@ class AnalyzeStage:
                     raise result
                 if isinstance(result, BudgetExhaustedError):
                     async with ctx.session_factory() as session:
-                        await ArticleQueue(session).release(
-                            [article.id for article in group]
+                        await queue_queries.release(
+                            session,
+                            [article.id for article in group],
                         )
                         await session.commit()
                     budget_exhausted = True
@@ -164,9 +175,8 @@ class AnalyzeStage:
             try:
                 if _needs_family_match(result) and cached_candidates is None:
                     async with ctx.session_factory() as read_session:
-                        cached_candidates = await ArticleFamilyService(
-                            read_session
-                        ).recent_candidates(
+                        cached_candidates = await family_queries.recent_candidates(
+                            read_session,
                             since=candidate_since,
                             limit=None,
                             include_embeddings=False,
@@ -203,7 +213,8 @@ class AnalyzeStage:
         limit: int,
     ) -> list[uuid.UUID]:
         async with ctx.session_factory() as session:
-            claimed_ids = await ArticleQueue(session).claim_ids(
+            claimed_ids = await queue_queries.claim_ids(
+                session,
                 status=IngestStatus.NEW,
                 limit=limit,
                 worker_id=ctx.identity.id,
@@ -299,7 +310,6 @@ class AnalyzeStage:
         ]
 
         async with ctx.session_factory() as session:
-            analysis = ArticleService(session)
             for article, text in zip(group, selected, strict=True):
                 stats.add(
                     f"text_{text.body_source.value.lower()}"
@@ -310,7 +320,8 @@ class AnalyzeStage:
                     title=article.title,
                     text=text.text,
                 )
-                await analysis.save_text(
+                await article_queries.save_text(
+                    session,
                     article.id,
                     body_source=text.body_source,
                     body_simhash=body_hash,
@@ -337,7 +348,8 @@ class AnalyzeStage:
     ) -> tuple[dict[uuid.UUID, LabelPayload], list[tuple[AnalysisArticle, str]]]:
         labeler = ai.labels
         async with ctx.session_factory() as session:
-            rows = await ArticleLabelService(session).list_labels(
+            rows = await label_queries.list_labels(
+                session,
                 [article.id for article in group],
                 labeler.prompt_version,
             )
@@ -481,16 +493,13 @@ class AnalyzeStage:
         adopted_candidates: dict[uuid.UUID, FamilyCandidate] = {}
 
         async with ctx.session_factory() as session:
-            labels = ArticleLabelService(session)
-            analysis = ArticleService(session)
-            families = ArticleFamilyService(session)
-
             for article in prepared.articles:
                 payload = prepared.payloads.get(article.id)
                 if payload is None:
                     continue
 
-                await labels.upsert_label(
+                await label_queries.upsert_label(
+                    session,
                     article.id,
                     labeler.prompt_version,
                     model_name,
@@ -499,7 +508,8 @@ class AnalyzeStage:
                 )
                 decision = prepared.decisions[article.id]
                 if decision.rejected:
-                    await analysis.finalize(
+                    await article_queries.finalize(
+                        session,
                         article.id,
                         status=IngestStatus.REJECTED,
                         reject_stage=decision.stage,
@@ -510,14 +520,15 @@ class AnalyzeStage:
                 vector = prepared.vectors.get(article.id)
                 if vector is None:
                     await self._finalize_missing_embedding(
-                        analysis,
+                        session,
                         article,
                         max_attempts=settings.ARTICLE_MAX_ATTEMPTS,
                         stats=stats,
                     )
                     continue
 
-                await analysis.save_embedding(
+                await article_queries.save_embedding(
+                    session,
                     article.id,
                     model=settings.EMBED_MODEL or "unknown",
                     embedding=vector,
@@ -526,7 +537,7 @@ class AnalyzeStage:
                     ),
                 )
                 await self._assign_family(
-                    families,
+                    session,
                     article=article,
                     payload=payload,
                     text=prepared.selected[article.id],
@@ -537,7 +548,11 @@ class AnalyzeStage:
                     adopted_candidates=adopted_candidates,
                     stats=stats,
                 )
-                await analysis.finalize(article.id, status=IngestStatus.LABELED)
+                await article_queries.finalize(
+                    session,
+                    article.id,
+                    status=IngestStatus.LABELED,
+                )
 
             await session.commit()
 
@@ -550,7 +565,7 @@ class AnalyzeStage:
 
     @staticmethod
     async def _finalize_missing_embedding(
-        analysis: ArticleService,
+        session: AsyncSession,
         article: AnalysisArticle,
         *,
         max_attempts: int,
@@ -564,7 +579,8 @@ class AnalyzeStage:
         stats.add(
             "embed_retry" if retry_status == IngestStatus.NEW else "embed_terminal"
         )
-        await analysis.finalize(
+        await article_queries.finalize(
+            session,
             article.id,
             status=retry_status,
             error="embedding unavailable",
@@ -572,7 +588,7 @@ class AnalyzeStage:
 
     @staticmethod
     async def _assign_family(
-        families: ArticleFamilyService,
+        session: AsyncSession,
         *,
         article: AnalysisArticle,
         payload: LabelPayload,
@@ -612,7 +628,8 @@ class AnalyzeStage:
                 MIN_EMBEDDING_SIMILARITY,
                 match.score if match is not None else 0.0,
             )
-            embedding_match = await families.find_best_embedding_match(
+            embedding_match = await family_queries.find_best_embedding_match(
+                session,
                 embedding=vector,
                 since=candidate_since,
                 min_similarity=min_similarity,
@@ -646,7 +663,8 @@ class AnalyzeStage:
                 and match.representative_time is not None
                 and event_time < match.representative_time
             )
-            await families.add_member(
+            await family_queries.add_member(
+                session,
                 family_id=match.family_id,
                 article_id=article.id,
                 title_simhash=title_hash,
@@ -665,7 +683,8 @@ class AnalyzeStage:
             stats.add("family_members")
             return
 
-        family_id = await families.create(
+        family_id = await family_queries.create(
+            session,
             article_id=article.id,
             title_simhash=title_hash,
             body_simhash=body_hash,
@@ -683,9 +702,9 @@ class AnalyzeStage:
         stats: StageStats,
     ) -> None:
         async with ctx.session_factory() as session:
-            queue = ArticleQueue(session)
             for article, error in failures:
-                status = await queue.fail_id(
+                status = await queue_queries.fail_id(
+                    session,
                     article_id=article.id,
                     attempt_count=article.attempt_count,
                     error=error[:2000],

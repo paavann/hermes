@@ -1,63 +1,12 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
-import {
-  ArrowSquareOut,
-  X,
-} from '@phosphor-icons/react';
+import { X } from '@phosphor-icons/react';
 
 import { cn } from '@hermes/ui-components';
 
 import { useMapStore } from '../../store/store';
 import { useEventDetails } from '../../hooks/eventDetails';
 import { relationshipTypeColor } from '../relationship-theme';
-
-function getOutletTag(
-  sourceName: string | null | undefined,
-  title: string,
-  domain: string,
-): string {
-  const name = sourceName?.toLowerCase() ?? '';
-  if (name.includes('reuters')) return 'reuters';
-  if (name.includes('associated press') || name.includes('ap wire')) return 'ap';
-  if (name.includes('france-presse') || name.includes('afp')) return 'afp';
-  if (name.includes('united press') || name.includes('upi')) return 'upi';
-  if (name.includes('bbc')) return 'bbc';
-  if (name.includes('new york times') || name.includes('nyt')) return 'nyt';
-  if (name.includes('washington post') || name.includes('wapo')) return 'wapo';
-  if (name.includes('guardian')) return 'guardian';
-  if (name.includes('politico')) return 'politico';
-  if (name.includes('al jazeera')) return 'aljazeera';
-  if (name.includes('deutsche welle') || name.includes('dw')) return 'dw';
-  if (name.includes('nhk')) return 'nhk';
-  if (name.includes('cbc')) return 'cbc';
-  if (name.includes('cnn')) return 'cnn';
-  if (name.includes('npr')) return 'npr';
-  if (name.includes('wsj') || name.includes('wall street journal')) return 'wsj';
-  if (name.includes('pbs')) return 'pbs';
-  if (name.includes('euronews')) return 'euronews';
-
-  const titleLower = title.toLowerCase();
-  if (titleLower.endsWith('- reuters') || titleLower.endsWith(' - reuters')) return 'reuters';
-  if (titleLower.endsWith('- the associated press') || titleLower.endsWith('- ap news') || titleLower.endsWith('- ap')) return 'ap';
-  if (titleLower.endsWith('- agence france-presse') || titleLower.endsWith('- afp')) return 'afp';
-  if (titleLower.endsWith('- upi')) return 'upi';
-  if (titleLower.endsWith('- bbc')) return 'bbc';
-
-  if (domain.includes('reuters.com')) return 'reuters';
-  if (domain.includes('apnews.com')) return 'ap';
-  if (domain.includes('bbc.com') || domain.includes('bbc.co.uk')) return 'bbc';
-  if (domain.includes('nytimes.com')) return 'nyt';
-  if (domain.includes('washingtonpost.com')) return 'wapo';
-  if (domain.includes('theguardian.com')) return 'guardian';
-
-  if (sourceName) {
-    return sourceName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-  }
-
-  return domain.split('.')[0] || 'source';
-}
+import { ArticleSourceList } from './ArticleSourceList';
 
 function formatTimestamp(value: string | null | undefined): string | null {
   if (value === null || value === undefined || value.length === 0) {
@@ -67,16 +16,21 @@ function formatTimestamp(value: string | null | undefined): string | null {
   if (Number.isNaN(date.getTime())) {
     return null;
   }
-  return `${new Intl.DateTimeFormat('en-US', {
+  const datePart = new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+    .format(date)
+    .toUpperCase();
+  const timePart = new Intl.DateTimeFormat('en-US', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
     timeZone: 'UTC',
-  })
-    .format(date)
-    .toUpperCase()} UTC`;
+  }).format(date);
+  return `${datePart} · ${timePart} UTC`;
 }
 
 export interface PopupInsets {
@@ -84,9 +38,17 @@ export interface PopupInsets {
   readonly right?: number;
 }
 
+export interface ExploreEventPayload {
+  readonly id: string;
+  readonly headline: string;
+  readonly category: string;
+  readonly location: string | null;
+}
+
 export interface EventPopupProps {
   readonly map: mapboxgl.Map | null;
   readonly onThreadOpen?: (threadId: string) => void;
+  readonly onExplore?: (event: ExploreEventPayload) => void;
   readonly popupInsets?: PopupInsets;
 }
 
@@ -109,6 +71,7 @@ const VERIFICATION_CLASS: Record<string, string> = {
 export function EventPopup({
   map,
   onThreadOpen,
+  onExplore,
   popupInsets,
 }: EventPopupProps) {
   const leftInset = Math.max(0, popupInsets?.left ?? 0);
@@ -123,6 +86,7 @@ export function EventPopup({
   const [pos, setPos] = useState({ x: -9999, y: -9999 });
   const [scrambledSummary, setScrambledSummary] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isExploring, setIsExploring] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const actionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -130,6 +94,7 @@ export function EventPopup({
   useEffect(() => {
     setIsClosing(false);
     setIsAnalyzing(false);
+    setIsExploring(false);
   }, [selectedEventId]);
 
   useEffect(() => {
@@ -152,6 +117,25 @@ export function EventPopup({
       }, 90);
     },
     [isAnalyzing, event, setTlMode, setSelectedEventId],
+  );
+
+  const handleExplore = useCallback(
+    (e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      if (isExploring || !event || onExplore === undefined) return;
+      setIsExploring(true);
+      actionTimeoutRef.current = setTimeout(() => {
+        onExplore({
+          id: event.id,
+          headline: event.ai_headline,
+          category: event.category,
+          location: event.location_name ?? null,
+        });
+        setSelectedEventId(null);
+        setIsExploring(false);
+      }, 90);
+    },
+    [isExploring, event, onExplore, setSelectedEventId],
   );
 
   const handleClose = useCallback(
@@ -300,15 +284,12 @@ export function EventPopup({
       >
         <div className="flex items-start justify-between gap-3 border-b border-border-subtle bg-black px-3 py-2.5">
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-neon-blue">
-              <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
+            <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-neon-blue">
               OVERVIEW
             </span>
-            {event && selectedEventLngLat ? (
+            {event?.location_name ? (
               <span className="truncate text-[10px] tracking-wider text-slate-muted/65">
-                {event.location_name ? `${event.location_name} • ` : ''}
-                {selectedEventLngLat[1].toFixed(4)}°,{' '}
-                {selectedEventLngLat[0].toFixed(4)}°
+                {event.location_name}
               </span>
             ) : null}
           </div>
@@ -355,17 +336,20 @@ export function EventPopup({
                 <h2 className="font-display text-[1.15rem] font-medium leading-tight tracking-[-0.02em] text-ivory">
                   {event.ai_headline}
                 </h2>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] uppercase tracking-[0.14em] text-slate-muted/45">
-                  {firstReported !== null ? <span>FIRST {firstReported}</span> : null}
-                  {lastUpdated !== null ? <span>UPDATED {lastUpdated}</span> : null}
-                  <span className="tabular-nums">{sourceCount} SOURCES</span>
+                <div className="mt-2 flex flex-col gap-1 text-[9px] uppercase tracking-[0.14em] text-slate-muted/45">
+                  {firstReported !== null ? (
+                    <span>REPORTED: {firstReported}</span>
+                  ) : null}
+                  {lastUpdated !== null ? (
+                    <span>UPDATED: {lastUpdated}</span>
+                  ) : null}
+                  <span className="tabular-nums">SOURCES: {sourceCount}</span>
                 </div>
               </div>
 
               <div className="border-l-2 border-neon-blue bg-onyx p-3.5">
-                <div className="mb-2 flex items-center justify-between text-[8px] uppercase tracking-[0.2em]">
-                  <span className="text-neon-blue">AI SUMMARY</span>
-                  <span className="text-slate-muted/30">GROUNDED</span>
+                <div className="mb-2 text-[8px] uppercase tracking-[0.2em] text-neon-blue">
+                  AI SUMMARY
                 </div>
                 <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-bone/85">
                   {scrambledSummary}
@@ -399,7 +383,7 @@ export function EventPopup({
                 </div>
                 <div className="px-2 py-2">
                   <div className="text-[8px] uppercase tracking-[0.14em] text-slate-muted/40">
-                    VERIFIED
+                    STATUS
                   </div>
                   <div
                     className={cn(
@@ -428,17 +412,37 @@ export function EventPopup({
                 </button>
               ) : null}
 
-              <button
-                type="button"
-                onClick={handleAnalyze}
+              <div
                 className={cn(
-                  'flex w-full cursor-pointer items-center justify-between border border-neon-blue bg-neon-blue px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.18em] text-black transition-colors duration-100 hover:border-ivory hover:bg-ivory focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 active:scale-[0.99]',
-                  isAnalyzing && 'animate-pop',
+                  'grid gap-2',
+                  onExplore !== undefined ? 'grid-cols-2' : 'grid-cols-1',
                 )}
               >
-                <span>ANALYZE LINEAGE</span>
-                <span aria-hidden="true">→</span>
-              </button>
+                {onExplore !== undefined ? (
+                  <button
+                    type="button"
+                    onClick={handleExplore}
+                    className={cn(
+                      'flex w-full cursor-pointer items-center justify-between gap-1 whitespace-nowrap border border-neon-blue bg-neon-blue px-2.5 py-2.5 text-[10px] font-bold uppercase tracking-[0.16em] text-black transition-colors duration-100 hover:border-neon-blue hover:bg-graphite hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 active:scale-[0.99]',
+                      isExploring && 'animate-pop',
+                    )}
+                  >
+                    <span>EXPLORE</span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={handleAnalyze}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center justify-between gap-1 whitespace-nowrap border border-border-bright bg-onyx px-2.5 py-2.5 text-[10px] font-bold uppercase tracking-[0.16em] text-bone transition-colors duration-100 hover:border-neon-blue hover:bg-graphite hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 active:scale-[0.99]',
+                    isAnalyzing && 'animate-pop',
+                  )}
+                >
+                  <span>ANALYZE LINEAGE</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </div>
 
               {(event.actors?.length ?? 0) > 0 ? (
                 <div>
@@ -454,8 +458,12 @@ export function EventPopup({
                         key={`${actor.name}-${actor.role}-${idx}`}
                         className="inline-flex items-center gap-1.5 border border-border-subtle bg-onyx px-2 py-1 text-[9px] uppercase tracking-[0.12em] text-bone/85"
                       >
-                        <span className="font-bold text-ivory">{actor.name}</span>
-                        <span className="text-slate-muted/55">{actor.role}</span>
+                        <span className="font-bold text-ivory">
+                          {actor.name}
+                        </span>
+                        <span className="text-slate-muted/55">
+                          {actor.role}
+                        </span>
                         {actor.country_code ? (
                           <span className="text-signal-amber/80">
                             {actor.country_code}
@@ -472,7 +480,10 @@ export function EventPopup({
                   <div className="mb-2 flex items-center justify-between text-[9px] uppercase tracking-[0.18em] text-slate-muted/50">
                     <span className="text-signal-amber">CONNECTED EVENTS</span>
                     <span className="tabular-nums">
-                      {String(event.relationships?.length ?? 0).padStart(2, '0')}
+                      {String(event.relationships?.length ?? 0).padStart(
+                        2,
+                        '0',
+                      )}
                     </span>
                   </div>
                   <ul className="border-t border-border-subtle">
@@ -497,7 +508,7 @@ export function EventPopup({
                             }
                             setSelectedEventId(rel.related_event_id, null);
                           }}
-                          className="group flex w-full cursor-pointer flex-col gap-1 py-2.5 text-left transition-colors hover:bg-white/[0.02] focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
+                          className="group flex w-full cursor-pointer flex-col gap-1 py-2.5 text-left transition-colors hover:bg-graphite focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
                         >
                           <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-[0.14em]">
                             <span
@@ -524,7 +535,8 @@ export function EventPopup({
                               </span>
                             </span>
                             <span className="truncate text-slate-muted/55">
-                              {rel.related_location_name ?? rel.related_category}
+                              {rel.related_location_name ??
+                                rel.related_category}
                             </span>
                           </div>
                           <span className="line-clamp-2 text-[10px] leading-snug text-bone/85 group-hover:text-ivory">
@@ -542,57 +554,10 @@ export function EventPopup({
 
               <div>
                 <div className="mb-2 flex items-center justify-between text-[9px] uppercase tracking-[0.18em] text-slate-muted/50">
-                  <span className="text-neon-blue">SOURCES</span>
-                  <span className="tabular-nums">
-                    {String(event.articles.length).padStart(2, '0')}
-                  </span>
+                  <span className="text-neon-blue">ARTICLES</span>
+                  <span className="tabular-nums">[{event.articles.length}]</span>
                 </div>
-                <ul className="border-t border-border-subtle">
-                  {event.articles.map((article, idx) => {
-                    let domain = '';
-                    try {
-                      domain = new URL(article.url).hostname.replace('www.', '');
-                    } catch {
-                      domain = 'source';
-                    }
-
-                    const outlet = getOutletTag(
-                      article.source_name,
-                      article.title,
-                      domain,
-                    );
-
-                    return (
-                      <li key={article.id} className="border-b border-border-subtle/60">
-                        <a
-                          href={article.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="group flex items-start gap-2.5 py-2.5 transition-colors hover:bg-white/[0.02] focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
-                        >
-                          <span className="shrink-0 tabular-nums text-[9px] text-slate-muted/30">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[10px] leading-relaxed text-bone/75 group-hover:text-ivory">
-                              {article.title}
-                            </span>
-                            <span className="mt-0.5 block text-[9px] uppercase tracking-[0.12em] text-slate-muted/45">
-                              <span className="text-neon-blue/80">[{outlet}]</span>{' '}
-                              {domain}
-                            </span>
-                          </span>
-                          <ArrowSquareOut
-                            size={11}
-                            weight="bold"
-                            aria-hidden="true"
-                            className="mt-0.5 shrink-0 text-slate-muted/30 transition-colors group-hover:text-neon-blue"
-                          />
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <ArticleSourceList key={event.id} articles={event.articles} />
               </div>
             </div>
           ) : null}

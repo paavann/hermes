@@ -27,6 +27,9 @@ describe('useMapStore', () => {
       citedEvents: [],
       focusRequest: null,
       showRelationships: true,
+      showArcs: false,
+      showDensity: false,
+      showAllEdges: false,
     });
   });
 
@@ -40,6 +43,9 @@ describe('useMapStore', () => {
     expect(state.citedEvents).toEqual([]);
     expect(state.focusRequest).toBeNull();
     expect(state.showRelationships).toBe(true);
+    expect(state.showArcs).toBe(false);
+    expect(state.showDensity).toBe(false);
+    expect(state.showAllEdges).toBe(false);
   });
 
   it('toggles relationship arc visibility', () => {
@@ -48,6 +54,26 @@ describe('useMapStore', () => {
     expect(useMapStore.getState().showRelationships).toBe(false);
     useMapStore.getState().toggleRelationships();
     expect(useMapStore.getState().showRelationships).toBe(true);
+  });
+
+  it('toggles category density independently of connections', () => {
+    useMapStore.getState().toggleDensity();
+    expect(useMapStore.getState().showDensity).toBe(true);
+    expect(useMapStore.getState().showRelationships).toBe(true);
+    useMapStore.getState().toggleDensity();
+    expect(useMapStore.getState().showDensity).toBe(false);
+  });
+
+  it('toggles actor arcs and the all-edges override', () => {
+    useMapStore.getState().toggleArcs();
+    expect(useMapStore.getState().showArcs).toBe(true);
+    useMapStore.getState().toggleArcs();
+    expect(useMapStore.getState().showArcs).toBe(false);
+
+    useMapStore.getState().toggleAllEdges();
+    expect(useMapStore.getState().showAllEdges).toBe(true);
+    useMapStore.getState().toggleAllEdges();
+    expect(useMapStore.getState().showAllEdges).toBe(false);
   });
 
   it('updates selected event ID and coordinates', () => {

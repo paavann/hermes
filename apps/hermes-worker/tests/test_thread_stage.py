@@ -4,13 +4,17 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
-from hermes_db.enums import ThreadKind, ThreadStatus
+from hermes_ai import (
+    ThreadAssignment,
+    ThreadAssignmentResponse,
+    ThreadDecision,
+)
+from hermes_db.enums import ClusterDecisionKind, ThreadKind, ThreadStatus
 from hermes_db.services import ThreadCandidate, ThreadEventSnapshot, ThreadMatch
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.thread import (
     ThreadStage,
-    _centroid,
     _event_side,
     _group_entities,
     _group_key,
@@ -35,7 +39,11 @@ def _settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **defaults)
 
 
-def _context(settings: Settings) -> tuple[JobContext, AsyncMock]:
+def _context(
+    settings: Settings,
+    *,
+    ai: object | None = None,
+) -> tuple[JobContext, AsyncMock]:
     session = AsyncMock()
     session_cm = AsyncMock()
     session_cm.__aenter__ = AsyncMock(return_value=session)
@@ -47,6 +55,7 @@ def _context(settings: Settings) -> tuple[JobContext, AsyncMock]:
         session_factory=MagicMock(return_value=session_cm),
         identity=WorkerId(hostname="host", pid=1),
         budget=LlmBudget(max_llm_calls=10),
+        ai=ai,  # type: ignore[arg-type]
     )
     return ctx, session
 
@@ -56,7 +65,6 @@ def _snapshot(
     event_id: uuid.UUID | None = None,
     category: str = "CONFLICT",
     entities: frozenset[str] = frozenset({"kyiv"}),
-    embedding: tuple[float, ...] | None = None,
     embedding_model: str | None = None,
     importance: float = 70.0,
     published_at: datetime = NOW,
@@ -70,11 +78,7 @@ def _snapshot(
         latest_published_at=published_at,
         first_reported_at=published_at,
         importance_score=importance,
-        latitude=50.45,
-        longitude=30.52,
-        embedding=embedding,
         embedding_model=embedding_model,
-        facts=("An explosion struck the central market.",),
         entities=entities,
         locations=("Kyiv",),
     )
@@ -90,7 +94,6 @@ def _match(*, score: float) -> ThreadMatch:
         last_event_at=NOW,
         importance=60.0,
         event_count=3,
-        embedding=None,
         embedding_model=None,
         entities=frozenset({"kyiv"}),
     )
@@ -134,20 +137,6 @@ class TestGroupEntities:
         assert _group_entities([first, second]) == ["alpha", "beta"]
 
 
-class TestCentroid:
-    def test_averages_vectors_from_same_model(self) -> None:
-        first = _snapshot(embedding=(1.0, 0.0), embedding_model="m")
-        second = _snapshot(embedding=(0.0, 1.0), embedding_model="m")
-
-        centroid, model = _centroid([first, second])
-
-        assert centroid == [0.5, 0.5]
-        assert model == "m"
-
-    def test_returns_none_without_embeddings(self) -> None:
-        assert _centroid([_snapshot()]) == (None, None)
-
-
 class TestPairHash:
     def test_changes_with_thread_last_event_at(self) -> None:
         import dataclasses
@@ -157,9 +146,8 @@ class TestPairHash:
         other = _match(score=0.8)
         other = dataclasses.replace(
             other,
-            candidate=dataclasses.replace(
-                other.candidate,
-                last_event_at=NOW + timedelta(hours=1),
+            candidate=other.candidate.model_copy(
+                update={"last_event_at": NOW + timedelta(hours=1)}
             ),
         )
 
@@ -210,15 +198,92 @@ class TestThreadRun:
             with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[event])
-                service.ranked_candidates = AsyncMock(return_value=[match])
-                service.assign_event = AsyncMock(return_value=True)
+                service.batch_ranked_candidates = AsyncMock(
+                    return_value={event.id: [match]}
+                )
+                service.assign_events = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)
 
             assert stats.counters["assigned_auto"] == 1
-            service.assign_event.assert_awaited_once()
-            assert service.assign_event.await_args.args[0] == event.id
-            assert service.assign_event.await_args.args[1] == match.candidate.id
+            service.assign_events.assert_awaited_once()
+            assert service.assign_events.await_args.args[0] == [
+                (event.id, match.candidate.id)
+            ]
+
+        asyncio.run(_test())
+
+    def test_resolves_gray_band_with_batched_cache_and_assign_events(self) -> None:
+        async def _test() -> None:
+            cached_event = _snapshot(entities=frozenset({"cached"}))
+            fresh_event = _snapshot(entities=frozenset({"fresh"}))
+            cached_match = _match(score=0.75)
+            fresh_match = _match(score=0.76)
+
+            threads_ai = MagicMock()
+            threads_ai.prompt_version = "thread-v1"
+            threads_ai.model_name = "test-model"
+            threads_ai.assign = AsyncMock(
+                return_value=ThreadAssignmentResponse(
+                    decisions=[
+                        ThreadAssignment(
+                            index=0,
+                            decision=ThreadDecision.SAME,
+                            confidence=0.9,
+                        )
+                    ]
+                )
+            )
+            ai = MagicMock()
+            ai.threads = threads_ai
+            ctx, _session = _context(_settings(), ai=ai)
+
+            cached_hash = _pair_hash(cached_event.id, cached_match, "thread-v1")
+            fresh_hash = _pair_hash(fresh_event.id, fresh_match, "thread-v1")
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.thread.ThreadService"
+                ) as service_cls,
+                patch(
+                    "hermes_worker.jobs.stages.events.thread.ClusterDecisionService"
+                ) as cache_cls,
+            ):
+                service = service_cls.return_value
+                service.unthreaded_events = AsyncMock(
+                    return_value=[cached_event, fresh_event]
+                )
+                service.batch_ranked_candidates = AsyncMock(
+                    return_value={
+                        cached_event.id: [cached_match],
+                        fresh_event.id: [fresh_match],
+                    }
+                )
+                service.assign_events = AsyncMock()
+
+                cache = cache_cls.return_value
+                cache.get_many = AsyncMock(
+                    return_value={
+                        cached_hash: MagicMock(
+                            decision=ClusterDecisionKind.DIFFERENT,
+                            confidence=0.8,
+                        )
+                    }
+                )
+                cache.save_many = AsyncMock()
+
+                stats = await ThreadStage().run(ctx)
+
+            assert stats.counters["adjudication_cached"] == 1
+            assert stats.counters["assigned_llm"] == 1
+            cache.get_many.assert_awaited_once_with([cached_hash, fresh_hash])
+            cache.save_many.assert_awaited_once()
+            saved_entries = cache.save_many.await_args.args[0]
+            assert [entry["pair_hash"] for entry in saved_entries] == [fresh_hash]
+            service.assign_events.assert_awaited_once()
+            assert service.assign_events.await_args.args[0] == [
+                (fresh_event.id, fresh_match.candidate.id)
+            ]
 
         asyncio.run(_test())
 
@@ -234,15 +299,19 @@ class TestThreadRun:
             with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[first, second])
-                service.ranked_candidates = AsyncMock(return_value=[])
+                service.batch_ranked_candidates = AsyncMock(return_value={})
                 service.create_thread = AsyncMock(return_value=thread)
-                service.assign_event = AsyncMock(return_value=True)
+                service.assign_events = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)
 
             assert stats.counters["threads_created"] == 1
             assert stats.counters["events_grouped"] == 2
-            assert service.assign_event.await_count == 2
+            service.assign_events.assert_awaited_once()
+            assert service.assign_events.await_args.args[0] == [
+                (first.id, thread.id),
+                (second.id, thread.id),
+            ]
             created_name = service.create_thread.await_args.args[0]
             assert created_name.startswith("Kyiv — ")
 
@@ -257,7 +326,7 @@ class TestThreadRun:
             with patch("hermes_worker.jobs.stages.events.thread.ThreadService") as service_cls:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[first, second])
-                service.ranked_candidates = AsyncMock(return_value=[])
+                service.batch_ranked_candidates = AsyncMock(return_value={})
                 service.create_thread = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)

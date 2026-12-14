@@ -61,13 +61,18 @@ def _normalize_country_code(country_code: str | None) -> str | None:
     return code if len(code) == 2 and code.isalpha() else None
 
 
-def _cache_key(cleaned: str, country_code: str | None) -> str:
-    """Key every lookup by place and country.
+_GEOCODE_CACHE_VERSION = "v2"
 
-    The trailing separator deliberately invalidates legacy name-only cache rows,
-    so an ambiguous result such as "west bank" -> Minnesota is never reused.
+
+def _cache_key(cleaned: str, country_code: str | None) -> str:
+    """Key every lookup by place, country, and cache-key version.
+
+    The version prefix deliberately invalidates legacy name-only rows, so an
+    ambiguous result such as "west bank" -> Minnesota is never reused.
     """
-    return f"{cleaned.strip().lower()}|{(country_code or '').lower()}"
+    normalized = " ".join(cleaned.strip().lower().split())
+    normalized = re.sub(r"\s*,\s*", ", ", normalized)
+    return f"{_GEOCODE_CACHE_VERSION}|{normalized}|{(country_code or '').lower()}"
 
 
 def clean_location_name(loc: str) -> str | None:
@@ -112,7 +117,9 @@ def clean_location_name(loc: str) -> str | None:
     if any(token in lower_loc for token in unlocatable_tokens):
         return None
 
-    loc = re.sub(r",\s*[A-Z]{2}$", "", loc).strip()
+    # Preserve trailing region codes such as "Springfield, IL" or "Paris, FR".
+    # Stripping them collapses distinct places into one cache key and sends an
+    # ambiguous name to Nominatim.
     if len(loc) < 2:
         return None
     return loc

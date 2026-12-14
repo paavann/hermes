@@ -276,7 +276,7 @@ export function TacticalActionBtn({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       className={cn(
-        'group relative w-full bg-ivory text-black hover:bg-neon-blue hover:text-black transition-colors duration-200 text-xs uppercase tracking-widest font-bold font-mono flex items-center justify-between cursor-pointer rounded-none disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden',
+        'group relative w-full border border-ivory bg-ivory text-black hover:border-neon-blue hover:bg-graphite hover:text-ivory transition-colors duration-200 text-xs uppercase tracking-widest font-bold font-mono flex items-center justify-between cursor-pointer rounded-none disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none overflow-hidden',
         variant === 'roll' ? 'py-3.5 px-6' : 'py-4 px-6',
         isSubmitting && 'bg-neon-blue text-black',
         className
@@ -289,7 +289,7 @@ export function TacticalActionBtn({
           <div className="relative flex items-center w-6">
             <span
               ref={indicatorRef}
-              className="text-[9px] text-black select-none pointer-events-none opacity-0"
+              className="text-[9px] text-current select-none pointer-events-none opacity-0"
               aria-hidden="true"
             >
               ■
@@ -303,7 +303,7 @@ export function TacticalActionBtn({
             </span>
             <span
               ref={text2Ref}
-              className="block leading-4 tracking-widest font-extrabold text-black"
+              className="block leading-4 tracking-widest font-extrabold text-current"
             >
               {activeText}
             </span>
@@ -326,7 +326,7 @@ export function TacticalActionBtn({
           {/* Subtle bottom tactical sweep bar */}
           <span
             ref={scanlineRef}
-            className="absolute bottom-0 left-0 right-0 h-[2px] bg-black/40 pointer-events-none"
+            className="absolute bottom-0 left-0 right-0 h-[2px] bg-current opacity-40 pointer-events-none"
             aria-hidden="true"
           />
         </>
@@ -336,7 +336,7 @@ export function TacticalActionBtn({
           <div className="relative flex items-center">
             <span
               ref={indicatorRef}
-              className="absolute -left-1 text-black font-black select-none pointer-events-none opacity-0 text-[10px]"
+              className="absolute -left-1 text-current font-black select-none pointer-events-none opacity-0 text-[10px]"
               aria-hidden="true"
             >
               ■

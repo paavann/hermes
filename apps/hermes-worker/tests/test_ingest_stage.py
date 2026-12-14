@@ -102,8 +102,8 @@ async def _run_stage(
     service.get_due_sources = AsyncMock(return_value=due)
     service.record_fetch_result = fetch_result or AsyncMock()
 
-    article_service = MagicMock()
-    article_service.insert_ledger_rows = AsyncMock(
+    article_mod = MagicMock()
+    article_mod.insert_ledger_rows = AsyncMock(
         side_effect=insert_count if isinstance(insert_count, list) else None,
         return_value=None if isinstance(insert_count, list) else insert_count,
     )
@@ -119,13 +119,13 @@ async def _run_stage(
             return_value=service,
         ) as service_cls,
         patch(
-            "hermes_worker.jobs.stages.ingestion.ingest.ArticleService",
-            return_value=article_service,
-        ) as article_cls,
+            "hermes_worker.jobs.stages.ingestion.ingest.article_queries",
+            article_mod,
+        ),
     ):
         stats = await stage.run(ctx)
 
-    return stats.counters, service_cls, article_cls
+    return stats.counters, service_cls, article_mod
 
 
 def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
@@ -135,7 +135,7 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         fetcher = _Fetcher([_article()])
         fetch_result = AsyncMock()
 
-        counters, _, article_cls = await _run_stage(
+        counters, _, article_mod = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[source],
@@ -156,8 +156,8 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
             "errors": 0,
         }
         assert fetcher.calls == 1
-        article_cls.assert_called_once()
-        rows = article_cls.return_value.insert_ledger_rows.await_args.args[0]
+        article_mod.insert_ledger_rows.assert_awaited_once()
+        rows = article_mod.insert_ledger_rows.await_args.args[1]
         assert rows[0]["source_id"] == source.id
         assert rows[0]["canonical_url"] == "https://example.com/world/flooding"
         assert rows[0]["canonical_url_hash"] is not None
@@ -193,7 +193,7 @@ def test_ingest_stage_skips_stale_entries_before_insert() -> None:
         stale = _article(published_at=datetime.now(UTC) - timedelta(hours=100))
         fetcher = _Fetcher([stale])
 
-        counters, _, article_cls = await _run_stage(
+        counters, _, article_mod = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[_source()],
@@ -201,7 +201,8 @@ def test_ingest_stage_skips_stale_entries_before_insert() -> None:
 
         assert counters["stale"] == 1
         assert counters["inserted"] == 0
-        article_cls.return_value.insert_ledger_rows.assert_not_awaited()
+        article_mod.insert_ledger_rows.assert_not_awaited()
+
 
     asyncio.run(_test())
 
@@ -216,7 +217,7 @@ def test_ingest_stage_skips_invalid_entries_before_insert() -> None:
             ]
         )
 
-        counters, _, article_cls = await _run_stage(
+        counters, _, article_mod = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[_source()],
@@ -224,7 +225,7 @@ def test_ingest_stage_skips_invalid_entries_before_insert() -> None:
 
         assert counters["invalid"] == 2
         assert counters["inserted"] == 0
-        article_cls.return_value.insert_ledger_rows.assert_not_awaited()
+        article_mod.insert_ledger_rows.assert_not_awaited()
 
     asyncio.run(_test())
 
@@ -239,13 +240,13 @@ def test_ingest_stage_collapses_duplicate_urls_within_one_feed() -> None:
             ]
         )
 
-        counters, _, article_cls = await _run_stage(
+        counters, _, article_mod = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[_source()],
         )
 
-        rows = article_cls.return_value.insert_ledger_rows.await_args.args[0]
+        rows = article_mod.insert_ledger_rows.await_args.args[1]
         assert len(rows) == 1
         assert counters["entries"] == 2
         assert counters["duplicates"] == 0
@@ -259,7 +260,7 @@ def test_ingest_stage_records_fetch_failure() -> None:
         fetcher = _Fetcher(error=RuntimeError("feed exploded"))
         fetch_result = AsyncMock()
 
-        counters, _, article_cls = await _run_stage(
+        counters, _, article_mod = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[_source()],
@@ -270,7 +271,7 @@ def test_ingest_stage_records_fetch_failure() -> None:
         assert counters["fetched"] == 0
         fetch_result.assert_awaited_once()
         assert "RuntimeError: feed exploded" in fetch_result.await_args.kwargs["error"]
-        article_cls.return_value.insert_ledger_rows.assert_not_awaited()
+        article_mod.insert_ledger_rows.assert_not_awaited()
 
     asyncio.run(_test())
 

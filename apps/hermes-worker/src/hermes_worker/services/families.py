@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from hermes_db.services import FamilyCandidate
+from hermes_db.queries.articles import FamilyCandidate
 from hermes_worker.services.fingerprints import cosine_similarity, hamming_distance_hex
 
 

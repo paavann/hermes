@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
-from hermes_db.services.event import EventService
-from hermes_db.services.event_relationship import EventRelationshipService
+from hermes_db.queries.events import read, relationships
+from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_api.schemas.events import (
     MapEventResponse,
     MapRelationshipEdgeResponse,
@@ -50,23 +50,19 @@ def _data_version(
 
 
 class MapSnapshotService:
-    def __init__(
-        self,
-        event_service: EventService,
-        relationship_service: EventRelationshipService,
-    ) -> None:
-        self._event_service = event_service
-        self._relationship_service = relationship_service
+    def __init__(self, db: AsyncSession) -> None:
+        self._db = db
 
     async def build(self) -> MapSnapshotResponse:
         rows = list(
-            await self._event_service.get_map_events(limit=SNAPSHOT_EVENT_LIMIT + 1)
+            await read.get_map_events(self._db, limit=SNAPSHOT_EVENT_LIMIT + 1)
         )
         events_truncated = len(rows) > SNAPSHOT_EVENT_LIMIT
         rows = rows[:SNAPSHOT_EVENT_LIMIT]
         event_ids = [row.Event.id for row in rows]
         edges = (
-            await self._relationship_service.relationships_for_event_ids(
+            await relationships.relationships_for_event_ids(
+                self._db,
                 event_ids,
                 limit=SNAPSHOT_RELATIONSHIP_LIMIT + 1,
                 require_both=True,
@@ -84,12 +80,12 @@ class MapSnapshotService:
             map_event_response(row, relationship_count=counts.get(row.Event.id, 0))
             for row in rows
         ]
-        relationships = [relationship_edge_response(edge) for edge in edges]
+        edge_responses = [relationship_edge_response(edge) for edge in edges]
         return MapSnapshotResponse(
-            version=_data_version(events, relationships),
+            version=_data_version(events, edge_responses),
             generated_at=datetime.now(UTC),
             events=events,
-            relationships=relationships,
+            relationships=edge_responses,
             truncated=events_truncated or relationships_truncated,
         )
 

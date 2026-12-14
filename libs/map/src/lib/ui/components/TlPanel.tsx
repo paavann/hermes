@@ -263,8 +263,7 @@ export function TlPanel({ map }: { map: mapboxgl.Map | null }) {
   return (
     <div className="absolute bottom-7 right-0 top-12 z-30 flex w-full flex-col border-l border-border-subtle bg-obsidian font-mono sm:w-[25rem]">
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-black px-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="h-1.5 w-1.5 bg-signal-amber" aria-hidden="true" />
+        <div className="flex min-w-0 items-center">
           <div className="min-w-0">
             <h2 className="text-[10px] font-bold uppercase tracking-[0.2em] text-ivory">
               TIMELINE
@@ -304,7 +303,10 @@ export function TlPanel({ map }: { map: mapboxgl.Map | null }) {
 
         {isGenerating && !isFailed ? (
           <div className="flex items-center justify-center gap-2 border border-neon-blue/30 bg-neon-blue/5 p-4 text-[10px] uppercase tracking-[0.16em] text-neon-blue">
-            <span className="h-1.5 w-1.5 animate-pulse bg-neon-blue" aria-hidden="true" />
+            <span
+              className="h-1.5 w-1.5 animate-pulse bg-neon-blue"
+              aria-hidden="true"
+            />
             <span>GENERATING TIMELINE...</span>
           </div>
         ) : null}
@@ -355,8 +357,8 @@ export function TlPanel({ map }: { map: mapboxgl.Map | null }) {
                     className={cn(
                       'group relative cursor-pointer border-l py-3.5 pl-5 pr-2 text-left transition-colors focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2',
                       isActive
-                        ? 'border-neon-blue bg-white/[0.04]'
-                        : 'border-border-subtle/60 hover:border-border-bright hover:bg-white/[0.02]',
+                        ? 'border-neon-blue bg-graphite'
+                        : 'border-border-subtle/60 hover:border-border-bright hover:bg-graphite',
                     )}
                   >
                     <span
@@ -388,7 +390,9 @@ export function TlPanel({ map }: { map: mapboxgl.Map | null }) {
                     <h3
                       className={cn(
                         'mt-1.5 font-display text-[13px] font-medium leading-snug tracking-[-0.01em] transition-colors',
-                        isActive ? 'text-ivory' : 'text-bone/85 group-hover:text-ivory',
+                        isActive
+                          ? 'text-ivory'
+                          : 'text-bone/85 group-hover:text-ivory',
                       )}
                     >
                       {node.headline}

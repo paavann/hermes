@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from hermes_db.enums import IngestStatus
+from hermes_db.queries.articles import queue
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.errors import SchemaCheckError
-from hermes_db.services import ArticleQueue
 from hermes_worker.jobs.stages.types import StageName, StageStats
 
 
@@ -165,8 +165,7 @@ class HealthcheckStage:
                     f"worker schema is incomplete: {', '.join(report.missing)}."
                 )
 
-            queue = ArticleQueue(session)
-            counts = await queue.status_counts()
+            counts = await queue.status_counts(session)
             for status in IngestStatus:
                 stats.add(
                     f"queue_{status.value.lower()}",
@@ -177,7 +176,7 @@ class HealthcheckStage:
             )
             stats.add(
                 "stale_claims",
-                await queue.count_stale(older_than=stale_before),
+                await queue.count_stale(session, older_than=stale_before),
             )
 
         return stats

@@ -18,7 +18,8 @@ describe('EventPopup', () => {
     id: 'event-canada-123',
     title: 'Northern Wildfire Monitoring Initiative',
     ai_headline: 'WILDFIRE RISK ELEVATED IN NORTHWEST TERRITORIES',
-    ai_summary: 'Satellite telemetry reports elevated thermal anomalies across the region.',
+    ai_summary:
+      'Satellite telemetry reports elevated thermal anomalies across the region.',
     location_name: 'Canada',
     latitude: 60.8108,
     longitude: -107.124,
@@ -89,7 +90,7 @@ describe('EventPopup', () => {
     expect(onThreadOpen).toHaveBeenCalledWith('thread-wildfire');
   });
 
-  it('renders the popup header and location for Canada (60.8108°, -107.1240°)', () => {
+  it('renders the popup header and location without coordinates', () => {
     useMapStore.setState({
       selectedEventId: 'event-canada-123',
       selectedEventLngLat: [-107.124, 60.8108],
@@ -98,8 +99,24 @@ describe('EventPopup', () => {
     render(<EventPopup map={mockMap} />);
 
     expect(screen.getByText('OVERVIEW')).toBeTruthy();
-    expect(screen.getByText(/Canada • 60\.8108°, -107\.1240°/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: /close event overview/i })).toBeTruthy();
+    expect(screen.getByText('Canada')).toBeTruthy();
+    expect(screen.queryByText(/60\.8108/)).toBeNull();
+    expect(
+      screen.getByText('REPORTED: NOV 06, 2026 · 12:00 UTC'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('UPDATED: NOV 06, 2026 · 12:00 UTC'),
+    ).toBeTruthy();
+    expect(screen.getByText('SOURCES: 1')).toBeTruthy();
+    expect(screen.getByText('AI SUMMARY')).toBeTruthy();
+    expect(screen.queryByText('GROUNDED')).toBeNull();
+    expect(screen.getByText('STATUS')).toBeTruthy();
+    expect(screen.getByText('ARTICLES')).toBeTruthy();
+    expect(screen.getByText('[1]')).toBeTruthy();
+    expect(screen.queryByText('FAMILIES')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: /close event overview/i }),
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: /analyze/i })).toBeTruthy();
   });
 
@@ -111,7 +128,9 @@ describe('EventPopup', () => {
 
     render(<EventPopup map={mockMap} />);
 
-    const closeBtn = screen.getByRole('button', { name: /close event overview/i });
+    const closeBtn = screen.getByRole('button', {
+      name: /close event overview/i,
+    });
     fireEvent.click(closeBtn);
 
     // Button triggers tactile pop animation state
@@ -134,7 +153,9 @@ describe('EventPopup', () => {
 
     const { rerender } = render(<EventPopup map={mockMap} />);
 
-    const firstCloseBtn = screen.getByRole('button', { name: /close event overview/i });
+    const firstCloseBtn = screen.getByRole('button', {
+      name: /close event overview/i,
+    });
     fireEvent.click(firstCloseBtn);
 
     act(() => {
@@ -154,7 +175,9 @@ describe('EventPopup', () => {
     rerender(<EventPopup map={mockMap} />);
 
     // 3. Canada popup should be visible and CLOSE button must work
-    const canadaCloseBtn = screen.getByRole('button', { name: /close event overview/i });
+    const canadaCloseBtn = screen.getByRole('button', {
+      name: /close event overview/i,
+    });
     expect(canadaCloseBtn).toBeTruthy();
 
     fireEvent.click(canadaCloseBtn);
@@ -202,6 +225,34 @@ describe('EventPopup', () => {
 
     expect(useMapStore.getState().isTlMode).toBe(true);
     expect(useMapStore.getState().tlTargetId).toBe('event-canada-123');
+    expect(useMapStore.getState().selectedEventId).toBeNull();
+  });
+
+  it('attaches the event to chat and closes the popup when EXPLORE is clicked', () => {
+    useMapStore.setState({
+      selectedEventId: 'event-canada-123',
+      selectedEventLngLat: [-107.124, 60.8108],
+    });
+    const onExplore = vi.fn();
+
+    render(<EventPopup map={mockMap} onExplore={onExplore} />);
+
+    const exploreBtn = screen.getByRole('button', { name: /explore/i });
+    fireEvent.click(exploreBtn);
+
+    expect(exploreBtn.className).toContain('animate-pop');
+    expect(onExplore).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(90);
+    });
+
+    expect(onExplore).toHaveBeenCalledWith({
+      id: 'event-canada-123',
+      headline: 'WILDFIRE RISK ELEVATED IN NORTHWEST TERRITORIES',
+      category: 'ENVIRONMENT',
+      location: 'Canada',
+    });
     expect(useMapStore.getState().selectedEventId).toBeNull();
   });
 
@@ -325,7 +376,9 @@ describe('EventPopup', () => {
       </div>,
     );
 
-    const closeBtn = screen.getByRole('button', { name: /close event overview/i });
+    const closeBtn = screen.getByRole('button', {
+      name: /close event overview/i,
+    });
     fireEvent.click(closeBtn);
 
     expect(outerClickHandler).not.toHaveBeenCalled();

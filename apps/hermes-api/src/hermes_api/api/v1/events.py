@@ -2,11 +2,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from hermes_db.enums import EventScope, EventStatus
 from hermes_db.models.event import Event
-from hermes_db.services.event import EventService
-from hermes_db.services.event_relationship import (
-    EventRelationshipService,
-    EventRelationshipView,
-)
+from hermes_db.queries.events import read, relationships
+from hermes_db.queries.events.relationships import EventRelationshipView
 from hermes_db.session import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_api.schemas.events import (
@@ -29,23 +26,10 @@ from hermes_api.services.map_snapshot import MapSnapshotService, map_snapshot_ca
 router = APIRouter()
 
 
-async def get_event_service(db: AsyncSession = Depends(get_db)) -> EventService:
-    return EventService(db)
-
-
-async def get_relationship_service(
-    db: AsyncSession = Depends(get_db),
-) -> EventRelationshipService:
-    return EventRelationshipService(db)
-
-
 async def get_map_snapshot_service(
-    event_service: EventService = Depends(get_event_service),
-    relationship_service: EventRelationshipService = Depends(
-        get_relationship_service
-    ),
+    db: AsyncSession = Depends(get_db),
 ) -> MapSnapshotService:
-    return MapSnapshotService(event_service, relationship_service)
+    return MapSnapshotService(db)
 
 
 def _opaque_etag(value: str) -> str:
@@ -121,10 +105,10 @@ async def get_events(
     limit: int = Query(
         50, ge=1, le=200, description="maximum number of events to return."
     ),
-    event_service: EventService = Depends(get_event_service),
+    db: AsyncSession = Depends(get_db),
 ) -> list[EventResponse]:
-    events = await event_service.get_events(status=status, scope=scope, limit=limit)
-    counts = await event_service.relationship_counts([event.id for event in events])
+    events = await read.get_events(db, status=status, scope=scope, limit=limit)
+    counts = await read.relationship_counts(db, [event.id for event in events])
     return [
         _event_response(event, relationship_count=counts.get(event.id, 0))
         for event in events
@@ -141,12 +125,12 @@ async def get_events_by_bbox(
     west: float = Query(
         ..., ge=-180, le=180, description="western longitude boundary."
     ),
-    event_service: EventService = Depends(get_event_service),
+    db: AsyncSession = Depends(get_db),
 ) -> list[MapEventResponse]:
-    rows = await event_service.get_events_by_bbox(
-        north=north, south=south, east=east, west=west
+    rows = await read.get_events_by_bbox(
+        db, north=north, south=south, east=east, west=west
     )
-    counts = await event_service.relationship_counts([row.Event.id for row in rows])
+    counts = await read.relationship_counts(db, [row.Event.id for row in rows])
     return [
         map_event_response(row, relationship_count=counts.get(row.Event.id, 0))
         for row in rows
@@ -166,18 +150,16 @@ async def get_relationships_by_bbox(
     limit: int = Query(
         400, ge=1, le=1000, description="maximum number of relationship edges to return."
     ),
-    event_service: EventService = Depends(get_event_service),
-    relationship_service: EventRelationshipService = Depends(
-        get_relationship_service
-    ),
+    db: AsyncSession = Depends(get_db),
 ) -> list[MapRelationshipEdgeResponse]:
-    rows = await event_service.get_events_by_bbox(
-        north=north, south=south, east=east, west=west
+    rows = await read.get_events_by_bbox(
+        db, north=north, south=south, east=east, west=west
     )
     event_ids = [row.Event.id for row in rows]
     if not event_ids:
         return []
-    edges = await relationship_service.relationships_for_event_ids(
+    edges = await relationships.relationships_for_event_ids(
+        db,
         event_ids,
         limit=limit,
     )
@@ -218,16 +200,13 @@ async def get_map_snapshot(
 @router.get("/{event_id}", response_model=EventDetailResponse)
 async def get_event(
     event_id: uuid.UUID,
-    event_service: EventService = Depends(get_event_service),
-    relationship_service: EventRelationshipService = Depends(
-        get_relationship_service
-    ),
+    db: AsyncSession = Depends(get_db),
 ) -> EventDetailResponse:
-    event = await event_service.get_event_by_id(event_id)
+    event = await read.get_event_by_id(db, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="event not found.")
-    relationships = await relationship_service.relationships_for_event(event.id)
-    relationship_items = [_relationship_item(rel) for rel in relationships]
+    event_rels = await relationships.relationships_for_event(db, event.id)
+    relationship_items = [_relationship_item(rel) for rel in event_rels]
     base = _event_response(event, relationship_count=len(relationship_items))
     articles = [
         ArticleResponse(
@@ -236,6 +215,7 @@ async def get_event(
             url=article.url,
             published_at=article.published_at,
             source_name=article.source.name if article.source is not None else None,
+            family_id=article.family_id,
         )
         for article in sorted(
             event.articles,

@@ -110,7 +110,7 @@ def test_build_relationship_payload_compacts_fields() -> None:
         )
     )
     assert actor_payload[0]["left"]["actors"] == ["Israel (STATE/ACTOR/IL)"]
-    assert RELATIONSHIP_PROMPT_VERSION == "relation-v2"
+    assert RELATIONSHIP_PROMPT_VERSION == "relation-v3"
 
 
 def test_extractor_filters_unknown_indexes_and_wires_client() -> None:

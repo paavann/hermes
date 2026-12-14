@@ -54,6 +54,17 @@ SELECTED_EVENT_PHRASE_RE = re.compile(
     r"|\btell\s+me\s+more\s+about\s+(?:this|it)\b",
     re.IGNORECASE,
 )
+GLOBAL_PHRASE_RE = re.compile(
+    r"\bglobally\b"
+    r"|\bworldwide\b"
+    r"|\baround\s+the\s+world\b"
+    r"|\bacross\s+the\s+(?:world|globe)\b"
+    r"|\beverywhere\b"
+    r"|\boutside\s+(?:my|the)\s+(?:view|screen|viewport|map)\b"
+    r"|\bnot\s+(?:just|only)\s+(?:my|the|this)\s+(?:view|screen|viewport|map)\b"
+    r"|\bglobal\s+(?:briefing|summary|overview|events?)\b",
+    re.IGNORECASE,
+)
 _BROWSE_STOP_WORDS = frozenset(
     {
         "a",
@@ -132,8 +143,8 @@ Resolve pronouns and references using the conversation history. Do not answer th
 question. Do not emit latitude or longitude values.
 
 Today is {today}.
-Active map scope: {scope}.
-Available map context: {map_context}.
+Fallback scope when no map context is attached: {scope}.
+Attached map context: {map_context}.
 
 Available category keys: {categories}.
 
@@ -157,15 +168,17 @@ Return a plan with these fields:
 - recency_intent: true when the user asks for the latest, today, this week, or
   otherwise emphasizes freshness.
 - target_scope: choose "event", "viewport", or "global":
-  - Choose "viewport" when the user explicitly asks about what is visible on their
-    screen or map view (for example: "in my screen", "on my screen", "what I am
-    seeing right now", "visible events", "in this view") AND viewport bounds are
-    present in map context.
-  - Choose "event" when selected_event_id is present AND the question asks about
-    that selected event ("this event", "tell me more about it", "sources for this",
-    or follow-ups referencing that selected event).
-  - Choose "global" by default for vague or contextless summaries (for example:
-    "summarize events", "what is happening") and for global or out-of-view queries.
+  - Choose "viewport" when viewport bounds are present, including for questions
+    about what is visible on the screen or map ("in my screen", "visible events",
+    "in this view"). Viewport is the default whenever bounds are attached.
+  - Choose "event" only when selected_event_id is present AND the question asks
+    about that selected event ("this event", "tell me more about it", "sources for
+    this", or follow-ups that clearly reference it). A pinned event remains
+    available for these follow-ups while other questions use the viewport.
+  - Choose "global" only when the user explicitly asks for worldwide or global
+    coverage, asks about a place clearly outside the attached view, or no map
+    context is attached. Never choose global for vague summaries when viewport
+    bounds are present.
 - browse: true when the user asks for a general overview, briefing, or list of top
   or visible events without searching for a specific topic, entity, or event;
   otherwise false.
@@ -228,35 +241,31 @@ def resolve_scope(
         return explicit_scope, plan.browse
 
     generic_browse = is_generic_browse_query(message)
-    if (
-        VIEWPORT_PHRASE_RE.search(message)
-        and map_context is not None
-        and map_context.bbox is not None
+    bbox = map_context.bbox if map_context is not None else None
+    event_id = map_context.event_id if map_context is not None else None
+
+    if bbox is not None and (
+        VIEWPORT_PHRASE_RE.search(message) or plan.target_scope is ScopeType.VIEWPORT
     ):
         return (
-            ChatScope(type=ScopeType.VIEWPORT, bbox=map_context.bbox),
+            ChatScope(type=ScopeType.VIEWPORT, bbox=bbox),
             plan.browse or generic_browse,
         )
 
-    if (
-        plan.target_scope is ScopeType.VIEWPORT
-        and map_context is not None
-        and map_context.bbox is not None
+    if GLOBAL_PHRASE_RE.search(message) or plan.target_scope is ScopeType.GLOBAL:
+        return ChatScope(type=ScopeType.GLOBAL), plan.browse or generic_browse
+
+    if event_id is not None and (
+        plan.target_scope is ScopeType.EVENT
+        or (plan.target_scope is None and SELECTED_EVENT_PHRASE_RE.search(message))
     ):
+        return ChatScope(type=ScopeType.EVENT, event_id=event_id), False
+
+    if bbox is not None:
         return (
-            ChatScope(type=ScopeType.VIEWPORT, bbox=map_context.bbox),
+            ChatScope(type=ScopeType.VIEWPORT, bbox=bbox),
             plan.browse or generic_browse,
         )
-
-    if (
-        map_context is not None
-        and map_context.event_id is not None
-        and (
-            plan.target_scope is ScopeType.EVENT
-            or (plan.target_scope is None and SELECTED_EVENT_PHRASE_RE.search(message))
-        )
-    ):
-        return ChatScope(type=ScopeType.EVENT, event_id=map_context.event_id), False
 
     return ChatScope(type=ScopeType.GLOBAL), plan.browse or generic_browse
 
@@ -271,14 +280,21 @@ def fallback_plan(
     target_scope: ScopeType | None = None
     browse = False
     if map_context is not None:
-        if VIEWPORT_PHRASE_RE.search(message) and map_context.bbox is not None:
+        bbox = map_context.bbox
+        if VIEWPORT_PHRASE_RE.search(message) and bbox is not None:
             target_scope = ScopeType.VIEWPORT
+            browse = generic_browse
+        elif GLOBAL_PHRASE_RE.search(message):
+            target_scope = ScopeType.GLOBAL
             browse = generic_browse
         elif (
             SELECTED_EVENT_PHRASE_RE.search(message)
             and map_context.event_id is not None
         ):
             target_scope = ScopeType.EVENT
+        elif bbox is not None:
+            target_scope = ScopeType.VIEWPORT
+            browse = generic_browse
         else:
             target_scope = ScopeType.GLOBAL
             browse = generic_browse

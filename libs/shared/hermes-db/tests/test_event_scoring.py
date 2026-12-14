@@ -2,6 +2,11 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+from conftest import run
+from sqlalchemy.dialects import postgresql
 
 from hermes_db.enums import (
     ArticleType,
@@ -16,7 +21,9 @@ from hermes_db.queries.events.scoring import (
     FILLER_THRESHOLD,
     PRIMARY_THRESHOLD,
     SINGLE_SOURCE_CAP,
+    EventScoreState,
     compute_score,
+    rescore_page,
     select_tier,
 )
 
@@ -269,3 +276,58 @@ def test_select_tier_filler_drops_below_lower_band() -> None:
     assert select_tier(
         FILLER_THRESHOLD - 6.0, previous=SelectionTier.FILLER
     ) == (SelectionTier.DROP, "dropped_from_filler")
+
+
+def test_rescore_page_queries_lean_members_and_bulk_updates() -> None:
+    e1 = uuid.uuid4()
+    e2 = uuid.uuid4()
+    states = [
+        EventScoreState(
+            id=e1,
+            impact_level=ImpactLevel.MAJOR,
+            verification_status=VerificationStatus.CORROBORATED,
+            latest_published_at=NOW,
+            event_time=NOW,
+            selection_tier=SelectionTier.PRIMARY,
+        ),
+        EventScoreState(
+            id=e2,
+            impact_level=ImpactLevel.MINOR,
+            verification_status=VerificationStatus.SINGLE_SOURCE,
+            latest_published_at=NOW,
+            event_time=NOW,
+            selection_tier=SelectionTier.DROP,
+        ),
+    ]
+    member_rows = [
+        SimpleNamespace(
+            event_id=e1,
+            article_id=uuid.uuid4(),
+            family_id=uuid.uuid4(),
+            source_credibility=CredibilityTier.TIER_1,
+            specificity=5,
+            consequence=5,
+            article_type=ArticleType.BREAKING,
+        )
+    ]
+    member_res = MagicMock()
+    member_res.all.return_value = member_rows
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=[member_res, MagicMock()])
+
+    results = run(rescore_page(session, states, now=NOW))
+
+    assert len(results) == 2
+    assert results[0].breaking_override is True
+    assert results[1].score == 0.0
+    assert session.execute.await_count == 2
+
+    member_sql = str(
+        session.execute.call_args_list[0]
+        .args[0]
+        .compile(dialect=postgresql.dialect())
+    )
+    assert "JOIN LATERAL" in member_sql
+    assert "fact" not in member_sql.split("FROM")[0]
+    updates = session.execute.call_args_list[1].args[1]
+    assert [row["id"] for row in updates] == [e1, e2]

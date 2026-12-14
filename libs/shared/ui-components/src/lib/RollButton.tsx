@@ -53,14 +53,14 @@ export function RollButton({
       <span ref={text1Ref} className="block leading-4">
         {label}
       </span>
-      <span ref={text2Ref} className="block leading-4 text-black font-extrabold">
+      <span ref={text2Ref} className="block leading-4 font-extrabold text-current">
         {hoverLabel}
       </span>
     </div>
   );
 
   const combinedClassName = cn(
-    'group relative inline-flex items-center justify-center overflow-hidden bg-ivory text-obsidian px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors duration-200 hover:bg-neon-blue cursor-pointer select-none',
+    'group relative inline-flex items-center justify-center overflow-hidden border border-ivory bg-ivory text-obsidian px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors duration-200 hover:border-neon-blue hover:bg-graphite hover:text-ivory focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 cursor-pointer select-none',
     className
   );
 

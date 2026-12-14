@@ -156,6 +156,7 @@ def _event_source(event: EventEvidence) -> ChatSource:
     evidence = event.event
     return ChatSource(
         kind=ChatSourceKind.EVENT,
+        marker=event.marker,
         id=str(evidence.event_id),
         event_id=evidence.event_id,
         title=evidence.headline,
@@ -168,6 +169,7 @@ def _article_source(event: EventEvidence, article: ArticleEvidence) -> ChatSourc
     evidence = event.event
     return ChatSource(
         kind=ChatSourceKind.ARTICLE,
+        marker=article.marker,
         id=str(article.article.id),
         event_id=evidence.event_id,
         title=article.article.title,
@@ -183,6 +185,7 @@ def _timeline_source(event: EventEvidence, node: TimelineNodeEvidence) -> ChatSo
     evidence = event.event
     return ChatSource(
         kind=ChatSourceKind.TIMELINE,
+        marker=node.marker,
         id=f"{evidence.event_id}:{node.node.id}",
         event_id=evidence.event_id,
         title=node.node.headline,
@@ -203,6 +206,7 @@ def _web_source(web: WebEvidence) -> ChatSource:
     result = web.result
     return ChatSource(
         kind=ChatSourceKind.WEB,
+        marker=web.marker,
         id=result.url,
         title=result.title,
         url=result.url,

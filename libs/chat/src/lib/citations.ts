@@ -21,7 +21,7 @@ const KIND_BY_PREFIX: Record<string, ChatSourceKind> = {
 };
 
 const BASE_CLICKABLE_CLASS =
-  'hover:text-[#ffb454] underline decoration-dotted underline-offset-2 cursor-pointer focus-visible:outline-1 focus-visible:outline-neon-blue';
+  'hover:text-ivory underline decoration-dotted underline-offset-2 cursor-pointer focus-visible:outline-1 focus-visible:outline-neon-blue';
 
 const CLICKABLE_CLASS: Record<ChatSourceKind, string> = {
   event: `text-neon-blue ${BASE_CLICKABLE_CLASS}`,
@@ -39,8 +39,11 @@ export function isFocusableSource(source: ChatSource | null): boolean {
   if (source === null) {
     return false;
   }
-  if (source.kind === 'web') {
+  if (source.kind === 'web' || source.kind === 'article') {
     return source.url !== null;
+  }
+  if (source.kind === 'timeline') {
+    return source.event_id !== null;
   }
   return (
     source.event_id !== null &&
@@ -101,15 +104,25 @@ function parseMarkerToken(
 
 /**
  * Resolve every marker in `content` to its source.
- * The `sources` event lists cited sources deduplicated in first-citation order,
- * so the first distinct marker of a kind maps to the first source of that kind.
- * Repeats of a marker reuse its original source.
+ * Sources carry their registry marker, so `[W2]` always resolves to `W2` even
+ * when the model cites out of order. Sources without a marker fall back to the
+ * legacy first-citation positional mapping.
  */
 export function resolveCitationSources(
   content: string,
   sources: readonly ChatSource[] = [],
 ): CitationSourceMap {
-  const sourcesByKind = groupSourcesByKind(sources);
+  const byMarker = new Map<string, ChatSource>();
+  const unmarked: ChatSource[] = [];
+  for (const source of sources) {
+    const marker = source.marker?.trim().toUpperCase();
+    if (marker !== undefined && marker !== '') {
+      byMarker.set(marker, source);
+    } else {
+      unmarked.push(source);
+    }
+  }
+  const sourcesByKind = groupSourcesByKind(unmarked);
   const counts: Record<ChatSourceKind, number> = {
     event: 0,
     article: 0,
@@ -123,6 +136,11 @@ export function resolveCitationSources(
       const marker = rawToken.trim().toUpperCase();
       const kind = kindForMarker(marker);
       if (kind === null || kind === 'background' || sourceMap.has(marker)) {
+        continue;
+      }
+      const direct = byMarker.get(marker);
+      if (direct !== undefined) {
+        sourceMap.set(marker, direct);
         continue;
       }
       sourceMap.set(marker, sourcesByKind[kind][counts[kind]] ?? null);

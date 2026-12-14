@@ -7,6 +7,7 @@ from dataclasses import field as dataclass_field
 from pydantic import BaseModel, Field
 
 from hermes_ai.chat.models.retrieval import Coverage, DegradedFlag
+from hermes_ai.chat.models.scopes import ChatScope
 from hermes_ai.chat.models.sources import ChatSource, GroundingFlag
 
 
@@ -59,11 +60,13 @@ class SourcesEvent:
 
 @dataclass(frozen=True, slots=True)
 class DoneEvent:
+    scope: ChatScope
     provenance: Provenance
     coverage: Coverage
     usage: ChatUsage | None = None
     web_used: bool = False
     degraded: tuple[DegradedFlag, ...] = dataclass_field(default_factory=tuple)
+    answer: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

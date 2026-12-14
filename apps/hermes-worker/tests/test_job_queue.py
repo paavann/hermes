@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from hermes_db.enums import IngestStatus
 from hermes_db.models.article import Article
+from hermes_db.queries.articles import queue
 from sqlalchemy import delete, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from hermes_db.services import ArticleQueue
 from tests.integration_utils import make_engine, require_schema
 
 
@@ -40,7 +40,8 @@ class TestClaim:
         session.execute.return_value = result
 
         asyncio.run(
-            ArticleQueue(session).claim(
+            queue.claim(
+                session,
                 status=IngestStatus.NEW,
                 limit=10,
                 worker_id="worker-a",
@@ -66,7 +67,8 @@ class TestClaim:
         session = AsyncMock()
         with pytest.raises(ValueError, match="claim limit"):
             asyncio.run(
-                ArticleQueue(session).claim(
+                queue.claim(
+                    session,
                     status=IngestStatus.NEW,
                     limit=0,
                     worker_id="worker-a",
@@ -85,7 +87,8 @@ class TestClaimIds:
         session.execute.return_value = result
 
         claimed_ids = asyncio.run(
-            ArticleQueue(session).claim_ids(
+            queue.claim_ids(
+                session,
                 status=IngestStatus.NEW,
                 limit=10,
                 worker_id="worker-a",
@@ -109,7 +112,8 @@ class TestClaimIds:
         session = AsyncMock()
         with pytest.raises(ValueError, match="claim limit"):
             asyncio.run(
-                ArticleQueue(session).claim_ids(
+                queue.claim_ids(
+                    session,
                     status=IngestStatus.NEW,
                     limit=0,
                     worker_id="worker-a",
@@ -134,7 +138,8 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 ids = [article.id for article in articles]
 
             async with factory() as session:
-                first = await ArticleQueue(session).claim(
+                first = await queue.claim(
+                    session,
                     status=IngestStatus.NEW,
                     limit=2,
                     worker_id="worker-a",
@@ -143,7 +148,8 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 await session.commit()
 
             async with factory() as session:
-                second = await ArticleQueue(session).claim(
+                second = await queue.claim(
+                    session,
                     status=IngestStatus.NEW,
                     limit=2,
                     worker_id="worker-b",
@@ -165,12 +171,13 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
             )
 
             async with factory() as session:
-                changed = await ArticleQueue(session).mark(
+                changed = await queue.mark(
+                    session,
                     ids,
                     IngestStatus.LABELED,
                 )
                 await session.commit()
-                counts = await ArticleQueue(session).status_counts()
+                counts = await queue.status_counts(session)
 
             assert changed == 3
             assert counts[IngestStatus.LABELED] >= 3
@@ -211,7 +218,8 @@ def test_requeue_stale_returns_or_fails_articles() -> None:
                 ids = [requeue.id, exhausted.id]
 
             async with factory() as session:
-                requeued, failed = await ArticleQueue(session).requeue_stale(
+                requeued, failed = await queue.requeue_stale(
+                    session,
                     older_than=datetime.now(UTC) - timedelta(minutes=30),
                     limit=10,
                     max_attempts=3,
@@ -256,13 +264,14 @@ def test_fail_retries_until_attempts_are_exhausted() -> None:
                 await session.commit()
                 ids = [retry.id, exhausted.id]
 
-                queue = ArticleQueue(session)
                 retry_status = await queue.fail(
+                    session,
                     retry,
                     "temporary failure.",
                     max_attempts=3,
                 )
                 exhausted_status = await queue.fail(
+                    session,
                     exhausted,
                     "permanent failure.",
                     max_attempts=3,

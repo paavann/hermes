@@ -2,17 +2,22 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from hermes_ai import PairAdjudicationInput, PairSide
 from hermes_db.enums import ClusterDecisionKind
-from hermes_db.services import (
-    ClusterDecisionService,
-    EventMergeService,
+from hermes_db.queries.events import (
     EventPairState,
-    EventScoringService,
+    canonical_pair_key,
+    merge,
+    relationships,
+    scoring,
+)
+from hermes_db.services import (
+    ClusterDecisionEntry,
+    ClusterDecisionService,
     ThreadService,
 )
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
@@ -23,6 +28,7 @@ from hermes_worker.services.pair_score import (
     MERGE_AUTO_THRESHOLD,
     MERGE_GRAY_THRESHOLD,
     PairScore,
+    event_pair_passes_prefilter,
     score_event_pair,
 )
 
@@ -61,23 +67,29 @@ class ReconcileStage:
         since = state.now - timedelta(hours=settings.EVENT_RECONCILE_WINDOW_HOURS)
 
         async with ctx.session_factory() as session:
-            service = EventMergeService(session)
-            states = await service.recent_states(
+            states = await merge.recent_states(
+                session,
                 since=since,
                 limit=settings.EVENT_RECONCILE_LIMIT,
             )
+            state.stats.add("events", len(states))
+            if len(states) < 2:
+                return state.stats
             event_ids = [item.id for item in states]
-            families = await service.family_sets(event_ids)
-            entities = await service.candidate_entities(event_ids)
+            families = await merge.family_sets(session, event_ids)
+            entities = await merge.candidate_entities(session, event_ids)
+            cosine_keys = _cosine_pair_keys(states)
+            cosines = (
+                await relationships.pair_cosine_similarities(session, cosine_keys)
+                if cosine_keys
+                else {}
+            )
         for item in states:
             if item.actors:
                 entities.setdefault(item.id, set()).update(actor_name_keys(item.actors))
         state.counts = {item.id: item.article_count for item in states}
-        state.stats.add("events", len(states))
-        if len(states) < 2:
-            return state.stats
 
-        pairs = _candidate_pairs(states, families, entities)
+        pairs = _candidate_pairs(states, families, entities, cosines)
         state.stats.add("pairs", len(pairs))
         if not pairs:
             return state.stats
@@ -128,18 +140,20 @@ class ReconcileStage:
         decisions: dict[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]] = {}
         uncached: list[_EventPair] = []
 
+        pair_hashes = [_pair_hash(pair, prompt_version) for pair in pairs]
         async with ctx.session_factory() as session:
-            cache = ClusterDecisionService(session)
-            for pair in pairs:
-                cached = await cache.get(_pair_hash(pair, prompt_version))
-                if cached is None:
-                    uncached.append(pair)
-                    continue
-                decisions[(pair.left.id, pair.right.id)] = (
-                    cached.decision.value,
-                    cached.confidence,
-                )
-                state.stats.add("adjudication_cached")
+            cached_by_hash = await ClusterDecisionService(session).get_many(pair_hashes)
+
+        for pair, pair_hash in zip(pairs, pair_hashes, strict=True):
+            cached = cached_by_hash.get(pair_hash)
+            if cached is None:
+                uncached.append(pair)
+                continue
+            decisions[(pair.left.id, pair.right.id)] = (
+                cached.decision.value,
+                cached.confidence,
+            )
+            state.stats.add("adjudication_cached")
 
         remaining = ctx.settings.EVENT_MERGE_LLM_PAIRS_PER_RUN - state.adjudicated_pairs
         allowed = uncached[: max(0, remaining)]
@@ -147,6 +161,7 @@ class ReconcileStage:
         if len(allowed) < len(uncached):
             state.stats.add("adjudication_budget_spent")
 
+        newly_decided: list[tuple[_EventPair, str, float | None]] = []
         for batch in batched(allowed, ADJUDICATION_BATCH_SIZE, strict=False):
             inputs = [
                 PairAdjudicationInput(
@@ -177,22 +192,24 @@ class ReconcileStage:
                     decision.decision.value,
                     decision.confidence,
                 )
+                newly_decided.append(
+                    (pair, decision.decision.value, decision.confidence)
+                )
                 state.stats.add(f"decision_{decision.decision.value.lower()}")
 
-        if decisions:
+        if newly_decided:
+            entries = [
+                ClusterDecisionEntry(
+                    pair_hash=_pair_hash(pair, prompt_version),
+                    decision=ClusterDecisionKind(kind),
+                    confidence=confidence,
+                    model=adjudicator.model_name,
+                    prompt_version=prompt_version,
+                )
+                for pair, kind, confidence in newly_decided
+            ]
             async with ctx.session_factory() as session:
-                cache = ClusterDecisionService(session)
-                for pair in pairs:
-                    decision = decisions.get((pair.left.id, pair.right.id))
-                    if decision is None:
-                        continue
-                    await cache.save(
-                        pair_hash=_pair_hash(pair, prompt_version),
-                        decision=ClusterDecisionKind(decision[0]),
-                        confidence=decision[1],
-                        model=adjudicator.model_name,
-                        prompt_version=prompt_version,
-                    )
+                await ClusterDecisionService(session).save_many(entries)
                 await session.commit()
 
         return decisions
@@ -206,13 +223,13 @@ class ReconcileStage:
     ) -> bool:
         survivor, loser = _survivor(pair, state.counts)
         async with ctx.session_factory() as session:
-            service = EventMergeService(session)
             affected_threads = {
                 thread_id
                 for thread_id in (survivor.thread_id, loser.thread_id)
                 if thread_id is not None
             }
-            merged = await service.merge(
+            merged = await merge.merge(
+                session,
                 survivor_id=survivor.id,
                 loser_id=loser.id,
                 reason=reason,
@@ -220,7 +237,8 @@ class ReconcileStage:
             )
             if not merged:
                 return False
-            await EventScoringService(session).rescore(
+            await scoring.rescore(
+                session,
                 survivor.id,
                 now=state.now,
             )
@@ -237,11 +255,28 @@ class ReconcileStage:
         return True
 
 
+def _cosine_pair_keys(
+    states: Sequence[EventPairState],
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    keys: list[tuple[uuid.UUID, uuid.UUID]] = []
+    for index, left in enumerate(states):
+        if left.embedding_model is None:
+            continue
+        for right in states[index + 1 :]:
+            if right.embedding_model != left.embedding_model:
+                continue
+            if event_pair_passes_prefilter(left, right):
+                keys.append(canonical_pair_key(left.id, right.id))
+    return keys
+
+
 def _candidate_pairs(
     states: Sequence[EventPairState],
     families: dict[uuid.UUID, frozenset[uuid.UUID]],
     entities: dict[uuid.UUID, set[str]],
+    cosines: Mapping[tuple[uuid.UUID, uuid.UUID], float] | None = None,
 ) -> list[_EventPair]:
+    cosine_lookup = cosines or {}
     pairs: list[_EventPair] = []
     for index, left in enumerate(states):
         for right in states[index + 1 :]:
@@ -256,6 +291,10 @@ def _candidate_pairs(
                 left_entities=left_entities,
                 right_entities=right_entities,
                 shared_families=shared,
+                embedding_similarity=cosine_lookup.get(
+                    canonical_pair_key(left.id, right.id),
+                    0.0,
+                ),
             )
             if score.veto is not None or score.score < MERGE_GRAY_THRESHOLD:
                 continue

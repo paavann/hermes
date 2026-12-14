@@ -350,6 +350,7 @@ def test_engine_orders_events_and_reports_provenance() -> None:
         prompt_tokens=10, completion_tokens=5, total_tokens=15
     )
     assert done.coverage.level is CoverageLevel.SUFFICIENT
+    assert done.scope.type is ScopeType.GLOBAL
 
 
 def test_no_web_search_when_coverage_is_sufficient() -> None:

@@ -17,7 +17,12 @@ export interface RelationshipLegendEntry {
 }
 
 export const RELATIONSHIP_LEGEND_ITEMS: readonly RelationshipLegendEntry[] = [
-  { key: 'CAUSED', label: 'CAUSED', color: RELATIONSHIP_COLORS.CAUSED, dashed: false },
+  {
+    key: 'CAUSED',
+    label: 'CAUSED',
+    color: RELATIONSHIP_COLORS.CAUSED,
+    dashed: false,
+  },
   {
     key: 'FOLLOW_UP',
     label: 'FOLLOW UP',
@@ -44,8 +49,19 @@ export const RELATIONSHIP_LEGEND_ITEMS: readonly RelationshipLegendEntry[] = [
   },
 ];
 
-export function relationshipTypeColor(
-  type: EventRelationshipType,
-): string {
+export type RelationshipTypeLegendEntry = RelationshipLegendEntry & {
+  key: EventRelationshipType;
+};
+
+export function isRelationshipTypeEntry(
+  entry: RelationshipLegendEntry,
+): entry is RelationshipTypeLegendEntry {
+  return entry.key !== 'ACTOR';
+}
+
+export const RELATIONSHIP_TYPE_LEGEND_ITEMS: readonly RelationshipTypeLegendEntry[] =
+  RELATIONSHIP_LEGEND_ITEMS.filter(isRelationshipTypeEntry);
+
+export function relationshipTypeColor(type: EventRelationshipType): string {
   return RELATIONSHIP_COLORS[type];
 }

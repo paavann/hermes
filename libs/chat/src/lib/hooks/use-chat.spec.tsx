@@ -11,9 +11,10 @@ import type {
 
 import { ChatConfigProvider } from '../config-context';
 import { createThreadId, useChatStore } from '../store/chat-store';
+import type { ChatEventContext } from '../types/chat-context.types';
+import type { StreamChatOptions } from '../types/sse.types';
 import { buildMapContext, useChat } from './use-chat';
 import type { AutoScope, ChatStreamFn } from './use-chat';
-import type { StreamChatOptions } from '../types/sse.types';
 
 const viewport: ChatBoundingBox = {
   north: 60,
@@ -52,8 +53,24 @@ const webSource: ChatSource = {
   snippet: null,
 };
 
+const articleSource: ChatSource = {
+  kind: 'article',
+  id: 'A1',
+  event_id: null,
+  title: 'Talks resume',
+  url: 'https://example.com/talks',
+  source_name: 'Example News',
+  published_at: null,
+  retrieved_at: null,
+  latitude: null,
+  longitude: null,
+  is_external: false,
+  snippet: null,
+};
+
 const done: ChatDoneEvent = {
   type: 'done',
+  scope: { type: 'viewport', bbox: viewport },
   provenance: {
     events: 1,
     articles: 0,
@@ -75,8 +92,15 @@ const done: ChatDoneEvent = {
   degraded: [],
 };
 
+const attachedEvent: ChatEventContext = {
+  id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+  headline: 'CEASEFIRE TALKS RESUME IN GENEVA',
+  category: 'DIPLOMACY',
+  location: 'Geneva',
+};
+
 const autoScope: AutoScope = {
-  eventId: eventSource.event_id,
+  event: attachedEvent,
   viewport,
 };
 
@@ -122,16 +146,16 @@ function resetStore(): void {
 beforeEach(resetStore);
 
 describe('buildMapContext', () => {
-  it('builds map context containing both selected event id and viewport bounds', () => {
+  it('builds map context containing the attached event id and viewport bounds', () => {
     expect(buildMapContext(autoScope)).toEqual({
-      event_id: eventSource.event_id,
+      event_id: attachedEvent.id,
       bbox: viewport,
     });
-    expect(buildMapContext({ eventId: null, viewport })).toEqual({
+    expect(buildMapContext({ event: null, viewport })).toEqual({
       event_id: null,
       bbox: viewport,
     });
-    expect(buildMapContext({ eventId: null, viewport: null })).toEqual({
+    expect(buildMapContext({ event: null, viewport: null })).toEqual({
       event_id: null,
       bbox: null,
     });
@@ -158,7 +182,7 @@ describe('useChat', () => {
     expect(calls[0].payload).toEqual({
       message: 'What changed?',
       thread_id: threadId,
-      context: { event_id: eventSource.event_id, bbox: viewport },
+      context: { event_id: attachedEvent.id, bbox: viewport },
     });
     expect(result.current.messages[1]).toMatchObject({
       content: 'Grounded answer [E1].',
@@ -185,9 +209,7 @@ describe('useChat', () => {
     await waitFor(() => expect(result.current.isStreaming).toBe(false));
 
     expect(calls[1].payload.thread_id).toBe(calls[0].payload.thread_id);
-    expect(calls[1].payload.thread_id).toBe(
-      useChatStore.getState().threadId,
-    );
+    expect(calls[1].payload.thread_id).toBe(useChatStore.getState().threadId);
     expect(calls[1].payload.retry).toBeUndefined();
   });
 
@@ -242,9 +264,12 @@ describe('useChat', () => {
         resolveStream = resolve;
       });
     };
-    const { result } = renderHook(() => useChat({ autoScope, transport: stream }), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => useChat({ autoScope, transport: stream }),
+      {
+        wrapper,
+      },
+    );
 
     act(() => {
       result.current.send('question');
@@ -268,9 +293,12 @@ describe('useChat', () => {
       captured = options;
       return new Promise<void>(() => undefined);
     };
-    const { result } = renderHook(() => useChat({ autoScope, transport: stream }), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => useChat({ autoScope, transport: stream }),
+      {
+        wrapper,
+      },
+    );
 
     act(() => {
       result.current.open();
@@ -314,9 +342,7 @@ describe('useChat', () => {
 
   it('opens web citations and forwards plotted citations', () => {
     const onCitationActivate = vi.fn();
-    const openSpy = vi
-      .spyOn(window, 'open')
-      .mockImplementation(() => null);
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     const { stream } = createTransport();
     const { result } = renderHook(
       () => useChat({ autoScope, transport: stream, onCitationActivate }),
@@ -328,6 +354,15 @@ describe('useChat', () => {
     });
     expect(openSpy).toHaveBeenCalledWith(
       'https://news.example.com/update',
+      '_blank',
+      'noopener,noreferrer',
+    );
+
+    act(() => {
+      result.current.activateCitation(articleSource);
+    });
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://example.com/talks',
       '_blank',
       'noopener,noreferrer',
     );
@@ -352,9 +387,12 @@ describe('useChat', () => {
   it('maps transport failures to a retryable error message', async () => {
     const stream: ChatStreamFn = () =>
       Promise.reject(new Error('network down'));
-    const { result } = renderHook(() => useChat({ autoScope, transport: stream }), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => useChat({ autoScope, transport: stream }),
+      {
+        wrapper,
+      },
+    );
 
     act(() => {
       result.current.send('question');

@@ -48,6 +48,29 @@ function sourceLabel(source: ChatSource): string {
   return parts.join(' · ');
 }
 
+const SCOPE_CLASS: Record<string, string> = {
+  event: 'border-signal-amber/40 text-signal-amber',
+  viewport: 'border-neon-blue/40 text-neon-blue',
+  global: 'border-border-bright text-bone/70',
+};
+
+function ScopeChip({ message }: { message: ChatMessage }): React.JSX.Element | null {
+  const scope = message.done?.scope;
+  if (scope === undefined) {
+    return null;
+  }
+  return (
+    <span
+      data-testid="scope-chip"
+      className={`border px-1.5 py-0.5 text-[8px] font-bold tracking-[0.14em] ${
+        SCOPE_CLASS[scope.type] ?? SCOPE_CLASS.global
+      }`}
+    >
+      {scope.type.toUpperCase()}
+    </span>
+  );
+}
+
 export function MessageBubble({
   message,
   onRetry,
@@ -76,8 +99,8 @@ export function MessageBubble({
           </>
         ) : (
           <>
-            <span className="h-1 w-1 bg-neon-blue" aria-hidden="true" />
             <span className="font-bold text-neon-blue">HERMES</span>
+            <ScopeChip message={message} />
             <span className="h-px flex-1 bg-border-subtle/50" aria-hidden="true" />
           </>
         )}
@@ -88,7 +111,7 @@ export function MessageBubble({
           {message.content}
         </div>
       ) : (
-        <div className="border border-border-subtle border-l-2 border-l-neon-blue bg-black px-3 py-2.5 text-[11px] leading-relaxed text-bone/85">
+        <div className="border border-border-subtle border-l-2 border-l-neon-blue bg-onyx px-4 py-3 text-[11px] leading-relaxed text-bone/85">
           {isStreaming && message.content.length === 0 ? (
             <div
               role="status"
@@ -138,7 +161,7 @@ export function MessageBubble({
           <button
             type="button"
             onClick={onRetry}
-            className="w-full cursor-pointer border border-signal-teal bg-signal-teal px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-black transition-colors hover:border-signal-teal-bright hover:bg-signal-teal-bright focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
+            className="w-full cursor-pointer border border-neon-blue bg-neon-blue px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-black transition-colors hover:border-neon-blue hover:bg-graphite hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
           >
             RETRY
           </button>
@@ -153,7 +176,7 @@ export function MessageBubble({
           <button
             type="button"
             onClick={onRetry}
-            className="cursor-pointer border border-signal-teal bg-signal-teal px-2 py-1 text-[9px] font-bold uppercase tracking-[0.16em] text-black transition-colors hover:border-signal-teal-bright hover:bg-signal-teal-bright focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
+            className="cursor-pointer border border-neon-blue bg-neon-blue px-2 py-1 text-[9px] font-bold uppercase tracking-[0.16em] text-black transition-colors hover:border-neon-blue hover:bg-graphite hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
           >
             RETRY
           </button>
@@ -165,7 +188,7 @@ export function MessageBubble({
           <button
             type="button"
             onClick={() => setIsSourcesOpen(!isSourcesOpen)}
-            className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left transition-colors hover:bg-white/2 focus-visible:outline-1 focus-visible:outline-neon-blue"
+            className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left transition-colors hover:bg-graphite focus-visible:outline-1 focus-visible:outline-neon-blue"
             aria-expanded={isSourcesOpen}
           >
             <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-neon-blue">
@@ -190,7 +213,7 @@ export function MessageBubble({
                     key={`${source.kind}-${source.id}`}
                     type="button"
                     onClick={() => onCitationActivate?.(source)}
-                    className="flex cursor-pointer items-start gap-2 border-b border-border-subtle/60 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-white/2 focus-visible:outline-1 focus-visible:outline-neon-blue"
+                    className="flex cursor-pointer items-start gap-2 border-b border-border-subtle/60 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-graphite focus-visible:outline-1 focus-visible:outline-neon-blue"
                   >
                     <span className="mt-0.5 tabular-nums text-[8px] text-slate-muted/30">
                       {String(idx + 1).padStart(2, '0')}
@@ -230,7 +253,7 @@ export function MessageBubble({
           {hasMissingCitations ? (
             <>
               <span className="text-border-bright">·</span>
-              <span className="text-warning-yellow">UNGROUNDED ANSWER</span>
+              <span className="text-warning-yellow">MISSING CITATIONS</span>
             </>
           ) : null}
         </div>

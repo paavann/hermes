@@ -1,7 +1,6 @@
 """Tests for group-level same-occurrence consolidation."""
 
 import asyncio
-import dataclasses
 import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,7 +9,7 @@ from hermes_ai import (
     OccurrenceGroupingResponse,
 )
 from hermes_db.enums import EventScope, EventStatus
-from hermes_db.services import EventPairState
+from hermes_db.queries.events import EventPairState
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.consolidate import (
@@ -81,7 +80,6 @@ def _state(
         location_name="Kyiv",
         latitude=50.45,
         longitude=30.52,
-        embedding=None,
         embedding_model=None,
         member_hash=member_hash,
         article_count=article_count,
@@ -172,7 +170,7 @@ class TestThreadHash:
     def test_changes_when_member_hash_changes(self) -> None:
         thread_id = uuid.uuid4()
         events = [_state(thread_id=thread_id), _state(thread_id=thread_id)]
-        changed = [events[0], dataclasses.replace(events[1], member_hash="other")]
+        changed = [events[0], events[1].model_copy(update={"member_hash": "other"})]
 
         assert _thread_hash(thread_id, events, "v1") != _thread_hash(
             thread_id,
@@ -213,43 +211,42 @@ class TestConsolidateRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.consolidate.EventMergeService"
-                ) as merge_cls,
+                    "hermes_worker.jobs.stages.events.consolidate.merge"
+                ) as merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.consolidate.EventScoringService"
-                ) as scoring_cls,
+                    "hermes_worker.jobs.stages.events.consolidate.scoring"
+                ) as scoring_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.consolidate.ThreadService"
                 ) as thread_cls,
             ):
-                merge = merge_cls.return_value
-                merge.thread_states = AsyncMock(
+                merge_mod.thread_states = AsyncMock(
                     return_value={thread_id: [survivor, loser]}
                 )
-                merge.candidate_entities = AsyncMock(
+                merge_mod.candidate_entities = AsyncMock(
                     return_value={survivor.id: {"kyiv"}, loser.id: {"kyiv"}}
                 )
-                merge.merge = AsyncMock(return_value=True)
-                cache_cls.return_value.get = AsyncMock(return_value=None)
-                cache_cls.return_value.save = AsyncMock()
-                scoring_cls.return_value.rescore = AsyncMock()
+                merge_mod.merge = AsyncMock(return_value=True)
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
+                scoring_mod.rescore = AsyncMock()
                 thread_cls.return_value.recompute = AsyncMock()
 
                 stats = await ConsolidateStage().run(ctx)
 
-            merge.merge.assert_awaited_once()
-            kwargs = merge.merge.await_args.kwargs
+            merge_mod.merge.assert_awaited_once()
+            kwargs = merge_mod.merge.await_args.kwargs
             assert kwargs["survivor_id"] == survivor.id
             assert kwargs["loser_id"] == loser.id
             assert kwargs["reason"] == "llm:occurrence"
-            scoring_cls.return_value.rescore.assert_awaited_once()
+            scoring_mod.rescore.assert_awaited_once()
             thread_cls.return_value.recompute.assert_awaited_once()
             assert stats.counters["merged"] == 1
             assert stats.counters["consolidation_calls"] == 1
-            cache_cls.return_value.save.assert_not_awaited()
+            cache_cls.return_value.save_many.assert_not_awaited()
 
         asyncio.run(_test())
 
@@ -274,24 +271,23 @@ class TestConsolidateRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.consolidate.EventMergeService"
-                ) as merge_cls,
+                    "hermes_worker.jobs.stages.events.consolidate.merge"
+                ) as merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                merge = merge_cls.return_value
-                merge.thread_states = AsyncMock(return_value={thread_id: [left, right]})
-                merge.candidate_entities = AsyncMock(
+                merge_mod.thread_states = AsyncMock(return_value={thread_id: [left, right]})
+                merge_mod.candidate_entities = AsyncMock(
                     return_value={left.id: {"singapore"}, right.id: {"washington"}}
                 )
-                merge.merge = AsyncMock()
-                cache_cls.return_value.get = AsyncMock(return_value=None)
-                cache_cls.return_value.save = AsyncMock()
+                merge_mod.merge = AsyncMock()
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
 
                 stats = await ConsolidateStage().run(ctx)
 
-            merge.merge.assert_not_awaited()
+            merge_mod.merge.assert_not_awaited()
             assert stats.counters["merge_skipped_country"] == 1
             assert "merged" not in stats.counters
 
@@ -318,25 +314,25 @@ class TestConsolidateRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.consolidate.EventMergeService"
-                ) as merge_cls,
+                    "hermes_worker.jobs.stages.events.consolidate.merge"
+                ) as merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                merge = merge_cls.return_value
-                merge.thread_states = AsyncMock(return_value={thread_id: [left, right]})
-                merge.candidate_entities = AsyncMock(
+                merge_mod.thread_states = AsyncMock(return_value={thread_id: [left, right]})
+                merge_mod.candidate_entities = AsyncMock(
                     return_value={left.id: {"kyiv"}, right.id: {"kyiv"}}
                 )
-                cache_cls.return_value.get = AsyncMock(return_value=None)
-                cache_cls.return_value.save = AsyncMock()
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
 
                 stats = await ConsolidateStage().run(ctx)
 
-            cache_cls.return_value.save.assert_awaited_once()
+            cache_cls.return_value.save_many.assert_awaited_once()
             assert (
-                cache_cls.return_value.save.await_args.kwargs["decision"] == "DIFFERENT"
+                cache_cls.return_value.save_many.await_args.args[0][0]["decision"]
+                == "DIFFERENT"
             )
             assert stats.counters["consolidation_cached"] == 1
 
@@ -358,18 +354,17 @@ class TestConsolidateRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.consolidate.EventMergeService"
-                ) as merge_cls,
+                    "hermes_worker.jobs.stages.events.consolidate.merge"
+                ) as merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                merge = merge_cls.return_value
-                merge.thread_states = AsyncMock(return_value={thread_id: [left, right]})
-                merge.candidate_entities = AsyncMock(
+                merge_mod.thread_states = AsyncMock(return_value={thread_id: [left, right]})
+                merge_mod.candidate_entities = AsyncMock(
                     return_value={left.id: {"kyiv"}, right.id: {"kyiv"}}
                 )
-                cache_cls.return_value.get = AsyncMock(return_value=None)
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
 
                 stats = await ConsolidateStage().run(ctx)
 

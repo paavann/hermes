@@ -1,8 +1,8 @@
-import { Lightning } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 
 export interface ChatComposerProps {
   isStreaming: boolean;
+  eventAttached: boolean;
   onSend: (message: string) => void;
   onCancel: () => void;
 }
@@ -11,6 +11,7 @@ const MAX_MESSAGE_CHARS = 4000;
 
 export function ChatComposer({
   isStreaming,
+  eventAttached,
   onSend,
   onCancel,
 }: ChatComposerProps): React.JSX.Element {
@@ -60,32 +61,12 @@ export function ChatComposer({
 
   return (
     <form
-      className="flex shrink-0 flex-col gap-2 border-t border-border-subtle bg-neutral-950 p-3 font-mono"
+      className="flex shrink-0 flex-col gap-2 border-t border-border-subtle bg-black p-3 font-mono"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            onSend(
-              'Provide a concise global situation briefing summarizing recent events and key developments.',
-            )
-          }
-          disabled={isStreaming}
-          className="flex cursor-pointer items-center gap-1.5 border border-border-subtle bg-onyx px-2 py-1 text-[8px] font-bold uppercase tracking-[0.14em] text-slate-muted/65 transition-colors hover:border-neon-blue hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 disabled:cursor-default disabled:opacity-40"
-        >
-          <Lightning size={9} weight="bold" aria-hidden="true" />
-          <span>SUMMARIZE EVENTS</span>
-        </button>
-
-        <span className="hidden text-[8px] uppercase tracking-widest text-slate-muted/30 select-none sm:inline">
-          ENTER: SEND · SHIFT+ENTER: NEWLINE
-        </span>
-      </div>
-
       <textarea
         ref={textareaRef}
         value={value}
@@ -99,7 +80,11 @@ export function ChatComposer({
         maxLength={MAX_MESSAGE_CHARS}
         rows={1}
         disabled={isStreaming}
-        placeholder="ASK ABOUT THE MAP..."
+        placeholder={
+          eventAttached
+            ? 'ASK ABOUT THIS EVENT...'
+            : 'ASK ABOUT THE VISIBLE MAP...'
+        }
         aria-label="Chat message"
         className="custom-scrollbar w-full resize-none border border-border-subtle bg-black px-2.5 py-2 text-[11px] leading-relaxed text-ivory placeholder:text-slate-muted/35 transition-colors hover:border-border-bright focus:border-neon-blue focus:outline-none focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 disabled:opacity-50"
       />
@@ -120,7 +105,7 @@ export function ChatComposer({
           <button
             type="submit"
             disabled={!canSend}
-            className="cursor-pointer border border-neon-blue px-3 py-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-neon-blue transition-colors hover:bg-neon-blue hover:text-black focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 disabled:cursor-default disabled:border-border-subtle disabled:text-slate-muted/30 disabled:hover:bg-transparent disabled:hover:text-slate-muted/30"
+            className="cursor-pointer border border-neon-blue bg-neon-blue px-3 py-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-black transition-colors hover:border-neon-blue hover:bg-graphite hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2 disabled:cursor-default disabled:border-border-subtle disabled:bg-transparent disabled:text-slate-muted/30 disabled:hover:border-border-subtle disabled:hover:bg-transparent disabled:hover:text-slate-muted/30"
           >
             SEND
           </button>

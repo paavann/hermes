@@ -1,16 +1,14 @@
 """Unit tests for article→event and event→event pair scoring."""
 
 import uuid
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hermes_db.enums import (
     ArticleCategory,
-    ArticleType,
     EventForm,
     EventScope,
     EventStatus,
 )
-from hermes_db.services import AssignableArticle, EventCandidate, EventPairState
+from hermes_db.queries.events import AssignableArticle, EventCandidate, EventPairState
 from hermes_worker.services.pair_score import (
     AUTO_ATTACH_THRESHOLD,
     LLM_BAND_THRESHOLD,
@@ -34,34 +32,21 @@ def _article(
     published_at: datetime = NOW,
     event_time: datetime | None = None,
     entities: tuple[dict[str, object], ...] = (),
-    embedding: tuple[float, ...] | None = None,
     embedding_model: str | None = EMBEDDING_MODEL,
     fact: str = "An explosion struck the market.",
 ) -> AssignableArticle:
     return AssignableArticle(
         id=uuid.uuid4(),
         title="Market explosion",
-        url="https://example.com/story",
         feed_summary=None,
         published_at=published_at,
-        source_id=uuid.uuid4(),
-        source_name="Example",
-        source_slug="example",
-        source_origin_group="example",
-        family_id=None,
-        embedding=embedding,
         embedding_model=embedding_model,
         fact=fact,
         event_time=event_time,
-        article_type=ArticleType.BREAKING,
         category=ArticleCategory.CONFLICT,
         event_form=event_form,
-        specificity=4,
-        consequence=4,
-        certainty=None,
         severity=4,
         scope=scope,
-        confidence=0.9,
         entities=entities,
         locations=(),
     )
@@ -73,8 +58,7 @@ def _candidate(
     scope: EventScope = EventScope.CITY,
     event_time: datetime = NOW,
     entities: frozenset[str] = frozenset(),
-    embedding: tuple[float, ...] | None = None,
-    embedding_model: str | None = EMBEDDING_MODEL,
+    embedding_similarity: float = 0.0,
     country_code: str | None = "UA",
     locations: tuple[dict[str, object], ...] = (),
     latitude: float | None = None,
@@ -94,8 +78,7 @@ def _candidate(
         latitude=latitude,
         longitude=longitude,
         member_hash="hash",
-        embedding=embedding,
-        embedding_model=embedding_model,
+        embedding_similarity=embedding_similarity,
         locations=locations,
         entities=entities,
         event_form=event_form,
@@ -105,7 +88,6 @@ def _candidate(
 def _event_state(
     *,
     event_time: datetime = NOW,
-    embedding: tuple[float, ...] | None = None,
     embedding_model: str | None = EMBEDDING_MODEL,
     country_code: str | None = "UA",
     latitude: float | None = 50.45,
@@ -126,7 +108,6 @@ def _event_state(
         location_name=location_name,
         latitude=latitude,
         longitude=longitude,
-        embedding=embedding,
         embedding_model=embedding_model,
         member_hash="hash",
         article_count=2,
@@ -173,15 +154,13 @@ def test_pair_score_band_mapping() -> None:
 
 
 def test_article_pair_auto_attach_for_identical_story() -> None:
-    embedding = tuple([0.5] * 8)
     article = _article(
         entities=({"name": "Kyiv"},),
-        embedding=embedding,
         event_time=NOW,
     )
     candidate = _candidate(
         entities=frozenset({"kyiv"}),
-        embedding=embedding,
+        embedding_similarity=1.0,
         latitude=50.45,
         longitude=30.52,
         locations=(
@@ -212,13 +191,10 @@ def test_article_pair_auto_attach_for_identical_story() -> None:
 
 def test_article_pair_caps_incompatible_forms_below_auto_attach() -> None:
     result = score_pair(
-        _article(
-            event_form=EventForm.INCIDENT,
-            embedding=(1.0, 0.0),
-        ),
+        _article(event_form=EventForm.INCIDENT),
         _candidate(
             event_form=EventForm.PLANNED_EVENT,
-            embedding=(1.0, 0.0),
+            embedding_similarity=1.0,
         ),
         article_location=None,
     )
@@ -280,12 +256,11 @@ def test_article_pair_vetoes_distant_local_locations() -> None:
 def test_article_pair_scores_partial_match_in_llm_band() -> None:
     article = _article(
         entities=({"name": "Kyiv"}, {"name": "Ministry"}),
-        embedding=tuple([1.0, 0.0] * 4),
         event_time=NOW - timedelta(hours=20),
     )
     candidate = _candidate(
         entities=frozenset({"kyiv", "mayor", "council"}),
-        embedding=tuple([0.8, 0.2] * 4),
+        embedding_similarity=0.9701,
         event_time=NOW,
         latitude=50.45,
         longitude=30.52,
@@ -311,9 +286,9 @@ def test_article_pair_scores_partial_match_in_llm_band() -> None:
     assert 0.60 <= result.score < 0.80
 
 
-def test_article_pair_ignores_embedding_from_other_model() -> None:
-    article = _article(embedding=(1.0, 0.0), embedding_model="model-a")
-    candidate = _candidate(embedding=(1.0, 0.0), embedding_model="model-b")
+def test_article_pair_clamps_negative_similarity_to_zero() -> None:
+    article = _article()
+    candidate = _candidate(embedding_similarity=-0.25)
 
     result = score_pair(article, candidate, article_location=None)
 
@@ -321,9 +296,8 @@ def test_article_pair_ignores_embedding_from_other_model() -> None:
 
 
 def test_event_pair_auto_merge_for_duplicate_events() -> None:
-    embedding = tuple([0.4] * 8)
-    left = _event_state(embedding=embedding)
-    right = _event_state(embedding=embedding)
+    left = _event_state()
+    right = _event_state()
 
     result = score_event_pair(
         left,
@@ -331,6 +305,7 @@ def test_event_pair_auto_merge_for_duplicate_events() -> None:
         left_entities=frozenset({"kyiv"}),
         right_entities=frozenset({"kyiv"}),
         shared_families=2,
+        embedding_similarity=1.0,
     )
 
     assert result.veto is None
@@ -388,13 +363,11 @@ def test_event_pair_vetoes_disjoint_entities() -> None:
 
 def test_event_pair_gray_band_requires_llm() -> None:
     left = _event_state(
-        embedding=(1.0, 0.0) * 4,
         location_name="Kyiv",
         latitude=50.45,
         longitude=30.52,
     )
     right = _event_state(
-        embedding=(0.75, 0.6614) * 4,
         location_name="Kyiv",
         latitude=50.45,
         longitude=30.52,
@@ -406,6 +379,7 @@ def test_event_pair_gray_band_requires_llm() -> None:
         left_entities=frozenset({"kyiv"}),
         right_entities=frozenset({"kyiv"}),
         shared_families=2,
+        embedding_similarity=0.75,
     )
 
     assert result.veto is None
@@ -414,15 +388,13 @@ def test_event_pair_gray_band_requires_llm() -> None:
 
 
 def test_article_pair_matches_partial_person_name_variants() -> None:
-    embedding = tuple([0.5] * 8)
     article = _article(
         entities=({"name": "Muhammad Zeeshan Ali"}, {"name": "Tiangong"}),
-        embedding=embedding,
         event_time=NOW,
     )
     candidate = _candidate(
         entities=frozenset({"zeeshan ali", "tiangong"}),
-        embedding=embedding,
+        embedding_similarity=1.0,
         country_code="CN",
         latitude=34.79,
         longitude=103.71,
@@ -441,14 +413,12 @@ def test_article_pair_matches_partial_person_name_variants() -> None:
 
 
 def test_high_cosine_bypasses_disjoint_entity_veto() -> None:
-    embedding = tuple([0.6] * 8)
     article = _article(
         entities=({"name": "Tiangong"},),
-        embedding=embedding,
     )
     candidate = _candidate(
         entities=frozenset({"china space station"}),
-        embedding=embedding,
+        embedding_similarity=1.0,
     )
 
     result = score_pair(article, candidate, article_location=None)
@@ -458,7 +428,6 @@ def test_high_cosine_bypasses_disjoint_entity_veto() -> None:
 
 
 def test_event_pair_allows_country_centroid_and_city_in_same_country() -> None:
-    embedding = tuple([0.5] * 8)
     left = _event_state(
         country_code="CN",
         location_name="China",
@@ -466,7 +435,6 @@ def test_event_pair_allows_country_centroid_and_city_in_same_country() -> None:
         longitude=103.71,
         category="SCIENCE",
         scope=EventScope.COUNTRY,
-        embedding=embedding,
     )
     right = _event_state(
         country_code="CN",
@@ -475,7 +443,6 @@ def test_event_pair_allows_country_centroid_and_city_in_same_country() -> None:
         longitude=116.4074,
         category="TECHNOLOGY",
         scope=EventScope.CITY,
-        embedding=embedding,
     )
 
     result = score_event_pair(
@@ -484,6 +451,7 @@ def test_event_pair_allows_country_centroid_and_city_in_same_country() -> None:
         left_entities=frozenset({"muhammad zeeshan ali", "tiangong"}),
         right_entities=frozenset({"zeeshan ali", "china"}),
         shared_families=0,
+        embedding_similarity=1.0,
     )
 
     assert result.veto is None
@@ -493,7 +461,6 @@ def test_event_pair_allows_country_centroid_and_city_in_same_country() -> None:
 
 
 def test_event_pair_auto_merges_without_shared_families() -> None:
-    embedding = tuple([0.5] * 8)
     left = _event_state(
         country_code="CN",
         location_name="China",
@@ -501,7 +468,6 @@ def test_event_pair_auto_merges_without_shared_families() -> None:
         longitude=103.71,
         category="SCIENCE",
         scope=EventScope.COUNTRY,
-        embedding=embedding,
     )
     right = _event_state(
         country_code="CN",
@@ -510,7 +476,6 @@ def test_event_pair_auto_merges_without_shared_families() -> None:
         longitude=103.71,
         category="SCIENCE",
         scope=EventScope.COUNTRY,
-        embedding=embedding,
     )
 
     result = score_event_pair(
@@ -519,6 +484,7 @@ def test_event_pair_auto_merges_without_shared_families() -> None:
         left_entities=frozenset({"tiangong"}),
         right_entities=frozenset({"tiangong"}),
         shared_families=0,
+        embedding_similarity=1.0,
     )
 
     assert result.score == 1.0
@@ -526,34 +492,32 @@ def test_event_pair_auto_merges_without_shared_families() -> None:
 
 
 def test_event_pair_falls_back_to_headline_entities_when_side_empty() -> None:
-    left = replace(
-        _event_state(
-            country_code="CN",
-            location_name="China",
-            latitude=34.54,
-            longitude=108.92,
-            category="SCIENCE",
-            scope=EventScope.GLOBAL,
-            event_time=NOW - timedelta(hours=22),
-            embedding=(1.0, 0.0, 0.0, 0.0),
-        ),
-        ai_headline="Muhammad Zeeshan Ali boards China's Tiangong",
+    left = _event_state(
+        country_code="CN",
+        location_name="China",
+        latitude=34.54,
+        longitude=108.92,
+        category="SCIENCE",
+        scope=EventScope.GLOBAL,
+        event_time=NOW - timedelta(hours=22),
+    ).model_copy(
+        update={"ai_headline": "Muhammad Zeeshan Ali boards China's Tiangong"}
     )
-    right = replace(
-        _event_state(
-            country_code="CN",
-            location_name="China",
-            latitude=34.54,
-            longitude=108.92,
-            category="TECHNOLOGY",
-            scope=EventScope.COUNTRY,
-            event_time=NOW,
-            embedding=(0.8415, 0.5403, 0.0, 0.0),
-        ),
-        ai_headline=(
-            "Zeeshan Ali makes history as the first foreign national "
-            "to board China’s space station."
-        ),
+    right = _event_state(
+        country_code="CN",
+        location_name="China",
+        latitude=34.54,
+        longitude=108.92,
+        category="TECHNOLOGY",
+        scope=EventScope.COUNTRY,
+        event_time=NOW,
+    ).model_copy(
+        update={
+            "ai_headline": (
+                "Zeeshan Ali makes history as the first foreign national "
+                "to board China’s space station."
+            )
+        }
     )
 
     result = score_event_pair(
@@ -562,9 +526,44 @@ def test_event_pair_falls_back_to_headline_entities_when_side_empty() -> None:
         left_entities=frozenset(),
         right_entities=frozenset({"zeeshan ali", "space station", "china"}),
         shared_families=0,
+        embedding_similarity=0.8415,
     )
 
     assert result.veto is None
     assert result.components["entities"] > 0.5
     assert result.score >= 0.74
+    assert result.band == "llm"
+
+
+def test_article_pair_renormalizes_non_embedding_signals_into_llm_band() -> None:
+    article = _article(
+        embedding_model=None,
+        entities=({"name": "Kyiv"},),
+        event_time=NOW,
+    )
+    candidate = _candidate(
+        entities=frozenset({"kyiv"}),
+        embedding_similarity=0.0,
+        latitude=50.45,
+        longitude=30.52,
+        locations=(
+            {
+                "name": "Kyiv",
+                "country_code": "UA",
+                "latitude": 50.45,
+                "longitude": 30.52,
+            },
+        ),
+    )
+
+    result = score_pair(
+        article,
+        candidate,
+        article_location=GeoLocation(
+            name="Kyiv", country_code="UA", latitude=50.45, longitude=30.52
+        ),
+    )
+
+    assert result.veto is None
+    assert LLM_BAND_THRESHOLD <= result.score < AUTO_ATTACH_THRESHOLD
     assert result.band == "llm"

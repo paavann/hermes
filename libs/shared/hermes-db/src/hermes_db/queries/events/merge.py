@@ -2,67 +2,64 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol, cast
 
 from geoalchemy2.functions import ST_X, ST_Y
-from sqlalchemy import Select, and_, delete, func, or_, select, update
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import Select, and_, delete, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import EventScope, EventStatus, EventTlStatus
 from hermes_db.models.article import Article
+from hermes_db.models.article_label import ArticleLabel
 from hermes_db.models.event import Event
 from hermes_db.models.event_member import EventMember
 from hermes_db.models.event_relationship import EventRelationship
 from hermes_db.models.event_tl import EventTl
-from hermes_db.queries.events.membership import current_members, recompute
+from hermes_db.queries.events.membership import recompute
 from hermes_db.utils.datetime import ensure_utc
 
 
-@dataclass(frozen=True, slots=True)
-class EventPairState:
+class EventPairState(BaseModel):
+    """Lightweight event state used for duplicate reconciliation and consolidation."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
     id: uuid.UUID
     ai_headline: str
-    ai_summary: str | None
+    ai_summary: str | None = None
     category: str
-    event_time: datetime | None
-    latest_published_at: datetime | None
+    event_time: datetime | None = None
+    latest_published_at: datetime | None = None
     first_reported_at: datetime
-    country_code: str | None
-    location_name: str | None
-    latitude: float | None
-    longitude: float | None
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
-    member_hash: str | None
+    country_code: str | None = None
+    location_name: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    embedding_model: str | None = None
+    member_hash: str | None = None
     article_count: int
-    thread_id: uuid.UUID | None
+    thread_id: uuid.UUID | None = None
     status: EventStatus
     scope: EventScope = EventScope.COUNTRY
     actors: tuple[dict[str, object], ...] = ()
 
+    @field_validator(
+        "event_time",
+        "latest_published_at",
+        "first_reported_at",
+        mode="after",
+    )
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
 
-class _StateRow(Protocol):
-    id: uuid.UUID
-    ai_headline: str
-    ai_summary: str | None
-    category: str
-    event_time: datetime | None
-    latest_published_at: datetime | None
-    first_reported_at: datetime
-    country_code: str | None
-    location_name: str | None
-    latitude: float | None
-    longitude: float | None
-    embedding: Sequence[float] | None
-    embedding_model: str | None
-    member_hash: str | None
-    article_count: int
-    thread_id: uuid.UUID | None
-    status: EventStatus
-    scope: EventScope
-    actors: Sequence[dict[str, object]] | None
+    @field_validator("actors", mode="before")
+    @classmethod
+    def _coerce_actors(cls, value: object) -> object:
+        if not isinstance(value, (list, tuple)):
+            return ()
+        return tuple(dict(actor) for actor in value if isinstance(actor, dict))
 
 
 def _state_select() -> Select[tuple[object, ...]]:
@@ -78,7 +75,6 @@ def _state_select() -> Select[tuple[object, ...]]:
         Event.location_name,
         ST_Y(Event.location).label("latitude"),
         ST_X(Event.location).label("longitude"),
-        Event.embedding,
         Event.embedding_model,
         Event.member_hash,
         Event.article_count,
@@ -89,45 +85,8 @@ def _state_select() -> Select[tuple[object, ...]]:
     )
 
 
-def _states_from_rows(rows: Sequence[_StateRow]) -> list[EventPairState]:
-    states: list[EventPairState] = []
-    for row in rows:
-        embedding: tuple[float, ...] | None = None
-        if row.embedding is not None:
-            embedding = tuple(float(value) for value in row.embedding)
-        actors = tuple(
-            dict(actor) for actor in (row.actors or ()) if isinstance(actor, dict)
-        )
-        states.append(
-            EventPairState(
-                id=row.id,
-                ai_headline=row.ai_headline,
-                ai_summary=row.ai_summary,
-                category=row.category,
-                event_time=(
-                    ensure_utc(row.event_time) if row.event_time is not None else None
-                ),
-                latest_published_at=(
-                    ensure_utc(row.latest_published_at)
-                    if row.latest_published_at is not None
-                    else None
-                ),
-                first_reported_at=ensure_utc(row.first_reported_at),
-                country_code=row.country_code,
-                location_name=row.location_name,
-                latitude=float(row.latitude) if row.latitude is not None else None,
-                longitude=float(row.longitude) if row.longitude is not None else None,
-                embedding=embedding,
-                embedding_model=row.embedding_model,
-                member_hash=row.member_hash,
-                article_count=row.article_count,
-                thread_id=row.thread_id,
-                status=row.status,
-                scope=EventScope(row.scope),
-                actors=actors,
-            )
-        )
-    return states
+def _states_from_rows(rows: Sequence[object]) -> list[EventPairState]:
+    return [EventPairState.model_validate(row) for row in rows]
 
 
 async def resolve_event_id(session: AsyncSession, event_id: uuid.UUID) -> uuid.UUID:
@@ -161,7 +120,7 @@ async def recent_states(
         .limit(limit)
     )
     rows = (await session.execute(stmt)).all()
-    return _states_from_rows(cast(Sequence[_StateRow], rows))
+    return _states_from_rows(rows)
 
 
 async def thread_states(
@@ -215,7 +174,7 @@ async def thread_states(
     grouped: dict[uuid.UUID, list[EventPairState]] = {
         thread_id: [] for thread_id in thread_ids
     }
-    for state in _states_from_rows(cast(Sequence[_StateRow], rows)):
+    for state in _states_from_rows(rows):
         if state.thread_id is not None:
             grouped[state.thread_id].append(state)
     return {thread_id: events for thread_id, events in grouped.items() if events}
@@ -248,13 +207,35 @@ async def candidate_entities(
     event_ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, set[str]]:
     """Collect normalized entity names across each event's current members."""
-    members = await current_members(session, event_ids)
     grouped: dict[uuid.UUID, set[str]] = {event_id: set() for event_id in event_ids}
-    for member in members:
-        for entity in member.entities:
+    if not event_ids:
+        return grouped
+    latest_label = (
+        select(ArticleLabel.entities)
+        .where(ArticleLabel.article_id == EventMember.article_id)
+        .order_by(ArticleLabel.created_at.desc())
+        .limit(1)
+        .correlate(EventMember)
+        .lateral("latest_label")
+    )
+    stmt = (
+        select(EventMember.event_id, latest_label.c.entities)
+        .select_from(EventMember)
+        .join(latest_label, true())
+        .where(EventMember.event_id.in_(event_ids))
+        .where(EventMember.is_current.is_(True))
+    )
+    for row in (await session.execute(stmt)).all():
+        raw_entities = row.entities
+        if not isinstance(raw_entities, (list, tuple)):
+            continue
+        target = grouped.setdefault(row.event_id, set())
+        for entity in raw_entities:
+            if not isinstance(entity, dict):
+                continue
             name = entity.get("name")
             if isinstance(name, str) and name.strip():
-                grouped[member.event_id].add(name.strip().casefold())
+                target.add(name.strip().casefold())
     return grouped
 
 

@@ -21,6 +21,7 @@ const source: ChatSource = {
 
 const done: ChatDoneEvent = {
   type: 'done',
+  scope: { type: 'global' },
   provenance: {
     events: 1,
     articles: 0,
@@ -249,6 +250,17 @@ describe('chat store', () => {
     expect(message.done).toEqual(done);
     expect(message.status).toBe('complete');
     expect(useChatStore.getState().isStreaming).toBe(false);
+  });
+
+  it('replaces streamed text with the finalized answer', () => {
+    useChatStore.getState().send('question');
+
+    useChatStore.getState().applyEvent({ type: 'token', text: 'bare W1' });
+    useChatStore.getState().applyEvent({ ...done, answer: 'Final [W1].' });
+
+    const message = useChatStore.getState().messages[1];
+    expect(message.content).toBe('Final [W1].');
+    expect(message.status).toBe('complete');
   });
 
   it('applies a terminal error event', () => {

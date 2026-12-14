@@ -285,6 +285,7 @@ export const useChatStore = create<ChatState>()(
               updateActive(
                 (message) => ({
                   ...message,
+                  content: event.answer ?? message.content,
                   status: 'complete',
                   stage: null,
                   done: event,

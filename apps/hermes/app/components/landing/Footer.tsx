@@ -91,13 +91,11 @@ export function Footer(): React.JSX.Element {
           <div className="hidden md:block">
             <div className="sticky top-24 border-r border-border-subtle/60 p-6 lg:p-8">
               <div className="space-y-5">
-                <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-slate-muted/70">
-                  <span className="h-1.5 w-1.5 animate-pulse bg-emerald-400" aria-hidden="true" />
+                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-muted/70">
                   <span>SYSTEM INFO</span>
                 </div>
                 <div className="space-y-1 text-[10px] uppercase leading-relaxed tracking-[0.14em] text-slate-muted/45">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[8px] text-neon-blue">■</span>
+                  <div>
                     <span>HERMES</span>
                   </div>
                   <div className="pl-3.5">SPATIAL INTEL</div>
@@ -149,7 +147,6 @@ export function Footer(): React.JSX.Element {
                 <div key={column.index} className="space-y-4">
                   <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.18em] text-ivory">
                     <span className="flex items-center gap-2">
-                      <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
                       <span>{column.title}</span>
                     </span>
                     <span className="tabular-nums text-[9px] text-slate-muted/35">

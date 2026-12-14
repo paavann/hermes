@@ -3,6 +3,7 @@
   "sources": [
     {
       "kind": "event",
+      "marker": "E1",
       "id": "E1",
       "event_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
       "title": "Ceasefire talks resume in Geneva",
@@ -17,6 +18,7 @@
     },
     {
       "kind": "article",
+      "marker": "A1",
       "id": "A1",
       "event_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
       "title": "Talks resume",
@@ -31,6 +33,7 @@
     },
     {
       "kind": "timeline",
+      "marker": "T1",
       "id": "T1",
       "event_id": null,
       "title": "2024 ceasefire",
@@ -45,6 +48,7 @@
     },
     {
       "kind": "web",
+      "marker": "W1",
       "id": "W1",
       "event_id": null,
       "title": "Regional update",

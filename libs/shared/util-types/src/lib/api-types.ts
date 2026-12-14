@@ -39,6 +39,7 @@ export interface ArticleResponse {
   url: string;
   published_at: string | null;
   source_name?: string | null;
+  family_id?: string | null;
 }
 
 export interface EventRelationshipItem {
@@ -66,12 +67,14 @@ export interface MapRelationshipEdgeResponse {
   source_category: string;
   source_category_color: string;
   source_location_name: string | null;
+  source_country_code?: string | null;
   source_latitude: number;
   source_longitude: number;
   target_headline: string;
   target_category: string;
   target_category_color: string;
   target_location_name: string | null;
+  target_country_code?: string | null;
   target_latitude: number;
   target_longitude: number;
   relationship_type: EventRelationshipType;
@@ -85,6 +88,7 @@ export interface MapEventResponse {
   category: string;
   category_color: string;
   location_name: string | null;
+  country_code?: string | null;
   latitude: number;
   longitude: number;
   importance_score: number;
@@ -268,6 +272,7 @@ export interface ChatRequest {
 
 export interface ChatSource {
   kind: ChatSourceKind;
+  marker?: string | null;
   id: string;
   event_id: string | null;
   title: string;
@@ -306,11 +311,13 @@ export interface ChatCoverage {
 }
 
 export interface ChatDone {
+  scope: ChatScope;
   provenance: ChatProvenance;
   coverage: ChatCoverage;
   usage: ChatUsage | null;
   web_used: boolean;
   degraded: ChatDegradedFlag[];
+  answer?: string | null;
 }
 
 export interface ChatError {

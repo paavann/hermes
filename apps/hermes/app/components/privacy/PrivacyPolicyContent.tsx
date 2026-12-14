@@ -69,8 +69,7 @@ export function PrivacyPolicyContent(): React.JSX.Element {
       >
         <div className="sticky top-24 space-y-6">
           <div>
-            <div className="text-xs uppercase tracking-widest text-ivory flex items-center gap-2 font-semibold">
-              <span className="text-neon-blue">■</span>
+            <div className="text-xs uppercase tracking-widest text-ivory font-semibold">
               <span>Privacy</span>
             </div>
             <p className="mt-2 text-[11px] text-slate-muted/70 leading-relaxed">
@@ -116,8 +115,7 @@ export function PrivacyPolicyContent(): React.JSX.Element {
       <div className="flex-1 min-w-0 px-5 sm:px-8 md:pl-12 lg:pl-16 md:pr-10 lg:pr-14 py-8 md:py-12 space-y-14">
         {/* Page Header */}
         <header className="border-b border-border-subtle pb-8 space-y-4">
-          <div className="text-xs uppercase tracking-widest text-neon-blue flex items-center gap-2">
-            <span className="w-2 h-2 bg-neon-blue inline-block animate-pulse" />
+          <div className="text-xs uppercase tracking-widest text-neon-blue">
             <span>Open Source Project</span>
           </div>
 

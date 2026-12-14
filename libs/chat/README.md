@@ -21,24 +21,26 @@ it inside a positioned map container and provide the API configuration through
 
 ```tsx
 import { ChatConfigProvider, ChatPanel } from '@hermes/chat';
-import type { AutoScope } from '@hermes/chat';
+import type { AutoScope, ChatEventContext } from '@hermes/chat';
 import type { BoundingBox, ChatSource } from '@hermes/util-types';
 
 interface MapChatProps {
-  selectedEventId: string | null;
+  attachedEvent: ChatEventContext | null;
   viewport: BoundingBox | null;
   onCitedEventsChange: (sources: ChatSource[]) => void;
   onCitationActivate: (source: ChatSource) => void;
+  onDetachContext: () => void;
 }
 
 export function MapChat({
-  selectedEventId,
+  attachedEvent,
   viewport,
   onCitedEventsChange,
   onCitationActivate,
+  onDetachContext,
 }: MapChatProps) {
   const autoScope: AutoScope = {
-    eventId: selectedEventId,
+    event: attachedEvent,
     viewport,
   };
 
@@ -50,22 +52,28 @@ export function MapChat({
         autoScope={autoScope}
         onSources={onCitedEventsChange}
         onCitationActivate={onCitationActivate}
+        onDetachContext={onDetachContext}
       />
     </ChatConfigProvider>
   );
 }
 ```
 
+`autoScope.event` is an explicitly attached event, not whichever popup is
+currently open. The map popup's Explore action pins the event, closes the popup,
+and opens the panel. The context bar appears only when an event is attached;
+`DETACH` removes it and returns the chat to the implicit viewport scope.
+
 The panel is an overlay, not a route. Closing it aborts an active stream, marks
 the partial answer `cancelled`, clears citation highlights through `onSources`,
-and preserves the conversation store for the next open. Citation-driven map
-focus is owned by the app: `onCitationActivate` receives event, article, and
-timeline sources that have plotted coordinates; web sources are opened in a new
-tab by `useChat` and never move the map.
+and preserves the conversation store for the next open. Citation activation is
+owned by the app: `[W#]` and `[A#]` open their external URL in a new tab, `[T#]`
+opens the event timeline drawer, and `[E#]` flies the map to the cited event.
+`onCitationActivate` receives the resolved source for the app to focus.
 
 ## Scope contract
 
-`useChat` attaches `context: { event_id, bbox }` from the live map state to every request and lets the backend infer `event`, `viewport`, or `global` scope during query planning (`global` for vague summaries, `viewport` for screen-view queries, and `event` for selected-event follow-ups).
+`useChat` attaches `context: { event_id, bbox }` from the pinned event and live viewport to every request. The backend infers the final scope during query planning: viewport by default whenever bounds are attached, event for questions that reference the attached event, and global only for explicit worldwide/out-of-view requests or when no map context is attached. The resolved scope is returned on every `done` event and rendered as a `VIEWPORT`, `EVENT`, or `GLOBAL` chip on the answer.
 
 ## Store
 
@@ -102,11 +110,16 @@ rejected as incomplete.
 ## Citations
 
 `parseCitations(text, sources)` maps `[E#]`, `[A#]`, `[T#]`, and `[W#]` markers
-to the `sources` event records in first-citation order, and treats `[BG]` as
-background knowledge. The first distinct marker of each kind maps to the first
-source of that kind, and repeated markers resolve to the same source.
-`resolveCitationSources(content, sources)` builds the message-wide marker map so
-per-line rendering of a long answer keeps marker numbers aligned.
+to the `sources` event records by their registry `marker`, so out-of-order
+citations (`[W2]` before `[W1]`) still resolve correctly. Sources without a
+marker fall back to first-citation ordering. `[BG]` renders as background
+knowledge. `resolveCitationSources(content, sources)` builds the message-wide
+marker map so per-line rendering of a long answer keeps marker numbers aligned.
+
+The API normalizes bare registered markers (`W1`, `e2`, `(W1, W2)`) into
+bracketed citations before finalizing an answer, and the `done` event carries
+the finalized `answer` so the client replaces streamed text with validated
+markers.
 
 ## Testing
 

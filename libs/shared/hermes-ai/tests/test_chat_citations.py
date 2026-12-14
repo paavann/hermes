@@ -129,21 +129,25 @@ def test_registry_resolves_sources_with_parent_coordinates() -> None:
 
     assert event_source is not None
     assert event_source.kind is ChatSourceKind.EVENT
+    assert event_source.marker == "E1"
     assert event_source.event_id == parent.event_id
     assert event_source.latitude == parent.latitude
 
     assert article_source is not None
     assert article_source.kind is ChatSourceKind.ARTICLE
+    assert article_source.marker == "A1"
     assert article_source.event_id == parent.event_id
     assert article_source.url == "https://example.com/0"
 
     assert timeline_source is not None
     assert timeline_source.kind is ChatSourceKind.TIMELINE
+    assert timeline_source.marker == "T1"
     assert timeline_source.event_id == parent.event_id
     assert timeline_source.published_at is not None
 
     assert web_source is not None
     assert web_source.kind is ChatSourceKind.WEB
+    assert web_source.marker == "W1"
     assert web_source.is_external is True
 
 
@@ -156,6 +160,7 @@ def test_sources_for_deduplicates_in_first_citation_order() -> None:
         ChatSourceKind.EVENT,
         ChatSourceKind.TIMELINE,
     ]
+    assert [source.marker for source in sources] == ["A1", "E1", "T1"]
 
 
 def test_stream_filter_handles_split_markers_across_chunks() -> None:
@@ -241,3 +246,31 @@ def test_finalize_answer_filters_unknown_ids_and_tracks_background() -> None:
     assert validation.has_background is True
     assert validation.has_citation is True
     assert validation.removed_count == 1
+
+
+def test_finalize_answer_wraps_registered_bare_markers() -> None:
+    registry = _registry()
+
+    validation = finalize_answer(
+        "Bare W1, lower e1, and a list (A1, W1).",
+        registry,
+    )
+
+    assert validation.cleaned_text == (
+        "Bare [W1], lower [E1], and a list ([A1], [W1])."
+    )
+    assert validation.cited_markers == ("W1", "E1", "A1")
+    assert validation.has_citation is True
+
+
+def test_finalize_answer_leaves_unknown_bare_markers_and_code_untouched() -> None:
+    registry = _registry()
+
+    validation = finalize_answer(
+        "Unknown W9 stays. Inline `W1` stays quoted.",
+        registry,
+    )
+
+    assert validation.cleaned_text == ("Unknown W9 stays. Inline `W1` stays quoted.")
+    assert validation.cited_markers == ()
+    assert validation.has_citation is False

@@ -15,6 +15,7 @@ import type {
 } from '@hermes/util-types';
 
 import { ChatConfigProvider } from '../config-context';
+import type { ChatEventContext } from '../types/chat-context.types';
 import { useChatStore } from '../store/chat-store';
 import type { ChatStreamFn } from '../hooks/use-chat';
 import type { StreamChatOptions } from '../types/sse.types';
@@ -38,6 +39,10 @@ const eventSource: ChatSource = {
 
 const done: ChatDoneEvent = {
   type: 'done',
+  scope: {
+    type: 'viewport',
+    bbox: { north: 50, south: 10, east: 40, west: -20 },
+  },
   provenance: {
     events: 1,
     articles: 1,
@@ -106,7 +111,7 @@ function renderPanel(overrides: Partial<ChatPanelProps> = {}): ReturnType<
   const onCitationActivate = vi.fn();
   const result = render(
     <ChatPanel
-      autoScope={{ eventId: null, viewport: null }}
+      autoScope={{ event: null, viewport: null }}
       onSources={onSources}
       onCitationActivate={onCitationActivate}
       {...overrides}
@@ -167,36 +172,84 @@ describe('ChatPanel', () => {
 
     const rail = screen.getByTestId('chat-rail');
     expect(rail.className).toContain('w-12');
-    expect(rail.className).toContain('bg-neutral-900');
+    expect(rail.className).toContain('bg-obsidian');
     const openButton = screen.getByRole('button', { name: 'Open chat' });
     expect(openButton.querySelector('svg')).not.toBeNull();
-    expect(openButton.className).toContain('hover:text-white');
+    expect(openButton.className).toContain('hover:text-neon-blue');
     expect(openButton.className).not.toContain('hover:bg-');
 
     openPanel();
 
     const panel = screen.getByLabelText('Hermes chat');
-    expect(panel.className).toContain('bg-neutral-900');
+    expect(panel.className).toContain('bg-obsidian');
     expect(panel.className).not.toContain('bg-black');
+    expect(panel.className).toContain('sm:w-[25rem]');
     expect(screen.getByText('EXPLORE')).toBeTruthy();
     expect(screen.queryByText('HERMES // CHAT')).toBeNull();
     expect(document.querySelector('[class*="backdrop-blur"]')).toBeNull();
     expect(document.querySelector('[class*="bg-hud-bg/95"]')).toBeNull();
   });
 
-  it('renders solid accent controls without scope selector chrome', () => {
-    renderPanel();
+  it('omits the viewport context bar and scope selector chrome', () => {
+    renderPanel({
+      autoScope: {
+        event: null,
+        viewport: { north: 50, south: 10, east: 40, west: -20 },
+      },
+    });
     openPanel();
 
+    expect(screen.queryByTestId('chat-context-bar')).toBeNull();
+    expect(screen.queryByText('MAP VIEWPORT')).toBeNull();
+    expect(screen.queryByText('QUICK QUERIES')).toBeNull();
+    expect(screen.queryByText('GROUNDED ANALYSIS')).toBeNull();
+    expect(screen.queryByText(/SHIFT\+ENTER/)).toBeNull();
+    expect(
+      screen.getByText(/Returns a prioritized situation briefing/),
+    ).toBeTruthy();
     expect(
       screen.getByRole('button', { name: 'Clear conversation' }).className,
-    ).toContain('bg-signal-teal');
+    ).toContain('hover:text-neon-blue');
+    expect(
+      screen.getByRole('button', { name: 'Clear conversation' }).className,
+    ).not.toContain('bg-signal-teal');
     expect(
       screen.getByRole('button', { name: 'Close chat' }).className,
     ).toContain('bg-danger');
 
     expect(screen.queryByRole('group', { name: 'Chat scope' })).toBeNull();
-    expect(screen.queryByText(/SCOPE/)).toBeNull();
+  });
+
+  it('shows the attached event context and allows detaching it', () => {
+    const onDetachContext = vi.fn();
+    const attachedEvent: ChatEventContext = {
+      id: 'event-uuid',
+      headline: 'CEASEFIRE TALKS RESUME IN GENEVA',
+      category: 'DIPLOMACY',
+      location: 'Geneva',
+    };
+
+    renderPanel({
+      autoScope: { event: attachedEvent, viewport: null },
+      onDetachContext,
+    });
+
+    expect(
+      screen.getByRole('img', { name: 'Event context attached' }),
+    ).toBeTruthy();
+    openPanel();
+
+    expect(screen.getByTestId('chat-context-bar').textContent).toContain(
+      'ATTACHED EVENT',
+    );
+    expect(screen.getByText(attachedEvent.headline)).toBeTruthy();
+    expect(screen.getByText('SUMMARIZE THIS EVENT')).toBeTruthy();
+    expect(
+      screen.getByLabelText('Chat message').getAttribute('placeholder'),
+    ).toBe('ASK ABOUT THIS EVENT...');
+
+    fireEvent.click(screen.getByRole('button', { name: /DETACH/i }));
+    expect(onDetachContext).toHaveBeenCalledTimes(1);
   });
 
   it('preserves the conversation across close and reopen', async () => {
@@ -297,6 +350,7 @@ describe('ChatPanel', () => {
     expect(footer).toContain('PLOTTED 3');
     expect(footer).toContain('WEB 1');
     expect(footer).toContain('BG YES');
+    expect(screen.getByTestId('scope-chip').textContent).toBe('VIEWPORT');
   });
 
   it('shows a retry control after a terminal error', async () => {
@@ -324,10 +378,15 @@ describe('ChatPanel', () => {
 
   it('forwards live map context in chat requests without scope controls', async () => {
     const transport = deferredTransport();
-    const eventId = 'event-123';
+    const attachedEvent: ChatEventContext = {
+      id: 'event-123',
+      headline: 'CEASEFIRE TALKS RESUME IN GENEVA',
+      category: 'DIPLOMACY',
+      location: 'Geneva',
+    };
     const viewport = { north: 50, south: 10, east: 40, west: -20 };
     renderPanel({
-      autoScope: { eventId, viewport },
+      autoScope: { event: attachedEvent, viewport },
       transport: transport.stream,
     });
     openPanel();
@@ -335,7 +394,7 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(transport.calls).toHaveLength(1));
     expect(transport.calls[0].payload.context).toEqual({
-      event_id: eventId,
+      event_id: attachedEvent.id,
       bbox: viewport,
     });
     expect(transport.calls[0].payload.scope).toBeUndefined();

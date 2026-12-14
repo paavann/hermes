@@ -19,7 +19,7 @@ from hermes_db.enums import (
     IngestStatus,
     SourceFetchPolicy,
 )
-from hermes_db.services import (
+from hermes_db.queries.articles import (
     AnalysisArticle,
     FamilyCandidate,
     FamilyEmbeddingMatch,
@@ -225,20 +225,20 @@ def _run(
 ) -> dict[str, int]:
     with (
         patch(
-            "hermes_worker.jobs.stages.ingestion.analyze.ArticleQueue",
-            return_value=queue,
+            "hermes_worker.jobs.stages.ingestion.analyze.queue_queries",
+            queue,
         ),
         patch(
-            "hermes_worker.jobs.stages.ingestion.analyze.ArticleService",
-            return_value=analysis,
+            "hermes_worker.jobs.stages.ingestion.analyze.article_queries",
+            analysis,
         ),
         patch(
-            "hermes_worker.jobs.stages.ingestion.analyze.ArticleLabelService",
-            return_value=labels,
+            "hermes_worker.jobs.stages.ingestion.analyze.label_queries",
+            labels,
         ),
         patch(
-            "hermes_worker.jobs.stages.ingestion.analyze.ArticleFamilyService",
-            return_value=families,
+            "hermes_worker.jobs.stages.ingestion.analyze.family_queries",
+            families,
         ),
     ):
         return asyncio.run(stage.run(ctx)).counters
@@ -274,7 +274,7 @@ def test_analyze_accepts_event_and_creates_family() -> None:
     assert save_text_kwargs["body_source"] == ArticleBodySource.FEED_SUMMARY
 
     labels.upsert_label.assert_awaited_once()
-    assert labels.upsert_label.await_args.args[1] == PROMPT_VERSION
+    assert labels.upsert_label.await_args.args[2] == PROMPT_VERSION
     assert labels.upsert_label.await_args.kwargs["returning"] is False
 
     analysis.save_embedding.assert_awaited_once()

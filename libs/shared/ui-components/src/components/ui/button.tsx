@@ -8,11 +8,11 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-ivory text-black hover:bg-neon-blue hover:text-black',
-        tactical: 'bg-ivory text-obsidian hover:bg-white',
+        default: 'bg-ivory text-black hover:bg-graphite hover:text-ivory',
+        tactical: 'bg-ivory text-obsidian hover:bg-graphite hover:text-ivory',
         outline:
-          'bg-black/60 border border-white/10 hover:border-neon-blue/60 hover:bg-white/[0.04] text-slate-muted hover:text-ivory',
-        ghost: 'bg-transparent text-slate-muted hover:text-ivory hover:bg-white/5',
+          'bg-black border border-white/10 hover:border-neon-blue hover:bg-graphite text-slate-muted hover:text-neon-blue',
+        ghost: 'bg-transparent text-slate-muted hover:text-ivory hover:bg-graphite',
         link: 'text-slate-muted hover:text-neon-blue underline-offset-4 hover:underline p-0 h-auto font-normal',
       },
       size: {

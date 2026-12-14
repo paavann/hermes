@@ -54,7 +54,7 @@ function renderInlineContent(
             return (
               <code
                 key={pIdx}
-                className="border border-border-subtle bg-neutral-950 px-1 py-0.5 text-[11px] text-neon-blue"
+                className="border border-border-subtle bg-black px-1 py-0.5 text-[11px] text-neon-blue"
               >
                 {part.slice(1, -1)}
               </code>
@@ -89,7 +89,7 @@ export function MessageText({
         elements.push(
           <pre
             key={`code-${i}`}
-            className="my-2 overflow-x-auto border border-border-subtle bg-neutral-950 p-2 font-mono text-[11px] text-neon-blue"
+            className="my-2 overflow-x-auto border border-border-subtle bg-black p-2 font-mono text-[11px] text-neon-blue"
           >
             <code>{codeBuffer.join('\n')}</code>
           </pre>,
@@ -164,7 +164,7 @@ export function MessageText({
     elements.push(
       <pre
         key="code-unclosed"
-        className="my-2 overflow-x-auto border border-border-subtle bg-neutral-950 p-2 font-mono text-[11px] text-neon-blue"
+        className="my-2 overflow-x-auto border border-border-subtle bg-black p-2 font-mono text-[11px] text-neon-blue"
       >
         <code>{codeBuffer.join('\n')}</code>
       </pre>,

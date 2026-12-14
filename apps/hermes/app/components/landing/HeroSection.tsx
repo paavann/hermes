@@ -1,6 +1,6 @@
 import type React from 'react';
 
-import { CornerReticle, RollButton } from '@hermes/ui-components';
+import { RollButton } from '@hermes/ui-components';
 
 import earthOrbitImg from '../../assets/earth-orbit.jpg';
 
@@ -46,8 +46,7 @@ export function HeroSection(): React.JSX.Element {
 
           <div className="space-y-3">
             <span className="block h-px w-10 bg-neon-blue/60" />
-            <div className="flex items-center gap-2 text-[9px] uppercase tracking-[0.2em] text-slate-muted/50">
-              <span className="h-1.5 w-1.5 animate-pulse bg-neon-blue" aria-hidden="true" />
+            <div className="text-[9px] uppercase tracking-[0.2em] text-slate-muted/50">
               <span>FEED ACTIVE</span>
             </div>
           </div>
@@ -56,14 +55,10 @@ export function HeroSection(): React.JSX.Element {
         <div className="min-w-0 border-border-subtle/60 py-10 lg:border-l lg:py-12 lg:pl-10 lg:pr-10">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2.5 text-[10px] uppercase tracking-[0.22em] text-bone/70">
-              <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
               <span>Hermes Intelligence</span>
             </div>
             <div className="flex items-center gap-3 text-[9px] uppercase tracking-[0.2em] text-slate-muted/45">
-              <span className="flex items-center gap-1.5">
-                <span className="h-1 w-1 bg-signal-amber" aria-hidden="true" />
-                <span>REAL-TIME FEED</span>
-              </span>
+              <span>REAL-TIME FEED</span>
               <span className="h-3 w-px bg-border-subtle" aria-hidden="true" />
               <span className="tabular-nums">SRID 4326</span>
             </div>
@@ -131,10 +126,8 @@ export function HeroSection(): React.JSX.Element {
               className="absolute inset-0 bg-scanline opacity-40"
               aria-hidden="true"
             />
-            <CornerReticle className="inset-3" tone="cyan" size="md" />
 
             <div className="absolute left-4 top-4 flex items-center gap-2 text-[9px] uppercase tracking-[0.22em] text-bone/70 md:left-6 md:top-6">
-              <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
               <span>ORBITAL OBSERVABILITY</span>
             </div>
 
@@ -147,8 +140,7 @@ export function HeroSection(): React.JSX.Element {
                   The world, observed in context.
                 </p>
               </div>
-              <div className="flex items-center gap-2 border border-border-subtle bg-black px-2.5 py-1.5 text-[9px] uppercase tracking-[0.18em] text-slate-muted">
-                <span className="h-1 w-1 bg-signal-amber" aria-hidden="true" />
+              <div className="border border-border-subtle bg-black px-2.5 py-1.5 text-[9px] uppercase tracking-[0.18em] text-slate-muted">
                 <span>SRID 4326 / MERCATOR</span>
               </div>
             </div>
@@ -166,7 +158,6 @@ export function HeroSection(): React.JSX.Element {
               >
                 <div className="flex items-center justify-between text-[9px] tabular-nums tracking-[0.2em] text-slate-muted/45">
                   <span>{fact.index}</span>
-                  <span className="h-1 w-1 bg-neon-blue/70" aria-hidden="true" />
                 </div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ivory">
                   {fact.label}

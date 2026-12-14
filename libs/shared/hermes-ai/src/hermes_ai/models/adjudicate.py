@@ -52,3 +52,27 @@ class PairAdjudication(BaseModel):
 class PairAdjudicationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decisions: list[PairAdjudication] = Field(default_factory=list)
+
+
+class OccurrenceGroupInput(BaseModel):
+    """One event considered for same-occurrence consolidation within a story."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0)
+    event: PairSide
+
+
+class OccurrenceGroupAssignment(BaseModel):
+    """The occurrence group assigned to one event in a story thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0)
+    occurrence: int = Field(ge=0)
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+class OccurrenceGroupingResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assignments: list[OccurrenceGroupAssignment] = Field(default_factory=list)

@@ -1,12 +1,12 @@
 from __future__ import annotations
 from datetime import UTC, datetime, timedelta
+from hermes_db.queries.articles import queue
+from hermes_db.queries.events import lifecycle
 from hermes_db.services import (
-    EventLifecycleService,
     MaintenanceService,
     ThreadService,
 )
 from hermes_worker.jobs.context import JobContext
-from hermes_db.services import ArticleQueue
 from hermes_worker.jobs.stages.types import StageName, StageStats
 
 
@@ -25,9 +25,9 @@ class RequeueStaleClaimsStage:
         )
 
         async with ctx.session_factory() as session:
-            queue = ArticleQueue(session)
             while True:
                 requeued, failed = await queue.requeue_stale(
+                    session,
                     older_than=older_than,
                     limit=ctx.settings.ARTICLE_CLAIM_BATCH_SIZE,
                     max_attempts=ctx.settings.ARTICLE_MAX_ATTEMPTS,
@@ -69,7 +69,8 @@ class EventLifecycleStage:
         stats = StageStats()
 
         async with ctx.session_factory() as session:
-            result = await EventLifecycleService(session).run(
+            result = await lifecycle.run(
+                session,
                 stale_hours=ctx.settings.EVENT_STALE_HOURS,
                 archive_hours=ctx.settings.EVENT_ARCHIVE_HOURS,
             )

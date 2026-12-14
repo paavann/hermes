@@ -13,7 +13,7 @@ from hermes_ai import (
     RelationshipKind,
 )
 from hermes_db.enums import ClusterDecisionKind, EventRelationshipType
-from hermes_db.services import RelationshipAnchorEvent, canonical_pair_key
+from hermes_db.queries.events import RelationshipAnchorEvent, canonical_pair_key
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.relationship import (
@@ -73,7 +73,7 @@ def _anchor(
     entities: frozenset[str] = frozenset({"zeeshan ali", "tiangong"}),
     actors: tuple[dict[str, object], ...] = (),
     actor_keys: frozenset[str] | None = None,
-    embedding: tuple[float, ...] | None = (1.0, 0.0, 0.0, 0.0),
+    embedding_model: str | None = "test-embed",
     member_hash: str | None = "hash-a",
     version: int = 1,
     hours_offset: int = 0,
@@ -98,11 +98,7 @@ def _anchor(
         first_reported_at=occurred,
         country_code=country_code,
         location_name=location_name,
-        latitude=34.79,
-        longitude=103.71,
-        importance_score=45.0,
-        embedding=embedding,
-        embedding_model="test-embed" if embedding is not None else None,
+        embedding_model=embedding_model,
         member_hash=member_hash,
         version=version,
         entities=entities,
@@ -174,87 +170,77 @@ class TestRelationshipRecall:
                 country_code="CN",
                 location_name="China",
                 entities=frozenset({"muhammad zeeshan ali", "tiangong"}),
-                embedding=(1.0, 0.0, 0.0, 0.0),
             )
             pakistan = _anchor(
                 headline="SUPARCO crowd watches Zeeshan Ali board Tiangong",
                 country_code="PK",
                 location_name="Islamabad",
                 entities=frozenset({"zeeshan ali", "tiangong", "suparco"}),
-                embedding=(0.0, 1.0, 0.0, 0.0),
             )
             seoul = _anchor(
                 headline="Air raid warning issued across Seoul",
                 country_code="KR",
                 location_name="Seoul",
                 entities=frozenset({"south korea"}),
-                embedding=(0.9, 0.435, 0.0, 0.0),
             )
             pyongyang = _anchor(
                 headline="North Korea orders Swiss embassy closed",
                 country_code="KP",
                 location_name="Pyongyang",
                 entities=frozenset({"north korea"}),
-                embedding=(0.0, 0.0, 1.0, 0.0),
             )
 
-            service = MagicMock()
-            service.neighbor_candidates = AsyncMock(
-                side_effect=lambda anchor, **_kwargs: (
-                    [seoul] if anchor.id == china.id else []
+            ctx, session = _context(_settings())
+
+            with patch(
+                "hermes_worker.jobs.stages.events.relationship.relationships"
+            ) as rel_mod:
+                rel_mod.batch_neighbor_candidates = AsyncMock(
+                    return_value=([(china.id, seoul.id, 0.90)], {})
                 )
-            )
-            ctx, _session = _context(_settings())
+                rel_mod.pair_cosine_similarities = AsyncMock(
+                    return_value={canonical_pair_key(china.id, pakistan.id): 0.0}
+                )
+                recalled = await RelationshipStage()._recall_pairs(
+                    ctx,
+                    session,
+                    [china, pakistan, seoul, pyongyang],
+                    since=NOW - timedelta(days=10),
+                )
 
-            recalled = await RelationshipStage()._recall_pairs(
-                ctx,
-                service,
-                [china, pakistan, seoul, pyongyang],
-                since=NOW - timedelta(days=10),
-            )
-
-            recalled_keys = {
-                canonical_pair_key(left_ev.id, right_ev.id)
-                for (left_ev, right_ev) in recalled
-            }
-            assert canonical_pair_key(china.id, seoul.id) in recalled_keys
-            assert canonical_pair_key(china.id, pakistan.id) in recalled_keys
-            assert canonical_pair_key(china.id, pyongyang.id) not in recalled_keys
+            assert canonical_pair_key(china.id, seoul.id) in recalled
+            assert canonical_pair_key(china.id, pakistan.id) in recalled
+            assert canonical_pair_key(china.id, pyongyang.id) not in recalled
 
         asyncio.run(_test())
 
     def test_single_weak_entity_requires_min_cosine(self) -> None:
         async def _test() -> None:
-            left = _anchor(
-                entities=frozenset({"zeeshan ali"}),
-                embedding=(1.0, 0.0, 0.0, 0.0),
-            )
-            low_cos = _anchor(
-                entities=frozenset({"zeeshan ali"}),
-                embedding=(0.3, 0.95, 0.0, 0.0),
-            )
-            mid_cos = _anchor(
-                entities=frozenset({"zeeshan ali"}),
-                embedding=(0.75, 0.66, 0.0, 0.0),
-            )
+            left = _anchor(entities=frozenset({"zeeshan ali"}))
+            low_cos = _anchor(entities=frozenset({"zeeshan ali"}))
+            mid_cos = _anchor(entities=frozenset({"zeeshan ali"}))
 
-            service = MagicMock()
-            service.neighbor_candidates = AsyncMock(return_value=[])
-            ctx, _session = _context(_settings())
+            ctx, session = _context(_settings())
 
-            recalled = await RelationshipStage()._recall_pairs(
-                ctx,
-                service,
-                [left, low_cos, mid_cos],
-                since=NOW - timedelta(days=10),
-            )
+            with patch(
+                "hermes_worker.jobs.stages.events.relationship.relationships"
+            ) as rel_mod:
+                rel_mod.batch_neighbor_candidates = AsyncMock(return_value=([], {}))
+                rel_mod.pair_cosine_similarities = AsyncMock(
+                    return_value={
+                        canonical_pair_key(left.id, low_cos.id): 0.30,
+                        canonical_pair_key(left.id, mid_cos.id): 0.75,
+                    }
+                )
+                recalled = await RelationshipStage()._recall_pairs(
+                    ctx,
+                    session,
+                    [left, low_cos, mid_cos],
+                    since=NOW - timedelta(days=10),
+                )
 
-            recalled_keys = {
-                canonical_pair_key(left_ev.id, right_ev.id)
-                for (left_ev, right_ev) in recalled
-            }
-            assert canonical_pair_key(left.id, low_cos.id) not in recalled_keys
-            assert canonical_pair_key(left.id, mid_cos.id) in recalled_keys
+            assert canonical_pair_key(left.id, low_cos.id) not in recalled
+            assert canonical_pair_key(left.id, mid_cos.id) in recalled
 
         asyncio.run(_test())
 
@@ -277,7 +263,6 @@ class TestRelationshipRecall:
                         "country_code": "IL",
                     },
                 ),
-                embedding=(1.0, 0.0, 0.0, 0.0),
             )
             israel = _anchor(
                 headline="Israel institutionalises torture of Palestinian prisoners",
@@ -294,24 +279,25 @@ class TestRelationshipRecall:
                         "country_code": "IL",
                     },
                 ),
-                # ~0.25 cosine similarity, well below _ENTITY_RECALL_MIN_COSINE (0.50)
-                embedding=(0.25, 0.968, 0.0, 0.0),
             )
 
-            service = MagicMock()
-            service.neighbor_candidates = AsyncMock(return_value=[])
-            ctx, _session = _context(_settings())
+            ctx, session = _context(_settings())
 
-            recalled = await RelationshipStage()._recall_pairs(
-                ctx,
-                service,
-                [gaza, israel],
-                since=NOW - timedelta(days=10),
-            )
+            with patch(
+                "hermes_worker.jobs.stages.events.relationship.relationships"
+            ) as rel_mod:
+                rel_mod.batch_neighbor_candidates = AsyncMock(return_value=([], {}))
+                rel_mod.pair_cosine_similarities = AsyncMock(
+                    return_value={canonical_pair_key(gaza.id, israel.id): 0.25}
+                )
+                recalled = await RelationshipStage()._recall_pairs(
+                    ctx,
+                    session,
+                    [gaza, israel],
+                    since=NOW - timedelta(days=10),
+                )
 
-            assert canonical_pair_key(gaza.id, israel.id) in {
-                canonical_pair_key(l_ev.id, r_ev.id) for (l_ev, r_ev) in recalled
-            }
+            assert canonical_pair_key(gaza.id, israel.id) in recalled
             assert _event_side(gaza).actors == ["Israel (STATE/ACTOR/IL)"]
 
         asyncio.run(_test())
@@ -323,9 +309,9 @@ class TestRelationshipStageRun:
             ctx, _session = _context(_settings())
 
             with patch(
-                "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
-            ) as service_cls:
-                service_cls.return_value.recent_anchor_events = AsyncMock(
+                "hermes_worker.jobs.stages.events.relationship.relationships"
+            ) as rel_mod:
+                rel_mod.recent_anchor_events = AsyncMock(
                     return_value=[_anchor()]
                 )
                 stats = await RelationshipStage().run(ctx)
@@ -341,10 +327,10 @@ class TestRelationshipStageRun:
             high_id = uuid.UUID("00000000-0000-0000-0000-000000000003")
             fourth_id = uuid.UUID("00000000-0000-0000-0000-000000000004")
 
-            e1 = _anchor(event_id=low_id, embedding=(1.0, 0.0, 0.0, 0.0))
-            e2 = _anchor(event_id=mid_id, embedding=(0.8, 0.6, 0.0, 0.0))
-            e3 = _anchor(event_id=high_id, embedding=(0.95, 0.31, 0.0, 0.0))
-            e4 = _anchor(event_id=fourth_id, embedding=(0.7, 0.71, 0.0, 0.0))
+            e1 = _anchor(event_id=low_id)
+            e2 = _anchor(event_id=mid_id)
+            e3 = _anchor(event_id=high_id)
+            e4 = _anchor(event_id=fourth_id)
 
             existing_pair = _build_candidate_pair(e1, e2, 0.8, 2, "relation-v1")
             cached_pair = _build_candidate_pair(e1, e4, 0.7, 2, "relation-v1")
@@ -357,28 +343,33 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
-                ) as service_cls,
+                    "hermes_worker.jobs.stages.events.relationship.relationships"
+                ) as rel_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                service = service_cls.return_value
-                service.recent_anchor_events = AsyncMock(return_value=[e1, e2, e3, e4])
-                service.neighbor_candidates = AsyncMock(
-                    side_effect=lambda anchor, **_kwargs: (
-                        [e2, e3, e4] if anchor.id == e1.id else []
+                rel_mod.recent_anchor_events = AsyncMock(return_value=[e1, e2, e3, e4])
+                rel_mod.batch_neighbor_candidates = AsyncMock(
+                    return_value=(
+                        [
+                            (e1.id, e2.id, 0.80),
+                            (e1.id, e3.id, 0.95),
+                            (e1.id, e4.id, 0.70),
+                        ],
+                        {},
                     )
                 )
-                service.existing_pair_hashes = AsyncMock(
+                rel_mod.pair_cosine_similarities = AsyncMock(return_value={})
+                rel_mod.existing_pair_hashes = AsyncMock(
                     return_value={existing_pair.key: existing_pair.pair_hash}
                 )
-                cache_cls.return_value.get = AsyncMock(
-                    side_effect=lambda h: (
-                        SimpleNamespace(decision=ClusterDecisionKind.DIFFERENT)
-                        if h == cached_pair.pair_hash
-                        else None
-                    )
+                cache_cls.return_value.get_many = AsyncMock(
+                    return_value={
+                        cached_pair.pair_hash: SimpleNamespace(
+                            decision=ClusterDecisionKind.DIFFERENT
+                        )
+                    }
                 )
 
                 stats = await RelationshipStage().run(ctx)
@@ -398,28 +389,15 @@ class TestRelationshipStageRun:
             c_id = uuid.UUID("00000000-0000-0000-0000-000000000003")
             d_id = uuid.UUID("00000000-0000-0000-0000-000000000004")
 
-            e_a = _anchor(
-                event_id=a_id,
-                entities=frozenset(),
-                embedding=(1.0, 0.0, 0.0, 0.0),
-            )
+            e_a = _anchor(event_id=a_id, entities=frozenset())
             e_b = _anchor(
                 event_id=b_id,
                 country_code="PK",
                 location_name="Islamabad",
                 entities=frozenset(),
-                embedding=(0.95, 0.31, 0.0, 0.0),
             )
-            e_c = _anchor(
-                event_id=c_id,
-                entities=frozenset(),
-                embedding=(0.85, 0.52, 0.0, 0.0),
-            )
-            e_d = _anchor(
-                event_id=d_id,
-                entities=frozenset(),
-                embedding=(0.75, 0.66, 0.0, 0.0),
-            )
+            e_c = _anchor(event_id=c_id, entities=frozenset())
+            e_d = _anchor(event_id=d_id, entities=frozenset())
 
             ai = _ai_mock(
                 RelationshipBatchResponse(
@@ -452,27 +430,32 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
-                ) as service_cls,
+                    "hermes_worker.jobs.stages.events.relationship.relationships"
+                ) as rel_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                service = service_cls.return_value
-                service.recent_anchor_events = AsyncMock(
+                rel_mod.recent_anchor_events = AsyncMock(
                     return_value=[e_a, e_b, e_c, e_d]
                 )
-                service.neighbor_candidates = AsyncMock(
-                    side_effect=lambda anchor, **_kwargs: (
-                        [e_b, e_c, e_d] if anchor.id == e_a.id else []
+                rel_mod.batch_neighbor_candidates = AsyncMock(
+                    return_value=(
+                        [
+                            (e_a.id, e_b.id, 0.95),
+                            (e_a.id, e_c.id, 0.85),
+                            (e_a.id, e_d.id, 0.75),
+                        ],
+                        {},
                     )
                 )
-                service.existing_pair_hashes = AsyncMock(return_value={})
-                service.upsert_relationship = AsyncMock()
+                rel_mod.pair_cosine_similarities = AsyncMock(return_value={})
+                rel_mod.existing_pair_hashes = AsyncMock(return_value={})
+                rel_mod.upsert_relationship = AsyncMock()
 
                 cache = cache_cls.return_value
-                cache.get = AsyncMock(return_value=None)
-                cache.save = AsyncMock()
+                cache.get_many = AsyncMock(return_value={})
+                cache.save_many = AsyncMock()
 
                 stats = await RelationshipStage().run(ctx)
 
@@ -480,13 +463,15 @@ class TestRelationshipStageRun:
             assert stats.counters["rejected_same_incident"] == 1
             assert stats.counters["rejected_unrelated"] == 1
 
-            upsert_kwargs = service.upsert_relationship.await_args.kwargs
+            upsert_kwargs = rel_mod.upsert_relationship.await_args.kwargs
             assert upsert_kwargs["source_event_id"] == b_id
             assert upsert_kwargs["target_event_id"] == a_id
             assert upsert_kwargs["relationship_type"] == EventRelationshipType.REACTION
             assert upsert_kwargs["confidence"] == 0.91
 
-            saved_decisions = [call.kwargs["decision"] for call in cache.save.await_args_list]
+            saved_decisions = [
+                entry["decision"] for entry in cache.save_many.await_args.args[0]
+            ]
             assert saved_decisions == [
                 ClusterDecisionKind.SAME,
                 ClusterDecisionKind.DIFFERENT,
@@ -497,24 +482,26 @@ class TestRelationshipStageRun:
 
     def test_stops_cleanly_when_budget_is_exhausted(self) -> None:
         async def _test() -> None:
-            e_a = _anchor(event_id=uuid.uuid4(), embedding=(1.0, 0.0, 0.0, 0.0))
-            e_b = _anchor(event_id=uuid.uuid4(), embedding=(0.9, 0.435, 0.0, 0.0))
+            e_a = _anchor(event_id=uuid.uuid4())
+            e_b = _anchor(event_id=uuid.uuid4())
             ai = _ai_mock()
             ctx, _session = _context(_settings(), budget=0, ai=ai)
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
-                ) as service_cls,
+                    "hermes_worker.jobs.stages.events.relationship.relationships"
+                ) as rel_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                service = service_cls.return_value
-                service.recent_anchor_events = AsyncMock(return_value=[e_a, e_b])
-                service.neighbor_candidates = AsyncMock(return_value=[e_b])
-                service.existing_pair_hashes = AsyncMock(return_value={})
-                cache_cls.return_value.get = AsyncMock(return_value=None)
+                rel_mod.recent_anchor_events = AsyncMock(return_value=[e_a, e_b])
+                rel_mod.batch_neighbor_candidates = AsyncMock(
+                    return_value=([(e_a.id, e_b.id, 0.90)], {})
+                )
+                rel_mod.pair_cosine_similarities = AsyncMock(return_value={})
+                rel_mod.existing_pair_hashes = AsyncMock(return_value={})
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
 
                 stats = await RelationshipStage().run(ctx)
 
@@ -532,26 +519,10 @@ class TestRelationshipStageRun:
             c_id = uuid.UUID("00000000-0000-0000-0000-000000000013")
             d_id = uuid.UUID("00000000-0000-0000-0000-000000000014")
 
-            e_a = _anchor(
-                event_id=a_id,
-                entities=frozenset(),
-                embedding=(1.0, 0.0, 0.0, 0.0),
-            )
-            e_b = _anchor(
-                event_id=b_id,
-                entities=frozenset(),
-                embedding=(0.95, 0.31, 0.0, 0.0),
-            )
-            e_c = _anchor(
-                event_id=c_id,
-                entities=frozenset(),
-                embedding=(0.0, 0.0, 1.0, 0.0),
-            )
-            e_d = _anchor(
-                event_id=d_id,
-                entities=frozenset(),
-                embedding=(0.0, 0.0, 0.90, 0.43),
-            )
+            e_a = _anchor(event_id=a_id, entities=frozenset())
+            e_b = _anchor(event_id=b_id, entities=frozenset())
+            e_c = _anchor(event_id=c_id, entities=frozenset())
+            e_d = _anchor(event_id=d_id, entities=frozenset())
 
             def _live_event(
                 event_id: uuid.UUID,
@@ -612,47 +583,44 @@ class TestRelationshipStageRun:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.EventRelationshipService"
-                ) as service_cls,
+                    "hermes_worker.jobs.stages.events.relationship.relationships"
+                ) as rel_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.EventMergeService"
-                ) as merge_cls,
+                    "hermes_worker.jobs.stages.events.relationship.merge"
+                ) as merge_mod,
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.EventScoringService"
-                ) as scoring_cls,
+                    "hermes_worker.jobs.stages.events.relationship.scoring"
+                ) as scoring_mod,
             ):
-                service = service_cls.return_value
-                service.recent_anchor_events = AsyncMock(
+                rel_mod.recent_anchor_events = AsyncMock(
                     return_value=[e_a, e_b, e_c, e_d]
                 )
-                service.neighbor_candidates = AsyncMock(
-                    side_effect=lambda anchor, **_kwargs: (
-                        [e_b]
-                        if anchor.id == a_id
-                        else ([e_d] if anchor.id == c_id else [])
-                    )
+                rel_mod.batch_neighbor_candidates = AsyncMock(
+                    return_value=([(a_id, b_id, 0.95), (c_id, d_id, 0.90)], {})
                 )
-                service.existing_pair_hashes = AsyncMock(return_value={})
-                service.upsert_relationship = AsyncMock()
-                cache_cls.return_value.get = AsyncMock(return_value=None)
-                cache_cls.return_value.save = AsyncMock()
-                merge_cls.return_value.merge = AsyncMock(return_value=True)
-                scoring_cls.return_value.rescore = AsyncMock()
+                rel_mod.pair_cosine_similarities = AsyncMock(return_value={})
+                rel_mod.existing_pair_hashes = AsyncMock(return_value={})
+                rel_mod.upsert_relationship = AsyncMock()
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
+                merge_mod.merge = AsyncMock(return_value=True)
+                scoring_mod.rescore = AsyncMock()
 
                 stats = await RelationshipStage().run(ctx)
 
             assert stats.counters["merged_same_incident"] == 1
             assert stats.counters["rejected_same_incident"] == 1
-            merge_cls.return_value.merge.assert_awaited_once_with(
+            merge_mod.merge.assert_awaited_once_with(
+                session,
                 survivor_id=a_id,
                 loser_id=b_id,
                 reason="rel:same_incident",
-                now=merge_cls.return_value.merge.await_args.kwargs["now"],
+                now=merge_mod.merge.await_args.kwargs["now"],
             )
-            scoring_cls.return_value.rescore.assert_awaited_once()
-            service.upsert_relationship.assert_not_awaited()
+            scoring_mod.rescore.assert_awaited_once()
+            rel_mod.upsert_relationship.assert_not_awaited()
 
         asyncio.run(_test())

@@ -2,19 +2,16 @@ import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-
 from hermes_ai.utils.sanitization import strip_html_text
-
 from hermes_db.enums import SourceType
+from hermes_db.queries.articles import ArticleLedgerRow
+from hermes_db.queries.articles import article as article_queries
 from hermes_db.services import (
-    ArticleLedgerRow,
-    ArticleService,
     DueSource,
     SourceService,
     sync_sources_from_config,
 )
 from hermes_db.utils.datetime import ensure_utc
-
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
@@ -256,7 +253,7 @@ class IngestStage:
         if rows:
             try:
                 async with ctx.session_factory() as session:
-                    inserted = await ArticleService(session).insert_ledger_rows(rows)
+                    inserted = await article_queries.insert_ledger_rows(session, rows)
                     await session.commit()
             except Exception as exc:
                 message = f"{type(exc).__name__}: {exc}"

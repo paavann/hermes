@@ -265,7 +265,6 @@ export function CapabilitiesSection(): React.JSX.Element {
 
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4 md:mt-0">
                   <div className="flex items-center gap-2.5 text-[10px] uppercase tracking-[0.2em] text-bone/70">
-                    <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
                     <span>{card.tag}</span>
                   </div>
                   <div className="flex items-center gap-3 text-[9px] uppercase tracking-[0.18em] text-slate-muted/40">
@@ -307,10 +306,6 @@ export function CapabilitiesSection(): React.JSX.Element {
                               <span className="tabular-nums text-[9px] text-slate-muted/35">
                                 {String(signalIdx + 1).padStart(2, '0')}
                               </span>
-                              <span
-                                className="h-1 w-1 bg-neon-blue/70"
-                                aria-hidden="true"
-                              />
                               <span>{signal}</span>
                             </div>
                           ))}
@@ -331,11 +326,7 @@ export function CapabilitiesSection(): React.JSX.Element {
                 </div>
 
                 <div className="flex flex-col items-start justify-between gap-3 border-t border-border-subtle pt-5 text-[9px] uppercase tracking-[0.16em] text-slate-muted/45 sm:flex-row sm:items-center">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="h-1.5 w-1.5 animate-pulse bg-neon-blue"
-                      aria-hidden="true"
-                    />
+                  <div>
                     <span>{card.telemetry}</span>
                   </div>
                   <span className="tabular-nums text-slate-muted/30">

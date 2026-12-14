@@ -35,6 +35,7 @@ const mapbox = vi.hoisted(() => {
   interface FakeMapInstance {
     options: Record<string, unknown>;
     handlers: Map<string, FakeHandler[]>;
+    sourceData: Map<string, unknown>;
     setData: ReturnType<typeof vi.fn>;
     on: ReturnType<typeof vi.fn>;
     once: ReturnType<typeof vi.fn>;
@@ -49,6 +50,7 @@ const mapbox = vi.hoisted(() => {
     removeLayer: ReturnType<typeof vi.fn>;
     setLayoutProperty: ReturnType<typeof vi.fn>;
     setPaintProperty: ReturnType<typeof vi.fn>;
+    setFilter: ReturnType<typeof vi.fn>;
     isStyleLoaded: ReturnType<typeof vi.fn>;
     queryRenderedFeatures: ReturnType<typeof vi.fn>;
     project: ReturnType<typeof vi.fn>;
@@ -66,6 +68,7 @@ const mapbox = vi.hoisted(() => {
       const handlers = new Map<string, FakeHandler[]>();
       const sources = new Set<string>();
       const layers = new Set<string>();
+      const sourceData = new Map<string, unknown>();
       const setData = vi.fn();
 
       const register = (event: string, args: unknown[]): void => {
@@ -80,9 +83,12 @@ const mapbox = vi.hoisted(() => {
       const instance: FakeMapInstance = {
         options,
         handlers,
+        sourceData,
         setData,
         on: vi.fn((event: string, ...args: unknown[]) => register(event, args)),
-        once: vi.fn((event: string, ...args: unknown[]) => register(event, args)),
+        once: vi.fn((event: string, ...args: unknown[]) =>
+          register(event, args),
+        ),
         off: vi.fn(),
         getCanvas: vi.fn(() => ({ style: { cursor: '' } })),
         getBounds: vi.fn(() => ({
@@ -91,7 +97,13 @@ const mapbox = vi.hoisted(() => {
         })),
         getSource: vi.fn((id: string) =>
           sources.has(id)
-            ? { setData, getClusterExpansionZoom: vi.fn() }
+            ? {
+                setData: vi.fn((data: unknown) => {
+                  sourceData.set(id, data);
+                  setData(data);
+                }),
+                getClusterExpansionZoom: vi.fn(),
+              }
             : undefined,
         ),
         addSource: vi.fn((id: string, _spec?: unknown) => {
@@ -109,6 +121,7 @@ const mapbox = vi.hoisted(() => {
         }),
         setLayoutProperty: vi.fn(),
         setPaintProperty: vi.fn(),
+        setFilter: vi.fn(),
         isStyleLoaded: vi.fn(() => true),
         queryRenderedFeatures: vi.fn(() => []),
         project: vi.fn(() => ({ x: 0, y: 0 })),
@@ -253,6 +266,11 @@ describe('MapView', () => {
       citedEvents: [],
       focusRequest: null,
       showRelationships: true,
+      showArcs: false,
+      showDensity: false,
+      showAllEdges: false,
+      enabledRelationshipTypes: ['CAUSED', 'FOLLOW_UP', 'REACTION', 'RELATED'],
+      hoveredRelationshipType: null,
     });
   });
 
@@ -306,6 +324,10 @@ describe('MapView', () => {
       }),
     );
     expect(instance.addSource).toHaveBeenCalledWith(
+      'density-source',
+      expect.objectContaining({ type: 'geojson' }),
+    );
+    expect(instance.addSource).toHaveBeenCalledWith(
       'cited-events-source',
       expect.objectContaining({ type: 'geojson' }),
     );
@@ -322,19 +344,23 @@ describe('MapView', () => {
       expect.objectContaining({ type: 'geojson' }),
     );
     expect(instance.addSource).toHaveBeenCalledWith(
+      'relationship-active-edges-source',
+      expect.objectContaining({ type: 'geojson' }),
+    );
+    expect(instance.addSource).toHaveBeenCalledWith(
       'relationship-partners-source',
       expect.objectContaining({ type: 'geojson' }),
     );
     expect(instance.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'hermes-relationship-arcs-glow',
+        id: 'hermes-relationship-arcs',
         source: 'relationship-edges-source',
       }),
     );
     expect(instance.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'hermes-relationship-arcs',
-        source: 'relationship-edges-source',
+        id: 'hermes-relationship-arcs-active',
+        source: 'relationship-active-edges-source',
       }),
     );
     expect(instance.addLayer).toHaveBeenCalledWith(
@@ -350,13 +376,38 @@ describe('MapView', () => {
       }),
     );
     expect(instance.addLayer).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'hermes-clusters', source: 'events-source' }),
+      expect.objectContaining({
+        id: 'hermes-clusters',
+        source: 'events-source',
+      }),
     );
     expect(instance.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'hermes-unclustered-point',
         source: 'events-source',
       }),
+    );
+    expect(instance.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'hermes-story-pin-count',
+        source: 'events-source',
+      }),
+    );
+    expect(instance.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'hermes-density-conflict',
+        type: 'heatmap',
+        source: 'density-source',
+      }),
+      'hermes-relationship-arcs',
+    );
+    expect(instance.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'hermes-density-health',
+        type: 'heatmap',
+        source: 'density-source',
+      }),
+      'hermes-relationship-arcs',
     );
     expect(instance.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'hermes-cited-points' }),
@@ -368,17 +419,60 @@ describe('MapView', () => {
       }),
     );
 
-    const eventsCall = instance.addSource.mock.calls.find(
-      ([id]) => id === 'events-source',
+    const syncedEvents = instance.sourceData.get(
+      'events-source',
+    ) as FeatureCollection;
+    expect(syncedEvents.features).toHaveLength(3);
+    expect(syncedEvents.features[0].properties?.id).toBe('event-b');
+    expect(syncedEvents.features[0].properties?.rank).toBe(1);
+    expect(syncedEvents.features[0].properties?.story_count).toBe(1);
+    expect(syncedEvents.features[1].properties?.id).toBe('event-c');
+    expect(syncedEvents.features[2].properties?.id).toBe('event-a');
+
+    const densityPoints = instance.sourceData.get(
+      'density-source',
+    ) as FeatureCollection;
+    expect(densityPoints.features).toHaveLength(3);
+    expect(densityPoints.features[0].properties?.category).toBe('CONFLICT');
+  });
+
+  it('collapses same-story events within 50 km into one source feature', () => {
+    const events: MapEventResponse[] = [
+      {
+        ...EVENTS[0],
+        id: 'story-a',
+        thread_id: 'thread-1',
+        latitude: 40.7128,
+        longitude: -74.006,
+        importance_score: 60,
+      },
+      {
+        ...EVENTS[1],
+        id: 'story-b',
+        thread_id: 'thread-1',
+        latitude: 40.73,
+        longitude: -73.98,
+        importance_score: 80,
+      },
+    ];
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(events),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
+
+    renderMapView();
+    emit('load');
+
+    const instance = mapbox.instances[0];
+    const syncedEvents = instance.sourceData.get(
+      'events-source',
+    ) as FeatureCollection;
+    expect(syncedEvents.features).toHaveLength(1);
+    expect(syncedEvents.features[0].properties?.id).toBe('story-b');
+    expect(syncedEvents.features[0].properties?.story_count).toBe(2);
+    expect(syncedEvents.features[0].properties?.story_event_ids).toBe(
+      'story-b,story-a',
     );
-    const spec = eventsCall?.[1] as
-      | { data: FeatureCollection }
-      | undefined;
-    expect(spec?.data.features).toHaveLength(3);
-    expect(spec?.data.features[0].properties?.id).toBe('event-b');
-    expect(spec?.data.features[0].properties?.rank).toBe(1);
-    expect(spec?.data.features[1].properties?.id).toBe('event-c');
-    expect(spec?.data.features[2].properties?.id).toBe('event-a');
   });
 
   it('shows the sync loader while fetching and swaps to the timeline panel', () => {
@@ -411,12 +505,12 @@ describe('MapView', () => {
       'none',
     );
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(
-      'hermes-relationship-arcs-glow',
+      'hermes-relationship-arcs',
       'visibility',
       'none',
     );
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(
-      'hermes-relationship-arcs',
+      'hermes-relationship-arcs-active',
       'visibility',
       'none',
     );
@@ -435,9 +529,51 @@ describe('MapView', () => {
       'visibility',
       'none',
     );
+    expect(instance.setLayoutProperty).toHaveBeenCalledWith(
+      'hermes-density-conflict',
+      'visibility',
+      'none',
+    );
   });
 
-  it('highlights ego-network arcs while preserving persistent type colors and dims unrelated arcs', () => {
+  it('toggles category density layers independently of event pins', () => {
+    renderMapView();
+    emit('load');
+    const instance = mapbox.instances[0];
+    instance.setLayoutProperty.mockClear();
+
+    act(() => {
+      useMapStore.getState().toggleDensity();
+    });
+
+    expect(instance.setLayoutProperty).toHaveBeenCalledWith(
+      'hermes-density-conflict',
+      'visibility',
+      'visible',
+    );
+    expect(instance.setLayoutProperty).toHaveBeenCalledWith(
+      'hermes-density-health',
+      'visibility',
+      'visible',
+    );
+    expect(instance.setLayoutProperty).not.toHaveBeenCalledWith(
+      'hermes-unclustered-point',
+      'visibility',
+      'none',
+    );
+
+    act(() => {
+      useMapStore.getState().toggleDensity();
+    });
+
+    expect(instance.setLayoutProperty).toHaveBeenCalledWith(
+      'hermes-density-conflict',
+      'visibility',
+      'none',
+    );
+  });
+
+  it('routes ego-network arcs into the active source while keeping static arcs persistent', () => {
     useMapSnapshotMock.mockReturnValue({
       data: makeSnapshot(EVENTS, [
         {
@@ -485,51 +621,223 @@ describe('MapView', () => {
       '#b388ff',
     ]);
 
-    expect(instance.setPaintProperty).toHaveBeenCalledWith(
-      'hermes-relationship-arcs',
-      'line-opacity',
-      ['case', ['==', ['get', 'is_active'], true], 1.0, 0.72],
-    );
+    const activeBefore = instance.sourceData.get(
+      'relationship-active-edges-source',
+    ) as FeatureCollection;
+    expect(activeBefore.features).toHaveLength(0);
 
     act(() => {
-      useMapStore.getState().setSelectedEventId('event-a', [20.654321, 10.123456]);
+      useMapStore
+        .getState()
+        .setSelectedEventId('event-a', [20.654321, 10.123456]);
     });
 
-    expect(instance.setPaintProperty).toHaveBeenCalledWith(
-      'hermes-relationship-arcs',
-      'line-opacity',
-      ['case', ['==', ['get', 'is_active'], true], 1.0, 0.14],
-    );
+    const activeAfter = instance.sourceData.get(
+      'relationship-active-edges-source',
+    ) as FeatureCollection;
+    expect(activeAfter.features.length).toBeGreaterThan(0);
+    expect(activeAfter.features[0].properties?.id).toBe('edge-1');
+
+    const staticArcs = instance.sourceData.get(
+      'relationship-edges-source',
+    ) as FeatureCollection;
+    expect(staticArcs.features.length).toBeGreaterThan(0);
   });
 
-  it('hides relationship and actor layers when showRelationships toggles off', () => {
+  it('applies enabled and hovered relationship-type filters to both arc layers', () => {
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(EVENTS, [
+        {
+          id: 'edge-1',
+          source_event_id: 'event-a',
+          target_event_id: 'event-b',
+          source_headline: 'A',
+          source_category: 'CONFLICT',
+          source_category_color: '#ffb454',
+          source_location_name: 'Loc A',
+          source_latitude: 10.123456,
+          source_longitude: 20.654321,
+          target_headline: 'B',
+          target_category: 'CONFLICT',
+          target_category_color: '#ffb454',
+          target_location_name: 'Loc B',
+          target_latitude: 11,
+          target_longitude: 21,
+          relationship_type: 'REACTION',
+          confidence: 0.9,
+          rationale: 'Reaction link',
+        },
+      ]),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
+
     renderMapView();
     emit('load');
+
+    const instance = mapbox.instances[0];
+    instance.setFilter.mockClear();
+
+    act(() => {
+      useMapStore.getState().toggleRelationshipType('REACTION');
+    });
+
+    const layerFilters = new Map<string, unknown>(
+      instance.setFilter.mock.calls.map(([layer, filter]) => [
+        layer as string,
+        filter,
+      ]),
+    );
+    for (const layer of [
+      'hermes-relationship-arcs',
+      'hermes-relationship-arcs-active',
+    ]) {
+      const serialized = JSON.stringify(layerFilters.get(layer));
+      expect(serialized).not.toContain('REACTION');
+      expect(serialized).toContain('CAUSED');
+    }
+
+    instance.setFilter.mockClear();
+    act(() => {
+      useMapStore.getState().setHoveredRelationshipType('FOLLOW_UP');
+    });
+
+    const hoveredFilter = JSON.stringify(
+      instance.setFilter.mock.calls.at(-1)?.[1],
+    );
+    expect(hoveredFilter).toContain('FOLLOW_UP');
+    expect(hoveredFilter).not.toContain('CAUSED');
+  });
+
+  it('swaps country corridors for individual arcs when zoom crosses the LOD threshold', () => {
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(EVENTS, [
+        {
+          id: 'edge-1',
+          source_event_id: 'event-a',
+          target_event_id: 'event-b',
+          source_headline: 'A',
+          source_category: 'CONFLICT',
+          source_category_color: '#ffb454',
+          source_location_name: 'Loc A',
+          source_country_code: 'US',
+          source_latitude: 10.123456,
+          source_longitude: 20.654321,
+          target_headline: 'B',
+          target_category: 'CONFLICT',
+          target_category_color: '#ffb454',
+          target_location_name: 'Loc B',
+          target_country_code: 'GB',
+          target_latitude: 11,
+          target_longitude: 21,
+          relationship_type: 'CAUSED',
+          confidence: 0.9,
+          rationale: 'Causal link',
+        },
+      ]),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
+
+    renderMapView();
+    emit('load');
+
+    const instance = mapbox.instances[0];
+    const corridors = instance.sourceData.get(
+      'relationship-edges-source',
+    ) as FeatureCollection;
+    expect(corridors.features).toHaveLength(1);
+    expect(corridors.features[0].properties?.is_corridor).toBe(true);
+    expect(corridors.features[0].properties?.edge_count).toBe(1);
+
+    instance.getZoom.mockReturnValue(6);
+    emit('moveend');
+
+    const individual = instance.sourceData.get(
+      'relationship-edges-source',
+    ) as FeatureCollection;
+    expect(individual.features.length).toBeGreaterThan(0);
+    expect(individual.features[0].properties?.is_corridor).toBe(false);
+  });
+
+  it('draws every individual edge below the corridor threshold when the override is on', () => {
+    useMapSnapshotMock.mockReturnValue({
+      data: makeSnapshot(EVENTS, [
+        {
+          id: 'edge-1',
+          source_event_id: 'event-a',
+          target_event_id: 'event-b',
+          source_headline: 'A',
+          source_category: 'CONFLICT',
+          source_category_color: '#ffb454',
+          source_location_name: 'Loc A',
+          source_country_code: 'US',
+          source_latitude: 10.123456,
+          source_longitude: 20.654321,
+          target_headline: 'B',
+          target_category: 'CONFLICT',
+          target_category_color: '#ffb454',
+          target_location_name: 'Loc B',
+          target_country_code: 'GB',
+          target_latitude: 11,
+          target_longitude: 21,
+          relationship_type: 'CAUSED',
+          confidence: 0.9,
+          rationale: 'Causal link',
+        },
+      ]),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMapSnapshot>);
+
+    renderMapView();
+    emit('load');
+
+    const instance = mapbox.instances[0];
+    act(() => {
+      useMapStore.getState().toggleAllEdges();
+    });
+
+    const individual = instance.sourceData.get(
+      'relationship-edges-source',
+    ) as FeatureCollection;
+    expect(individual.features.length).toBeGreaterThan(0);
+    expect(individual.features[0].properties?.is_corridor).toBe(false);
+  });
+
+  it('keeps arcs visible when connections are toggled off', () => {
+    renderMapView();
+    emit('load');
+
+    const instance = mapbox.instances[0];
+
+    act(() => {
+      useMapStore.getState().toggleArcs();
+    });
+
+    expect(instance.setLayoutProperty).toHaveBeenCalledWith(
+      'hermes-actor-vectors',
+      'visibility',
+      'visible',
+    );
+
+    instance.setLayoutProperty.mockClear();
 
     act(() => {
       useMapStore.getState().toggleRelationships();
     });
 
-    const instance = mapbox.instances[0];
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(
-      'hermes-relationship-arcs-glow',
+      'hermes-relationship-arcs',
       'visibility',
       'none',
     );
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(
-      'hermes-relationship-arcs',
+      'hermes-relationship-arcs-active',
       'visibility',
       'none',
     );
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(
       'hermes-actor-vectors',
       'visibility',
-      'none',
-    );
-    expect(instance.setLayoutProperty).toHaveBeenCalledWith(
-      'hermes-actor-anchors',
-      'visibility',
-      'none',
+      'visible',
     );
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(
       'hermes-relationship-partners',

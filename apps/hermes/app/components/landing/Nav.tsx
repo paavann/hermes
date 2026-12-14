@@ -114,12 +114,8 @@ export function Nav({ activeSection: controlledActiveSection }: NavProps): React
           <Link
             to="/"
             aria-label="Hermes Home"
-            className="group flex items-center gap-2.5 text-ivory transition-colors hover:text-white focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-4"
+            className="group flex items-center gap-2.5 text-ivory transition-colors hover:text-neon-blue focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-4"
           >
-            <span
-              className="h-1.5 w-1.5 bg-neon-blue transition-transform duration-150 group-hover:scale-125"
-              aria-hidden="true"
-            />
             <span className="font-display text-[15px] font-semibold tracking-[0.2em]">
               HERMES
             </span>
@@ -175,15 +171,6 @@ export function Nav({ activeSection: controlledActiveSection }: NavProps): React
                     {String(idx + 1).padStart(2, '0')}
                   </span>
                   <span>{item.label}</span>
-                  <span
-                    className={cn(
-                      'h-1 w-1 transition-colors',
-                      isActive
-                        ? 'bg-neon-blue'
-                        : 'bg-transparent group-hover:bg-signal-amber/70',
-                    )}
-                    aria-hidden="true"
-                  />
                 </a>
               );
             })}
@@ -219,9 +206,6 @@ export function Nav({ activeSection: controlledActiveSection }: NavProps): React
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
             >
-              <span className="text-neon-blue text-[8px]" aria-hidden="true">
-                {mobileMenuOpen ? '■' : '/'}
-              </span>
               <span>{mobileMenuOpen ? 'CLOSE' : 'MENU'}</span>
             </button>
           </div>
@@ -258,13 +242,6 @@ export function Nav({ activeSection: controlledActiveSection }: NavProps): React
                   {String(idx + 1).padStart(2, '0')}
                 </span>
                 <span>{item.label}</span>
-                <span
-                  className={cn(
-                    'ml-auto h-1 w-1',
-                    isActive ? 'bg-neon-blue' : 'bg-transparent',
-                  )}
-                  aria-hidden="true"
-                />
               </a>
             );
           })}

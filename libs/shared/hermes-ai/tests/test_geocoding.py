@@ -14,6 +14,7 @@ from hermes_ai.services.geocoding import (
     GeocodingResult,
     GeocodingService,
     NominatimResilienceManager,
+    _cache_key,
     clean_location_name,
 )
 
@@ -66,10 +67,21 @@ def test_clean_location_name() -> None:
     assert clean_location_name("") is None
 
 
+def test_clean_location_name_preserves_admin_region() -> None:
+    assert clean_location_name("Springfield, IL") == "Springfield, IL"
+    assert clean_location_name("Paris, FR") == "Paris, FR"
+
+
+def test_cache_key_disambiguates_country_and_region() -> None:
+    assert _cache_key("Springfield, IL", "US") != _cache_key("Springfield, IL", None)
+    assert _cache_key("Paris", "FR") != _cache_key("Paris", "US")
+    assert _cache_key("  Paris ,  FR ", "fr") == _cache_key("paris, fr", "FR")
+
+
 def test_geocoding_service_cache_hit() -> None:
     async def _run() -> None:
         cache = DummyCache()
-        cache.store["rome, italy|"] = DummyCacheEntry(
+        cache.store[_cache_key("Rome, Italy", None)] = DummyCacheEntry(
             41.9028, 12.4964, "Rome, Italy"
         )
         service = GeocodingService(cache_service=cache)
@@ -87,7 +99,7 @@ def test_geocoding_service_cache_hit() -> None:
 def test_geocoding_service_negative_cache_hit() -> None:
     async def _run() -> None:
         cache = DummyCache()
-        cache.store["nowhere|"] = DummyCacheEntry(None, None, None)
+        cache.store[_cache_key("Nowhere", None)] = DummyCacheEntry(None, None, None)
         service = GeocodingService(cache_service=cache)
 
         with patch.object(service, "_call_nominatim") as mock_call:
@@ -112,7 +124,7 @@ def test_geocoding_service_fetches_and_persists() -> None:
             assert res == expected
             assert len(cache.save_calls) == 1
             assert cache.save_calls[0] == (
-                "tokyo, japan|",
+                _cache_key("Tokyo, Japan", None),
                 35.6762,
                 139.6503,
                 "Tokyo, Japan",
@@ -133,7 +145,12 @@ def test_geocoding_service_negative_cache_on_not_found() -> None:
             res = await service.geocode("Fantasy Land 9999")
             assert res is None
             assert len(cache.save_calls) == 1
-            assert cache.save_calls[0] == ("fantasy land 9999|", None, None, None)
+            assert cache.save_calls[0] == (
+                _cache_key("Fantasy Land 9999", None),
+                None,
+                None,
+                None,
+            )
 
     asyncio.run(_run())
 
@@ -161,9 +178,7 @@ def test_geocoding_service_deduplicates_in_flight() -> None:
         service = GeocodingService(cache_service=cache)
         expected = GeocodingResult(40.7128, -74.006, "New York, USA")
 
-        async def _delayed_call(
-            name: str, country_code: str | None
-        ) -> GeocodingResult:
+        async def _delayed_call(name: str, country_code: str | None) -> GeocodingResult:
             await asyncio.sleep(0.05)
             return expected
 
@@ -289,4 +304,7 @@ def test_clean_location_name_rejects_generic_placeholders() -> None:
     assert clean_location_name("place") is None
     assert clean_location_name("Place, Japan") is None
     assert clean_location_name("location") is None
-    assert clean_location_name("Place de la Concorde, Paris") == "Place de la Concorde, Paris"
+    assert (
+        clean_location_name("Place de la Concorde, Paris")
+        == "Place de la Concorde, Paris"
+    )

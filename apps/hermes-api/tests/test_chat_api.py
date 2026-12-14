@@ -111,7 +111,8 @@ def test_chat_route_streams_events_in_order() -> None:
         'event: status\ndata: {"type":"status","stage":"accepted"}\n\n',
         'event: token\ndata: {"type":"token","text":"Hello"}\n\n',
         'event: sources\ndata: {"type":"sources","sources":[]}\n\n',
-        'event: done\ndata: {"type":"done","provenance":{"events":0},'
+        'event: done\ndata: {"type":"done","scope":{"type":"global"},'
+        '"provenance":{"events":0},'
         '"coverage":{"level":"empty"},"usage":null,"web_used":false,'
         '"degraded":[]}\n\n',
     )

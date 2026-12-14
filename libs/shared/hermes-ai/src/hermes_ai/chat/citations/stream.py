@@ -9,6 +9,14 @@ from hermes_ai.chat.citations.types import CitationValidation
 
 
 MARKER_TOKEN_RE = re.compile(r"(?:BG|[EATW]\d+)", re.IGNORECASE | re.ASCII)
+# Bare IDs echo the evidence tags (<W1>), so models often omit the brackets.
+# Only registered IDs are wrapped, and code spans are left untouched.
+BARE_MARKER_RE = re.compile(
+    r"(\[(?:BG|[EATW]\d+)(?:\s*,\s*(?:BG|[EATW]\d+))*\])"
+    r"|(?<![\w\[/=&?])(BG|[EATW]\d+)(?![\w\]/=&?])",
+    re.IGNORECASE | re.ASCII,
+)
+CODE_SPAN_RE = re.compile(r"```[\s\S]*?(?:```|$)|`[^`\n]*`")
 # Buffer long enough for split multi-token groups like "[E1, A2, T12, W3]"
 # without stalling unclosed prose brackets indefinitely.
 MAX_MARKER_HOLD_CHARS = 17
@@ -91,10 +99,39 @@ class CitationStreamFilter:
         return "".join(rendered)
 
 
+def _wrap_bare_segment(segment: str, registry: CitationRegistry) -> str:
+    def replace(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            return match.group(1)
+        token = (match.group(2) or "").upper()
+        if token == "BG" or registry.resolve(token) is None:
+            return match.group(0)
+        return f"[{token}]"
+
+    return BARE_MARKER_RE.sub(replace, segment)
+
+
+def normalize_bare_markers(text: str, registry: CitationRegistry) -> str:
+    """Wrap registered bare evidence IDs in brackets, outside code spans.
+
+    Models frequently echo evidence tags as ``W1`` instead of ``[W1]``, which
+    would otherwise leave the answer uncited and the source list empty.
+    """
+    pieces: list[str] = []
+    cursor = 0
+    for match in CODE_SPAN_RE.finditer(text):
+        pieces.append(_wrap_bare_segment(text[cursor : match.start()], registry))
+        pieces.append(match.group(0))
+        cursor = match.end()
+    pieces.append(_wrap_bare_segment(text[cursor:], registry))
+    return "".join(pieces)
+
+
 def finalize_answer(text: str, registry: CitationRegistry) -> CitationValidation:
     """Validate a complete answer string and summarize citation coverage."""
     stream = CitationStreamFilter(registry)
-    cleaned = stream.feed(text) + stream.flush()
+    normalized = normalize_bare_markers(text, registry)
+    cleaned = stream.feed(normalized) + stream.flush()
     return CitationValidation(
         cleaned_text=cleaned,
         cited_markers=stream.cited_markers,
@@ -105,8 +142,10 @@ def finalize_answer(text: str, registry: CitationRegistry) -> CitationValidation
 
 
 __all__ = [
+    "BARE_MARKER_RE",
     "CitationStreamFilter",
     "MARKER_TOKEN_RE",
     "MAX_MARKER_HOLD_CHARS",
     "finalize_answer",
+    "normalize_bare_markers",
 ]

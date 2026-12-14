@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import UTC, datetime
-from hermes_db.services import EventScoringService
+from hermes_db.queries.events import scoring
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 
@@ -18,16 +18,15 @@ class ScoreStage:
 
         while True:
             async with ctx.session_factory() as session:
-                service = EventScoringService(session)
-                states = await service.active_states(
+                states = await scoring.active_states(
+                    session,
                     after_id=after_id,
                     limit=page_size,
                 )
-                for state in states:
-                    result = await service.rescore(state.id, now=now)
-                    if result is None:
-                        stats.add("missing")
-                        continue
+                if not states:
+                    break
+                results = await scoring.rescore_page(session, states, now=now)
+                for result in results:
                     stats.add("scored")
                     if result.capped:
                         stats.add("capped_single_source")

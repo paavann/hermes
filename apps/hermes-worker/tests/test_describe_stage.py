@@ -14,7 +14,7 @@ from hermes_ai import (
 from hermes_ai.models.describe import DescribeImpact
 from hermes_ai.models.labels import LabelLocation, LabelScope
 from hermes_db.enums import EventScope, ImpactLevel
-from hermes_db.services import MemberRecord
+from hermes_db.queries.events import MemberRecord
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.describe import (
@@ -52,9 +52,6 @@ def _member(
         source_slug="example",
         source_credibility=None,
         published_at=published_at,
-        embedding=None,
-        embedding_model=None,
-        input_quality=None,
         article_type=None,
         fact=fact,
         certainty=None,

@@ -19,6 +19,7 @@ class ArticleResponse(BaseModel):
     url: str
     published_at: datetime | None
     source_name: str | None = None
+    family_id: uuid.UUID | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -63,12 +64,14 @@ class MapRelationshipEdgeResponse(BaseModel):
     source_category: str
     source_category_color: str
     source_location_name: str | None
+    source_country_code: str | None = None
     source_latitude: float
     source_longitude: float
     target_headline: str
     target_category: str
     target_category_color: str
     target_location_name: str | None
+    target_country_code: str | None = None
     target_latitude: float
     target_longitude: float
     relationship_type: EventRelationshipType
@@ -116,6 +119,7 @@ class MapEventResponse(BaseModel):
     category: str
     category_color: str
     location_name: str | None
+    country_code: str | None = None
     latitude: float
     longitude: float
     importance_score: float

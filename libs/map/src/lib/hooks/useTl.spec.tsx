@@ -118,7 +118,9 @@ describe('useTl', () => {
       result.current.regenerate();
     });
 
-    await waitFor(() => expect(result.current.query.data?.status).toBe('READY'));
+    await waitFor(() =>
+      expect(result.current.query.data?.status).toBe('READY'),
+    );
     await waitFor(() => expect(result.current.isRegenerating).toBe(false));
 
     expect(postMock).toHaveBeenLastCalledWith(

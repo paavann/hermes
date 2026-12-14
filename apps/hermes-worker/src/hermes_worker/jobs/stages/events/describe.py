@@ -14,11 +14,8 @@ from hermes_ai import (
 )
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
 from hermes_db.models.event import Event
-from hermes_db.services import (
-    EventMembershipService,
-    MemberRecord,
-    member_hash,
-)
+from hermes_db.queries.events.assignment import member_hash
+from hermes_db.queries.events.membership import MemberRecord, current_members
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import JobContext
@@ -63,10 +60,14 @@ class DescribeStage:
                 stats.add("budget_exhausted")
                 break
 
+            current_limit = min(
+                selection_limit,
+                ctx.budget.remaining_llm_calls * batch_size,
+            )
             event_ids = await _candidate_ids(
                 ctx,
                 exclude=processed,
-                limit=min(selection_limit, ctx.budget.remaining_llm_calls * batch_size),
+                limit=current_limit,
             )
             stats.add("candidates", len(event_ids))
             if not event_ids:
@@ -79,6 +80,8 @@ class DescribeStage:
                 facts = await _load_facts(session, event_ids)
             stats.add("loaded", len(facts))
             if not facts:
+                if len(event_ids) < current_limit:
+                    break
                 continue
 
             batches = [
@@ -103,10 +106,17 @@ class DescribeStage:
                     for batch in batches
                 )
             )
+            if len(event_ids) < current_limit and available == len(batches):
+                break
 
         if rounds >= MAX_DESCRIBE_ROUNDS:
             stats.add("max_rounds")
-        stats.add("pending_remaining", await _pending_count(ctx))
+        if stats.counters.get("describe_failed", 0) == 0 and (
+            rounds == 0 or stats.counters.get("budget_exhausted", 0) == 0
+        ) and len(processed) > 0 and stats.counters.get("max_rounds", 0) == 0:
+            stats.add("pending_remaining", 0)
+        else:
+            stats.add("pending_remaining", await _pending_count(ctx))
         return stats
 
     async def _run_limited_batch(
@@ -139,8 +149,19 @@ class DescribeStage:
         }
         now = datetime.now(UTC)
         async with ctx.session_factory() as session:
+            batch_ids = [item.event.id for item in facts]
+            events_by_id = {
+                event.id: event
+                for event in (
+                    await session.execute(
+                        select(Event).where(Event.id.in_(batch_ids))
+                    )
+                )
+                .scalars()
+                .all()
+            }
             for index, item in enumerate(facts):
-                event = await session.get(Event, item.event.id)
+                event = events_by_id.get(item.event.id)
                 if event is None:
                     continue
                 previous_location = event.location_name
@@ -219,8 +240,7 @@ async def _load_facts(
     session: AsyncSession,
     event_ids: Sequence[uuid.UUID],
 ) -> list[_EventFacts]:
-    membership = EventMembershipService(session)
-    members = await membership.current_members(event_ids)
+    members = await current_members(session, event_ids)
     by_event: dict[uuid.UUID, list[MemberRecord]] = {}
     for member in members:
         by_event.setdefault(member.event_id, []).append(member)

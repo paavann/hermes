@@ -89,6 +89,7 @@ class ChatRequest(BaseModel):
 
 class ChatSource(BaseModel):
     kind: SourceKind
+    marker: str | None = None
     id: str
     event_id: uuid.UUID | None = None
     title: str
@@ -127,11 +128,13 @@ class ChatCoverage(BaseModel):
 
 
 class ChatDone(BaseModel):
+    scope: ChatScope
     provenance: ChatProvenance
     coverage: ChatCoverage
     usage: ChatUsage | None = None
     web_used: bool = False
     degraded: list[DegradedFlag] = Field(default_factory=list)
+    answer: str | None = None
 
 
 class ChatError(BaseModel):

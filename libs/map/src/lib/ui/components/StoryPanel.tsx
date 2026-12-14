@@ -63,8 +63,7 @@ export function StoryPanel({
       className="pointer-events-auto absolute bottom-7 right-0 top-12 z-30 flex w-[24rem] max-w-[100vw] flex-col border-l border-border-bright bg-obsidian font-mono"
     >
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-border-subtle bg-black px-3">
-        <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-neon-blue">
-          <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
+        <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-neon-blue">
           STORY THREAD
         </span>
         <button
@@ -164,7 +163,7 @@ export function StoryPanel({
                           event.longitude,
                         )
                       }
-                      className="flex w-full cursor-pointer items-start gap-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.02] focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
+                      className="flex w-full cursor-pointer items-start gap-2.5 py-2.5 text-left transition-colors hover:bg-graphite focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2"
                     >
                       <span
                         className="mt-1 h-1.5 w-1.5 shrink-0"

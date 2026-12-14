@@ -11,7 +11,7 @@ from hermes_db.enums import (
     SelectionTier,
     VerificationStatus,
 )
-from hermes_db.services.event_relationship import (
+from hermes_db.queries.events.relationships import (
     EventRelationshipView,
     MapRelationshipView,
 )
@@ -29,7 +29,7 @@ def test_get_events_with_scope_parameter():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_events", new_callable=AsyncMock
+            "hermes_api.api.v1.events.read.get_events", new_callable=AsyncMock
         ) as mock_get_events,
     ):
         mock_get_events.return_value = []
@@ -38,6 +38,7 @@ def test_get_events_with_scope_parameter():
             assert response.status_code == 200
             assert response.json() == []
             mock_get_events.assert_awaited_once_with(
+                mock_session,
                 status=EventStatus.ACTIVE,
                 scope=EventScope.GLOBAL,
                 limit=50,
@@ -101,11 +102,11 @@ def test_get_events_by_bbox_success():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_events_by_bbox",
+            "hermes_api.api.v1.events.read.get_events_by_bbox",
             new_callable=AsyncMock,
         ) as mock_bbox,
         patch(
-            "hermes_api.api.v1.events.EventService.relationship_counts",
+            "hermes_api.api.v1.events.read.relationship_counts",
             new_callable=AsyncMock,
         ) as mock_counts,
     ):
@@ -182,11 +183,11 @@ def test_get_event_detail_success():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_event_by_id",
+            "hermes_api.api.v1.events.read.get_event_by_id",
             new_callable=AsyncMock,
         ) as mock_get_detail,
         patch(
-            "hermes_api.api.v1.events.EventRelationshipService.relationships_for_event",
+            "hermes_api.api.v1.events.relationships.relationships_for_event",
             new_callable=AsyncMock,
         ) as mock_rels,
     ):
@@ -217,7 +218,7 @@ def test_get_event_detail_not_found():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_event_by_id",
+            "hermes_api.api.v1.events.read.get_event_by_id",
             new_callable=AsyncMock,
         ) as mock_get_detail,
     ):
@@ -277,12 +278,14 @@ def test_get_relationships_by_bbox_success():
         source_category="SCIENCE",
         source_category_color="#a855f7",
         source_location_name="China",
+        source_country_code="CN",
         source_latitude=34.79,
         source_longitude=103.71,
         target_headline="SUPARCO hosts watch party in Islamabad",
         target_category="TECHNOLOGY",
         target_category_color="#00f0ff",
         target_location_name="Islamabad, Pakistan",
+        target_country_code="PK",
         target_latitude=33.6946,
         target_longitude=73.0646,
         relationship_type=EventRelationshipType.REACTION,
@@ -294,11 +297,11 @@ def test_get_relationships_by_bbox_success():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_events_by_bbox",
+            "hermes_api.api.v1.events.read.get_events_by_bbox",
             new_callable=AsyncMock,
         ) as mock_bbox,
         patch(
-            "hermes_api.api.v1.events.EventRelationshipService.relationships_for_event_ids",
+            "hermes_api.api.v1.events.relationships.relationships_for_event_ids",
             new_callable=AsyncMock,
         ) as mock_edges,
     ):
@@ -315,7 +318,7 @@ def test_get_relationships_by_bbox_success():
             assert data[0]["source_event_id"] == str(source_id)
             assert data[0]["target_event_id"] == str(target_id)
             assert data[0]["relationship_type"] == "REACTION"
-            mock_edges.assert_awaited_once_with([source_id], limit=400)
+            mock_edges.assert_awaited_once_with(mock_session, [source_id], limit=400)
 
     app.dependency_overrides.clear()
 
@@ -328,7 +331,7 @@ def test_get_relationships_by_bbox_empty_viewport():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_events_by_bbox",
+            "hermes_api.api.v1.events.read.get_events_by_bbox",
             new_callable=AsyncMock,
         ) as mock_bbox,
     ):
@@ -367,12 +370,14 @@ def _mock_map_edge(
         source_category="CONFLICT",
         source_category_color="#ffb454",
         source_location_name="Source location",
+        source_country_code="CN",
         source_latitude=34.79,
         source_longitude=103.71,
         target_headline="Target headline",
         target_category="TECHNOLOGY",
         target_category_color="#00f0ff",
         target_location_name="Target location",
+        target_country_code="PK",
         target_latitude=33.6946,
         target_longitude=73.0646,
         relationship_type=EventRelationshipType.REACTION,
@@ -397,11 +402,11 @@ def test_get_map_snapshot_success():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_map_events",
+            "hermes_api.services.map_snapshot.read.get_map_events",
             new_callable=AsyncMock,
         ) as mock_events,
         patch(
-            "hermes_api.api.v1.events.EventRelationshipService.relationships_for_event_ids",
+            "hermes_api.services.map_snapshot.relationships.relationships_for_event_ids",
             new_callable=AsyncMock,
         ) as mock_edges,
     ):
@@ -428,8 +433,9 @@ def test_get_map_snapshot_success():
     assert data["events"][1]["relationship_count"] == 1
     assert len(data["relationships"]) == 1
     assert data["relationships"][0]["id"] == str(edge_id)
-    mock_events.assert_awaited_once_with(limit=5001)
+    mock_events.assert_awaited_once_with(mock_session, limit=5001)
     mock_edges.assert_awaited_once_with(
+        mock_session,
         [source_id, target_id],
         limit=10001,
         require_both=True,
@@ -448,7 +454,7 @@ def test_get_map_snapshot_returns_not_modified():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_map_events",
+            "hermes_api.services.map_snapshot.read.get_map_events",
             new_callable=AsyncMock,
         ) as mock_events,
     ):
@@ -470,7 +476,7 @@ def test_get_map_snapshot_returns_not_modified():
 
     assert second.status_code == 304
     assert second.headers["etag"] == etag
-    mock_events.assert_awaited_once_with(limit=5001)
+    mock_events.assert_awaited_once_with(mock_session, limit=5001)
 
     app.dependency_overrides.clear()
     map_snapshot_cache.clear()
@@ -485,7 +491,7 @@ def test_get_map_snapshot_without_gzip():
         patch("hermes_api.main.init_db", new_callable=AsyncMock),
         patch("hermes_api.main.close_db", new_callable=AsyncMock),
         patch(
-            "hermes_api.api.v1.events.EventService.get_map_events",
+            "hermes_api.services.map_snapshot.read.get_map_events",
             new_callable=AsyncMock,
         ) as mock_events,
     ):

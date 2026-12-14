@@ -15,12 +15,12 @@ from hermes_ai import (
 )
 from hermes_db.enums import ClusterDecisionKind, ThreadKind
 from hermes_db.services import (
+    ClusterDecisionEntry,
     ClusterDecisionService,
     ThreadEventSnapshot,
     ThreadMatch,
     ThreadService,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
@@ -71,17 +71,18 @@ class ThreadStage:
             return state.stats
 
         pending: list[_PendingEvent] = []
+        auto_assignments: list[tuple[uuid.UUID, uuid.UUID]] = []
         async with ctx.session_factory() as session:
             service = ThreadService(session)
+            ranked_by_event = await service.batch_ranked_candidates(
+                events,
+                limit=ctx.settings.THREAD_CANDIDATE_LIMIT,
+            )
             for event in events:
-                matches = await service.ranked_candidates(
-                    event,
-                    limit=ctx.settings.THREAD_CANDIDATE_LIMIT,
-                )
+                matches = ranked_by_event.get(event.id, ())
                 best = matches[0] if matches else None
                 if best is not None and best.score >= THREAD_AUTO_THRESHOLD:
-                    await self._assign(session, event, best.candidate.id, state)
-                    state.stats.add("assigned_auto")
+                    auto_assignments.append((event.id, best.candidate.id))
                 elif best is not None and best.score >= THREAD_GRAY_THRESHOLD:
                     pending.append(
                         _PendingEvent(
@@ -91,7 +92,14 @@ class ThreadStage:
                     )
                 else:
                     state.stats.add("unmatched")
-            await session.commit()
+
+            if auto_assignments:
+                await service.assign_events(auto_assignments, now=state.now)
+                state.assigned.update(
+                    event_id for event_id, _thread_id in auto_assignments
+                )
+                state.stats.add("assigned_auto", len(auto_assignments))
+                await session.commit()
 
         if pending:
             try:
@@ -113,61 +121,79 @@ class ThreadStage:
         assigner = ctx.require_ai().threads
         prompt_version = assigner.prompt_version
         decisions: dict[tuple[uuid.UUID, uuid.UUID], _Decision] = {}
-        uncached: list[tuple[ThreadEventSnapshot, ThreadMatch]] = []
+        pair_items = [
+            (
+                item.event,
+                match,
+                _pair_hash(item.event.id, match, prompt_version),
+            )
+            for item in pending
+            for match in item.matches
+        ]
 
         async with ctx.session_factory() as session:
-            cache = ClusterDecisionService(session)
-            for item in pending:
-                for match in item.matches:
-                    key = (item.event.id, match.candidate.id)
-                    cached = await cache.get(
-                        _pair_hash(item.event.id, match.candidate, prompt_version)
-                    )
-                    if cached is None:
-                        uncached.append((item.event, match))
-                        continue
-                    decisions[key] = _Decision(
-                        kind=ThreadDecision(cached.decision.value),
-                        confidence=cached.confidence or 0.0,
-                    )
-                    state.stats.add("adjudication_cached")
+            cached_by_hash = await ClusterDecisionService(session).get_many(
+                [pair_hash for _, _, pair_hash in pair_items]
+            )
+
+        uncached: list[tuple[ThreadEventSnapshot, ThreadMatch]] = []
+        hash_by_pair: dict[tuple[uuid.UUID, uuid.UUID], str] = {}
+        for event, match, pair_hash in pair_items:
+            key = (event.id, match.candidate.id)
+            hash_by_pair[key] = pair_hash
+            cached = cached_by_hash.get(pair_hash)
+            if cached is None:
+                uncached.append((event, match))
+                continue
+            decisions[key] = _Decision(
+                kind=ThreadDecision(cached.decision.value),
+                confidence=cached.confidence or 0.0,
+            )
+            state.stats.add("adjudication_cached")
 
         if uncached:
-            await self._adjudicate(ctx, uncached, prompt_version, state, decisions)
-            async with ctx.session_factory() as session:
-                cache = ClusterDecisionService(session)
-                for (event_id, thread_id), decision in decisions.items():
-                    candidate = _find_candidate(pending, thread_id)
-                    if candidate is None:
-                        continue
-                    await cache.save(
-                        pair_hash=_pair_hash(event_id, candidate, prompt_version),
+            newly_decided: dict[tuple[uuid.UUID, uuid.UUID], _Decision] = {}
+            await self._adjudicate(ctx, uncached, prompt_version, state, newly_decided)
+            decisions.update(newly_decided)
+            if newly_decided:
+                entries = [
+                    ClusterDecisionEntry(
+                        pair_hash=hash_by_pair[key],
                         decision=ClusterDecisionKind(decision.kind.value),
                         confidence=decision.confidence,
                         model=assigner.model_name,
                         prompt_version=prompt_version,
                     )
-                await session.commit()
+                    for key, decision in newly_decided.items()
+                    if key in hash_by_pair
+                ]
+                async with ctx.session_factory() as session:
+                    await ClusterDecisionService(session).save_many(entries)
+                    await session.commit()
 
-        async with ctx.session_factory() as session:
-            for item in pending:
-                chosen: tuple[ThreadMatch, _Decision] | None = None
-                for match in item.matches:
-                    decision = decisions.get((item.event.id, match.candidate.id))
-                    if decision is None or decision.kind != ThreadDecision.SAME:
-                        continue
-                    if chosen is None or match.score > chosen[0].score:
-                        chosen = (match, decision)
-                if chosen is None:
+        llm_assignments: list[tuple[uuid.UUID, uuid.UUID]] = []
+        for item in pending:
+            chosen: tuple[ThreadMatch, _Decision] | None = None
+            for match in item.matches:
+                decision = decisions.get((item.event.id, match.candidate.id))
+                if decision is None or decision.kind != ThreadDecision.SAME:
                     continue
-                await self._assign(
-                    session,
-                    item.event,
-                    chosen[0].candidate.id,
-                    state,
+                if chosen is None or match.score > chosen[0].score:
+                    chosen = (match, decision)
+            if chosen is not None:
+                llm_assignments.append((item.event.id, chosen[0].candidate.id))
+
+        if llm_assignments:
+            async with ctx.session_factory() as session:
+                await ThreadService(session).assign_events(
+                    llm_assignments,
+                    now=state.now,
                 )
-                state.stats.add("assigned_llm")
-            await session.commit()
+                await session.commit()
+            state.assigned.update(
+                event_id for event_id, _thread_id in llm_assignments
+            )
+            state.stats.add("assigned_llm", len(llm_assignments))
 
     async def _adjudicate(
         self,
@@ -215,20 +241,6 @@ class ThreadStage:
                 )
                 state.stats.add(f"decision_{decision.decision.value.lower()}")
 
-    async def _assign(
-        self,
-        session: AsyncSession,
-        event: ThreadEventSnapshot,
-        thread_id: uuid.UUID,
-        state: _RunState,
-    ) -> None:
-        await ThreadService(session).assign_event(
-            event.id,
-            thread_id,
-            now=state.now,
-        )
-        state.assigned.add(event.id)
-
     async def _create_threads(
         self,
         ctx: JobContext,
@@ -251,6 +263,8 @@ class ThreadStage:
             ),
             key=lambda group: (-len(group), group[0].id),
         )[:MAX_NEW_THREADS_PER_RUN]
+        if not eligible:
+            return
 
         async with ctx.session_factory() as session:
             service = ThreadService(session)
@@ -265,8 +279,10 @@ class ThreadStage:
                     )
                     state.stats.add("thread_errors")
                     continue
-                for event in group:
-                    await service.assign_event(event.id, thread.id, now=state.now)
+                await service.assign_events(
+                    [(event.id, thread.id) for event in group],
+                    now=state.now,
+                )
                 state.stats.add("threads_created")
                 state.stats.add("events_grouped", len(group))
             await session.commit()
@@ -296,7 +312,6 @@ class ThreadStage:
         latest = max(timestamps)
         earliest = min(timestamps)
         span = latest - earliest
-        embedding, model = _centroid(group)
         thread = await service.create_thread(
             name,
             kind=(
@@ -307,8 +322,6 @@ class ThreadStage:
             description=(lead.ai_summary or lead.ai_headline)[:1_500],
             entities=[{"name": entity, "kind": "OTHER"} for entity in entities[:12]],
             started_at=earliest,
-            embedding=embedding,
-            embedding_model=model,
             last_event_at=latest,
         )
         state.stats.add(f"thread_kind_{thread.kind.value.lower()}")
@@ -332,40 +345,6 @@ def _group_entities(group: Sequence[ThreadEventSnapshot]) -> list[str]:
     shared = [(entity, count) for entity, count in counts.items() if count >= 2]
     shared.sort(key=lambda item: (-item[1], item[0]))
     return [entity for entity, _count in shared[:3]]
-
-
-def _centroid(
-    group: Sequence[ThreadEventSnapshot],
-) -> tuple[list[float] | None, str | None]:
-    vectors = [
-        event.embedding
-        for event in group
-        if event.embedding is not None and event.embedding_model is not None
-    ]
-    if not vectors:
-        return None, None
-    model = next(
-        event.embedding_model
-        for event in group
-        if event.embedding is not None and event.embedding_model is not None
-    )
-    width = len(vectors[0])
-    centroid = [
-        sum(vector[index] for vector in vectors) / len(vectors)
-        for index in range(width)
-    ]
-    return centroid, model
-
-
-def _find_candidate(
-    pending: Sequence[_PendingEvent],
-    thread_id: uuid.UUID,
-) -> ThreadMatch | None:
-    for item in pending:
-        for match in item.matches:
-            if match.candidate.id == thread_id:
-                return match
-    return None
 
 
 def _pair_hash(

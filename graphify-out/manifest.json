@@ -1,38 +1,38 @@
 {
   ".github/workflows/cd-api.yml": {
-    "mtime": 1793965294.825614,
-    "seen": 1794227779.4146328,
-    "ast_hash": "57af697161a80fca686c519762278342",
+    "mtime": 1796042057.6664805,
+    "seen": 1796987998.928281,
+    "ast_hash": "1c31a16068cf913917445a58dfdc1655",
     "semantic_hash": ""
   },
   ".github/workflows/cd-frontend.yml": {
-    "mtime": 1793965294.8376172,
-    "seen": 1794227779.4146552,
-    "ast_hash": "80c55e5c285770266a11ad8c6a464827",
+    "mtime": 1794909081.9104638,
+    "seen": 1796987998.928303,
+    "ast_hash": "0c4258f6b136e5833d008fe96f013ea7",
     "semantic_hash": ""
   },
   ".github/workflows/cd-worker.yml": {
-    "mtime": 1793551351.4043727,
-    "seen": 1794227779.4146688,
-    "ast_hash": "0333c41c5c1a410e7e3a8b78d451e991",
+    "mtime": 1796299908.6707335,
+    "seen": 1796987998.9283187,
+    "ast_hash": "3a08e743e3ee6dd9190a8d11a352969f",
     "semantic_hash": ""
   },
   ".github/workflows/ci-cd.yml": {
-    "mtime": 1793965294.8376172,
-    "seen": 1794227779.4146788,
-    "ast_hash": "6241bde464576d591d4894f00738c412",
+    "mtime": 1794909081.9104638,
+    "seen": 1796987998.92833,
+    "ast_hash": "7b9166ec6bedff91a5603207a18a8374",
     "semantic_hash": ""
   },
   "apps/hermes-api/project.json": {
-    "mtime": 1793107546.5420094,
-    "seen": 1794227779.414688,
-    "ast_hash": "c70f28c8e06eb866b03f2099b58741ad",
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9283407,
+    "ast_hash": "5589fdd23e53e1c2de72c5a05e17f2c7",
     "semantic_hash": ""
   },
   "apps/hermes-api/pyproject.toml": {
-    "mtime": 1791894688.2218635,
-    "seen": 1794227779.4146962,
-    "ast_hash": "02b1ce454f9fe91d43037a506b0f4b2b",
+    "mtime": 1794909081.970479,
+    "seen": 1796987998.9283504,
+    "ast_hash": "d9084a5ecbb12f1bc9ff485d5511e3d0",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/__init__.py": {
@@ -48,33 +48,33 @@
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/api/v1/chat.py": {
-    "mtime": 1794475252.322703,
-    "seen": 1794479095.3516924,
+    "mtime": 1794909081.970479,
+    "seen": 1796987998.9288354,
     "ast_hash": "3876b949df39a2a4ea3c3838e1967006",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/api/v1/events.py": {
-    "mtime": 1791894688.2218635,
-    "seen": 1794227779.4147284,
-    "ast_hash": "7ad35643f54955fbc61303d5fe6ca346",
+    "mtime": 1796986576.2864585,
+    "seen": 1796987998.9288461,
+    "ast_hash": "480acd85cc3193c3ea4281b5e3e12509",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/api/v1/router.py": {
-    "mtime": 1794475561.9465706,
-    "seen": 1794479095.3517115,
-    "ast_hash": "d344b0468191c7a98d2ba21a1da18297",
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9288564,
+    "ast_hash": "333e0e22bc1bd33fa2991ab12eddfb7d",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/api/v1/tl.py": {
-    "mtime": 1794480125.4468927,
-    "seen": 1794480306.7541482,
-    "ast_hash": "3b3960cb5e6aa86a6e560ff6bef3e3e2",
+    "mtime": 1794909081.970479,
+    "seen": 1796987998.9288766,
+    "ast_hash": "a97c3855ec735519fc4f6c363cb4a613",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/core/config.py": {
-    "mtime": 1794480153.4235346,
-    "seen": 1794480306.7541592,
-    "ast_hash": "2daee5cc776756b0f7ba4a1d4302bf77",
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.928887,
+    "ast_hash": "19f6dd50d103fb5b0895fa1ac5503480",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/core/constants.py": {
@@ -84,27 +84,21 @@
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/core/errors.py": {
-    "mtime": 1794151469.2037153,
-    "seen": 1794227779.4147687,
-    "ast_hash": "9890bb44c8d294b340bd5cf4bfa9aaf3",
+    "mtime": 1794909081.970479,
+    "seen": 1796987998.9291196,
+    "ast_hash": "a0f81636430c26fd9ba8d0329af5dc30",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/core/exceptions.py": {
-    "mtime": 1794049644.4170907,
-    "seen": 1794227779.4147766,
-    "ast_hash": "7efb9f797e619721211ec6d6c324309f",
-    "semantic_hash": ""
-  },
-  "apps/hermes-api/src/hermes_api/core/logger.py": {
-    "mtime": 1790422225.1196375,
-    "seen": 1794227779.4147837,
-    "ast_hash": "e6ce1d7f803179b51df5d33931f880e3",
+    "mtime": 1794909081.970479,
+    "seen": 1796987998.9291291,
+    "ast_hash": "a4cd3184602646e2ec334cdfb02f197f",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/main.py": {
-    "mtime": 1794480130.3150046,
-    "seen": 1794480306.754243,
-    "ast_hash": "97a9cb939348faff3ac007d3b84a04b8",
+    "mtime": 1796299908.6747336,
+    "seen": 1796987998.9291384,
+    "ast_hash": "5dc2bca31a1fdb84e2a3b1b501603e6f",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/schemas/__init__.py": {
@@ -114,9 +108,9 @@
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/schemas/chat.py": {
-    "mtime": 1794476250.455831,
-    "seen": 1794479095.3517854,
-    "ast_hash": "60eb9bbd661ce9716d266f74c9de844a",
+    "mtime": 1796556375.4283395,
+    "seen": 1796987998.9293134,
+    "ast_hash": "f78cebc5d9bf30e9b5f369b1d2f30303",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/schemas/errors.py": {
@@ -126,45 +120,45 @@
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/schemas/events.py": {
-    "mtime": 1793107546.5420094,
-    "seen": 1794227779.4148214,
-    "ast_hash": "fc2107bd7fe0ae959861e56542fe3d36",
+    "mtime": 1796386451.392899,
+    "seen": 1796987998.929513,
+    "ast_hash": "c1e50383bfcb50a9373fa7013edacf9b",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/__init__.py": {
-    "mtime": 1791894688.2218635,
-    "seen": 1794227779.4148304,
-    "ast_hash": "c79355beee1da25e2cecd1126a7c9014",
+    "mtime": 1796986576.0943053,
+    "seen": 1796987998.9295325,
+    "ast_hash": "f20521ade9486f348d36dd03193e6624",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/ai_service.py": {
-    "mtime": 1794480101.7183466,
-    "seen": 1794480306.7542882,
-    "ast_hash": "b9178cf7e833452b26570c10783a1356",
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9295418,
+    "ast_hash": "1b4cb5539257c9c1d4d573f3aa2187ae",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/chat_guards.py": {
-    "mtime": 1794478284.0194132,
-    "seen": 1794479095.3518255,
-    "ast_hash": "f263a96957aaebbce0f649d7023e7e91",
+    "mtime": 1794909081.970479,
+    "seen": 1796987998.9295506,
+    "ast_hash": "7e7815a63eec96259bd46f8ffe7d0d00",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/chat_retriever.py": {
-    "mtime": 1794480199.3965847,
-    "seen": 1794480306.7543058,
-    "ast_hash": "d247b6cec5547f17a937e89aee9e6dda",
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9295604,
+    "ast_hash": "0e632f9dd837a15aa923c2ad08226659",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/chat_service.py": {
-    "mtime": 1794480224.9691668,
-    "seen": 1794480306.7543147,
-    "ast_hash": "dbc77343df0628b8f1a278f3fa2bbf1b",
+    "mtime": 1796556375.4283395,
+    "seen": 1796987998.9295692,
+    "ast_hash": "274d0f646ce563d75e3295788e5573e8",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/tl_service.py": {
-    "mtime": 1794480123.498848,
-    "seen": 1794480306.7543235,
-    "ast_hash": "08822475c535bcb6ef79151748818826",
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.9295964,
+    "ast_hash": "1d64677dae8fcb91c2db75082a7c25c2",
     "semantic_hash": ""
   },
   "apps/hermes-api/src/hermes_api/services/wikipedia_service.py": {
@@ -198,75 +192,75 @@
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_ai_service.py": {
-    "mtime": 1794479211.6235402,
-    "seen": 1794480306.754371,
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.9303734,
     "ast_hash": "5447b2fcdbc1aaf7b2a72a31b976b4e0",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_api.py": {
-    "mtime": 1794151416.4181478,
-    "seen": 1794227779.414925,
-    "ast_hash": "d7ae2e87ade4fc4c929a66fcad7d250c",
+    "mtime": 1796385048.9388168,
+    "seen": 1796987998.9303837,
+    "ast_hash": "79e40c2899971b291a4e2034b5fba714",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_contract_fixtures.py": {
-    "mtime": 1794215306.2810822,
-    "seen": 1794227779.414933,
-    "ast_hash": "f1e7c5d78c4085b308fc0e9afa509bbc",
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.9303935,
+    "ast_hash": "9dbcd5b4b3868b9987d46b5f327802bf",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_errors.py": {
-    "mtime": 1794151141.5363424,
-    "seen": 1794227779.4149406,
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.9304023,
     "ast_hash": "71ec2d06ebbda9325a0b015d106b34dd",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_guards.py": {
-    "mtime": 1794151141.7802663,
-    "seen": 1794227779.4149487,
-    "ast_hash": "3d7f0f8b03d04beec8625fd559b539fa",
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.9304104,
+    "ast_hash": "c9228c32c129b4a7a6edefeb7faa860c",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_retriever.py": {
-    "mtime": 1794049520.4828544,
-    "seen": 1794227779.4149563,
-    "ast_hash": "b169b440648700a60dccc8e53adc8573",
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9304192,
+    "ast_hash": "b834d2a5bb307c74cfc5220d8442a74f",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_schemas.py": {
-    "mtime": 1794254902.1829555,
-    "seen": 1794254957.9189262,
-    "ast_hash": "af6c776d37686c1254e8084730613a86",
+    "mtime": 1796556583.5052297,
+    "seen": 1796987998.9304287,
+    "ast_hash": "cf89a95560fa9c0c3807ca61f4a5eb9b",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_chat_service.py": {
-    "mtime": 1794308041.4974227,
-    "seen": 1794309386.7718902,
-    "ast_hash": "3d089dbbc4326a78d99a9ac97914b328",
+    "mtime": 1796385033.938356,
+    "seen": 1796987998.9304368,
+    "ast_hash": "749cc69a1ee68172466a5d48762b9166",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_config.py": {
-    "mtime": 1794046759.2636786,
-    "seen": 1794227779.4149787,
-    "ast_hash": "b76e6a4023f9c331367a33416a22d1a6",
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.930446,
+    "ast_hash": "61f30588b81704572ccd3f1e5dcf6345",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_events_api.py": {
-    "mtime": 1793965294.8496203,
-    "seen": 1794227779.4149868,
-    "ast_hash": "5c308327194513ad335c8499b1aae65a",
+    "mtime": 1796986725.2714474,
+    "seen": 1796987998.9304545,
+    "ast_hash": "38a836cd138f166f579e7ab773e0f9af",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_geocoding_service.py": {
-    "mtime": 1791894688.2258637,
-    "seen": 1794227779.4149985,
-    "ast_hash": "0abd96edba9f5dfb1a0172eff9590f6b",
+    "mtime": 1796042057.6744807,
+    "seen": 1796987998.9304633,
+    "ast_hash": "1f5606dc39a9f7e167ffdb34f1301673",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_main.py": {
-    "mtime": 1791894688.2258637,
-    "seen": 1794227779.4150062,
-    "ast_hash": "14c60ed7288bfdc040e0a4eb784be4fa",
+    "mtime": 1796299908.6747336,
+    "seen": 1796987998.9304721,
+    "ast_hash": "7c073a2504d8459fddc6bd32e4183d62",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_rate_limiter.py": {
@@ -276,9 +270,9 @@
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_tl_service.py": {
-    "mtime": 1794479212.4275644,
-    "seen": 1794480306.7544665,
-    "ast_hash": "71813b3ba817069c7fb9cd12180f687e",
+    "mtime": 1794909081.97448,
+    "seen": 1796987998.9306314,
+    "ast_hash": "d0d506345035e0f70561bb3b500fc994",
     "semantic_hash": ""
   },
   "apps/hermes-api/tests/test_wikipedia_service.py": {
@@ -318,21 +312,21 @@
     "semantic_hash": ""
   },
   "apps/hermes-worker/project.json": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.415075,
-    "ast_hash": "3016770ff267b00b4c82d8316e6d7e24",
+    "mtime": 1796042057.6744807,
+    "seen": 1796987998.9315703,
+    "ast_hash": "cbacfab935bd4323b732682a51e8154a",
     "semantic_hash": ""
   },
   "apps/hermes-worker/pyproject.toml": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.4150825,
-    "ast_hash": "f7fb4630a877202da838412ae453dafd",
+    "mtime": 1796042057.6744807,
+    "seen": 1796987998.9315803,
+    "ast_hash": "514287862a2fa8fe4c1d88ee3edf17db",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/__init__.py": {
-    "mtime": 1791894688.2258637,
-    "seen": 1794227779.4150903,
-    "ast_hash": "56eaac8184db21a853fc29eeb44022fd",
+    "mtime": 1796548124.122015,
+    "seen": 1796987998.93159,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/__main__.py": {
@@ -342,9 +336,9 @@
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/cli.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.415106,
-    "ast_hash": "6b1efdb82d9a700fc064117df15995f3",
+    "mtime": 1796556866.731407,
+    "seen": 1796987998.9318137,
+    "ast_hash": "7845f4946a20ba1a02852a27e46a7fa8",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/core/__init__.py": {
@@ -354,27 +348,21 @@
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/core/ai.py": {
-    "mtime": 1794259140.7438452,
-    "seen": 1794261540.7254481,
-    "ast_hash": "761859c1a85c1753b947df4e749a8310",
+    "mtime": 1796042057.6744807,
+    "seen": 1796987998.9319856,
+    "ast_hash": "0a6f01a3e77eb3a93ad8b3605d83717c",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/core/config.py": {
-    "mtime": 1793965294.8496203,
-    "seen": 1794227779.4151294,
-    "ast_hash": "01136dcf9d3d3056674d5e5b55ceabd4",
+    "mtime": 1796463694.5275798,
+    "seen": 1796987998.9319963,
+    "ast_hash": "08a28308ac8c748a98eb37bb8a026faa",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/core/lifespan.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.4151373,
-    "ast_hash": "4d3b22fd53d7e4cc6df8bab298eb9b11",
-    "semantic_hash": ""
-  },
-  "apps/hermes-worker/src/hermes_worker/core/logger.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.415145,
-    "ast_hash": "34f942fd987e43b1c7498f94f48a6381",
+    "mtime": 1796900660.813542,
+    "seen": 1796987998.9320056,
+    "ast_hash": "bad3191fb044e309b13b6f2762f9d77d",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/handlers/__init__.py": {
@@ -384,15 +372,15 @@
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/handlers/commands.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.4151597,
-    "ast_hash": "d6a81efa6cee2e07a290e6dd64a63fc5",
+    "mtime": 1796558153.504986,
+    "seen": 1796987998.9321887,
+    "ast_hash": "6349145233ff28ef75647d8b825eb32f",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/handlers/parser.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.415168,
-    "ast_hash": "98448ed412e687f79913ffd11507da68",
+    "mtime": 1796556917.5553908,
+    "seen": 1796987998.9321997,
+    "ast_hash": "ce7b6c51dd11066e14a6e0d87160367a",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/services/__init__.py": {
@@ -402,248 +390,224 @@
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/services/fetchers/__init__.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.415184,
-    "ast_hash": "df27e25673c766367ce5c6f566eaad03",
+    "mtime": 1796559491.0052857,
+    "seen": 1796987998.932636,
+    "ast_hash": "d14c83f6bd004c9a92d68503f79184f9",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/services/fetchers/base.py": {
-    "mtime": 1793107546.5460095,
-    "seen": 1794227779.4151917,
-    "ast_hash": "425d8bd1a3f742804b5ee4fc73b6ea3b",
+    "mtime": 1796559476.7862241,
+    "seen": 1796987998.9326456,
+    "ast_hash": "7c34226cd8acf910e1b21817b3cf69cd",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/services/fetchers/gdelt.py": {
-    "mtime": 1794474839.2547352,
-    "seen": 1794474924.5538952,
-    "ast_hash": "7b7f482d6e492e80d6f3b732c7be29cb",
+    "mtime": 1796559476.8662188,
+    "seen": 1796987998.9326549,
+    "ast_hash": "ad86a6837d56163821d0dd0f3b475d44",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/services/fetchers/rss.py": {
-    "mtime": 1794413909.0162637,
-    "seen": 1794417932.4641767,
-    "ast_hash": "c4ee7a28b52133e86c89d94870c7475b",
+    "mtime": 1796559607.814452,
+    "seen": 1796987998.9326649,
+    "ast_hash": "c1c45b75e1d2d246a303455da1b2b9aa",
     "semantic_hash": ""
   },
   "apps/hermes-worker/src/hermes_worker/services/fetchers/sitemap.py": {
-    "mtime": 1794474842.4386265,
-    "seen": 1794474924.5539172,
-    "ast_hash": "b6bd6921de0797116a13501f672bb329",
-    "semantic_hash": ""
-  },
-  "apps/hermes-worker/src/hermes_worker/services/lifecycle.py": {
-    "mtime": 1794417347.3275616,
-    "seen": 1794417932.4642015,
-    "ast_hash": "725ac897dfe673b63c4b16505610f931",
-    "semantic_hash": ""
-  },
-  "apps/hermes-worker/src/hermes_worker/services/sync.py": {
-    "mtime": 1793965294.8496203,
-    "seen": 1794227779.4152303,
-    "ast_hash": "5391394361db402be5ed910c0480f30e",
+    "mtime": 1796559476.9582129,
+    "seen": 1796987998.932674,
+    "ast_hash": "009f25ec7ebe19023d08dc2835236a84",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/__init__.py": {
-    "mtime": 1791894688.2298636,
-    "seen": 1794227779.415238,
+    "mtime": 1796645158.59038,
+    "seen": 1796987998.9327414,
     "ast_hash": "3b3fc691efa23b65b3d5ff99410ab360",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/conftest.py": {
-    "mtime": 1791894688.2298636,
-    "seen": 1794227779.4152458,
+    "mtime": 1796645158.59038,
+    "seen": 1796987998.932751,
     "ast_hash": "bcdea366622ce2e9a939246d3c59f857",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_ai.py": {
-    "mtime": 1794259142.8718872,
-    "seen": 1794261540.725614,
-    "ast_hash": "04a6272adc42142f8329ff6bfea9ab8e",
+    "mtime": 1796645158.59038,
+    "seen": 1796987998.9327683,
+    "ast_hash": "1efb39142556440a6fd604580e2923dd",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_cli.py": {
-    "mtime": 1793107546.5500097,
-    "seen": 1794227779.4152615,
-    "ast_hash": "848b6cf046e0dd353f7d76a24575a559",
+    "mtime": 1796645158.5983803,
+    "seen": 1796987998.9327865,
+    "ast_hash": "cb990ed76df8f0a9894b5d5311559dac",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_config.py": {
-    "mtime": 1791894688.2298636,
-    "seen": 1794227779.4152696,
-    "ast_hash": "3c057ed0fa9d634cd54fad050e7d51c2",
+    "mtime": 1796645158.6023803,
+    "seen": 1796987998.9328036,
+    "ast_hash": "80ff2152dbb3823bb6abbf5cd6a86d4d",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_fetchers.py": {
-    "mtime": 1794413637.8212905,
-    "seen": 1794417932.4642708,
-    "ast_hash": "7d422529f68cef30c7e952147bdcec27",
+    "mtime": 1796645158.6143806,
+    "seen": 1796987998.9328456,
+    "ast_hash": "795bc6ee7a546af2b26d5bd8179039e4",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_geocoding.py": {
-    "mtime": 1791894688.2298636,
-    "seen": 1794227779.4152868,
-    "ast_hash": "895ac18beedde7287fc158979282a1ee",
-    "semantic_hash": ""
-  },
-  "apps/hermes-worker/tests/test_lifecycle.py": {
-    "mtime": 1791894688.2298636,
-    "seen": 1794227779.4152951,
-    "ast_hash": "ceb771e4fd6ff3460cd78513672954a1",
+    "mtime": 1796645198.191517,
+    "seen": 1796987998.9328637,
+    "ast_hash": "11c893ff08c54fd696b2266040b314d0",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_rate_limiter.py": {
-    "mtime": 1791894688.2298636,
-    "seen": 1794227779.4153082,
+    "mtime": 1796645158.6463816,
+    "seen": 1796987998.932939,
     "ast_hash": "befa991345e00fa1dd0d3f832c81712b",
     "semantic_hash": ""
   },
   "apps/hermes-worker/tests/test_rss.py": {
-    "mtime": 1794413640.1856556,
-    "seen": 1794417932.4643111,
-    "ast_hash": "69979ddc9226abe44d82c0fb6b22d22c",
-    "semantic_hash": ""
-  },
-  "apps/hermes-worker/tests/test_sync.py": {
-    "mtime": 1793965294.8576224,
-    "seen": 1794227779.415324,
-    "ast_hash": "f6a7a21e8f9809a2ade9158498670fa4",
+    "mtime": 1796645158.658382,
+    "seen": 1796987998.9329736,
+    "ast_hash": "900b52f0dfc4f33bb0901c551940b7c6",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/AuthCheckerboardPattern.tsx": {
-    "mtime": 1793965294.8616235,
-    "seen": 1794227779.4153314,
+    "mtime": 1794909082.0504992,
+    "seen": 1796987998.9330163,
     "ast_hash": "a0dfcc5384f006feb14ad35f7a228894",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/EmailStep.tsx": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153435,
+    "mtime": 1794909082.1225173,
+    "seen": 1796987998.9330256,
     "ast_hash": "f8b84029526e66c620bd88f6f3667854",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/OtpStep.tsx": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153514,
+    "mtime": 1794909082.1825325,
+    "seen": 1796987998.9330342,
     "ast_hash": "db38ffa66a0b5227697670e1a6ec4f52",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/PasswordStep.tsx": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153593,
+    "mtime": 1794909082.1945355,
+    "seen": 1796987998.9330432,
     "ast_hash": "b8189efea1b65c860cc81b22a9b58a85",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/SetupStep.tsx": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153666,
+    "mtime": 1794909082.1945355,
+    "seen": 1796987998.9330513,
     "ast_hash": "cde0d2cdd0a9df42838545992321bd8d",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/SsoCallbackView.tsx": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153748,
+    "mtime": 1794909082.1985366,
+    "seen": 1796987998.9330602,
     "ast_hash": "c76f4915645b72e86188818319f33e64",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/index.ts": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153829,
+    "mtime": 1794909082.2185416,
+    "seen": 1796987998.9330685,
     "ast_hash": "d63708bdb4fc2d9cddac298c32aa3f64",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/types.ts": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153905,
+    "mtime": 1794909082.2265437,
+    "seen": 1796987998.9330778,
     "ast_hash": "e5808ad44d8fc383ea89ee5600de9d60",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/auth/use-auth-workflow.ts": {
-    "mtime": 1793107546.5660102,
-    "seen": 1794227779.4153988,
+    "mtime": 1794909082.2465487,
+    "seen": 1796987998.9330866,
     "ast_hash": "5187b02bf394db9b320a991966506059",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/CapabilitiesSection.tsx": {
-    "mtime": 1794227453.0459523,
-    "seen": 1794227779.4154067,
-    "ast_hash": "a5d9c2ef3a208a27630b74b2c9469b62",
+    "mtime": 1796645046.3231475,
+    "seen": 1796987998.9330955,
+    "ast_hash": "744a4079f8a8987066f6dc3d15260220",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/ContactSection.tsx": {
-    "mtime": 1794227463.8869953,
-    "seen": 1794227779.415437,
-    "ast_hash": "63da3b1e961d31050d6c6e48703c6923",
+    "mtime": 1796645046.3471482,
+    "seen": 1796987998.9331036,
+    "ast_hash": "09a051c6e45a8744075a3d95f67dcc64",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/Footer.tsx": {
-    "mtime": 1794227478.5443974,
-    "seen": 1794227779.4154453,
-    "ast_hash": "c287e2638a3002963800720307308274",
+    "mtime": 1796645046.307147,
+    "seen": 1796987998.933113,
+    "ast_hash": "7c1de6b992dccbe932f8950953e3bdad",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/HeroSection.tsx": {
-    "mtime": 1794227489.586681,
-    "seen": 1794227779.4154532,
-    "ast_hash": "d772fd4f07d16329745ad61fc0e363cb",
+    "mtime": 1796645098.1646419,
+    "seen": 1796987998.9331212,
+    "ast_hash": "887a1f8d4abd8f80bcda289b10bd624e",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/Nav.tsx": {
-    "mtime": 1794156836.7785192,
-    "seen": 1794227779.4154608,
-    "ast_hash": "37e1b17d8b457f691a244669ec2bcccf",
+    "mtime": 1796645046.379149,
+    "seen": 1796987998.9331303,
+    "ast_hash": "38b0cce1a9ec73b35fe9224b23894ab9",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/PatternDivider.tsx": {
-    "mtime": 1793107546.5700104,
-    "seen": 1794227779.4154687,
-    "ast_hash": "855ce49cfc11d6e6c8ff951f30d866e7",
+    "mtime": 1794909082.2505496,
+    "seen": 1796987998.9331388,
+    "ast_hash": "0016061cc1756917d0cbbf5e8e14996c",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/ProblemSection.tsx": {
-    "mtime": 1794227435.5722597,
-    "seen": 1794227779.4154766,
-    "ast_hash": "783903d31f2f3601449638ed86fef491",
+    "mtime": 1794909082.2505496,
+    "seen": 1796987998.9331477,
+    "ast_hash": "10eb75ddd200671145d0001065c84748",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/index.ts": {
-    "mtime": 1793107546.5700104,
-    "seen": 1794227779.415485,
-    "ast_hash": "8f63c3960f12982f7d127bb4910114f1",
+    "mtime": 1794909082.2505496,
+    "seen": 1796987998.9331648,
+    "ast_hash": "c46b4269c876dafb6005e95892828e0b",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/landing/types.ts": {
-    "mtime": 1793107546.5700104,
-    "seen": 1794227779.4154925,
-    "ast_hash": "67660f2a7b1089a5485e5bea811e4fea",
+    "mtime": 1794909082.2505496,
+    "seen": 1796987998.9331737,
+    "ast_hash": "d506369b7a9a4adaef4155672dad284a",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/map/cited-sources.ts": {
-    "mtime": 1794153985.709537,
-    "seen": 1794227779.4155006,
+    "mtime": 1794909082.2505496,
+    "seen": 1796987998.9331825,
     "ast_hash": "cc10755f29803f35484272046982a87b",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/privacy/PrivacyNav.tsx": {
-    "mtime": 1793107546.5700104,
-    "seen": 1794227779.4155083,
+    "mtime": 1794909082.2745557,
+    "seen": 1796987998.933191,
     "ast_hash": "260af409b76e3b4131a62256f6121150",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/privacy/PrivacyPolicyContent.tsx": {
-    "mtime": 1793107546.5740106,
-    "seen": 1794227779.4155157,
-    "ast_hash": "4ab2e1f6eb701a6db03e5d563bac631c",
+    "mtime": 1796645046.275146,
+    "seen": 1796987998.9332001,
+    "ast_hash": "591e569ab6c0fa84f317c6bfcdd9b3f3",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/privacy/index.ts": {
-    "mtime": 1793107546.5780108,
-    "seen": 1794227779.4155238,
+    "mtime": 1794909082.2785568,
+    "seen": 1796987998.933209,
     "ast_hash": "25a1e8e5120f108a607dd9f803877796",
     "semantic_hash": ""
   },
   "apps/hermes/app/components/privacy/types.ts": {
-    "mtime": 1793107546.5780108,
-    "seen": 1794227779.4155312,
+    "mtime": 1794909082.3025627,
+    "seen": 1796987998.9332175,
     "ast_hash": "745ab23f5babd90cef7988702d744c58",
     "semantic_hash": ""
   },
@@ -660,44 +624,44 @@
     "semantic_hash": ""
   },
   "apps/hermes/app/root.tsx": {
-    "mtime": 1793965294.8656247,
-    "seen": 1794227779.4155543,
-    "ast_hash": "f13400e576f70a1cc8d22700d64667fc",
+    "mtime": 1794909082.3025627,
+    "seen": 1796987998.9335365,
+    "ast_hash": "ad8ad05b8b1f969835e988c37c967a4c",
     "semantic_hash": ""
   },
   "apps/hermes/app/routes.tsx": {
-    "mtime": 1793965294.8656247,
-    "seen": 1794227779.415562,
+    "mtime": 1794909082.358577,
+    "seen": 1796987998.9335473,
     "ast_hash": "ca1c11149a09f55e67266d186981f85c",
     "semantic_hash": ""
   },
   "apps/hermes/app/routes/auth.tsx": {
-    "mtime": 1793965294.8656247,
-    "seen": 1794227779.41557,
+    "mtime": 1794909082.418592,
+    "seen": 1796987998.933557,
     "ast_hash": "ffe68b3e8dd2a6bb8611ba29a282dba2",
     "semantic_hash": ""
   },
   "apps/hermes/app/routes/clerk-proxy.ts": {
-    "mtime": 1793965294.8696256,
-    "seen": 1794227779.4155774,
+    "mtime": 1794909082.446599,
+    "seen": 1796987998.9335668,
     "ast_hash": "24dd0df58ee45a0e203f7c408b0ea9ed",
     "semantic_hash": ""
   },
   "apps/hermes/app/routes/landing.tsx": {
-    "mtime": 1794227501.296854,
-    "seen": 1794227779.4155846,
-    "ast_hash": "d075cb7c62cc539ec81365d93894f761",
+    "mtime": 1794909082.446599,
+    "seen": 1796987998.9335754,
+    "ast_hash": "b5ab6eee5951150f019478727bc64a23",
     "semantic_hash": ""
   },
   "apps/hermes/app/routes/map.tsx": {
-    "mtime": 1794153990.1454403,
-    "seen": 1794227779.4155924,
-    "ast_hash": "4248a0ee40bc9cd89a4024d970d398f7",
+    "mtime": 1796645006.5099976,
+    "seen": 1796987998.933585,
+    "ast_hash": "56100463517071a7ea19ffa7f935cf46",
     "semantic_hash": ""
   },
   "apps/hermes/app/routes/privacy.tsx": {
-    "mtime": 1793965294.8696256,
-    "seen": 1794227779.4155996,
+    "mtime": 1794909082.4706051,
+    "seen": 1796987998.9335947,
     "ast_hash": "e30c9b37c4a113a464ee1a12c81a8ed6",
     "semantic_hash": ""
   },
@@ -708,8 +672,8 @@
     "semantic_hash": ""
   },
   "apps/hermes/package.json": {
-    "mtime": 1793965294.8696256,
-    "seen": 1794227779.4156156,
+    "mtime": 1794909082.5226183,
+    "seen": 1796987998.9337828,
     "ast_hash": "865757da6f294304fafc1e85fb5b9f59",
     "semantic_hash": ""
   },
@@ -720,8 +684,8 @@
     "semantic_hash": ""
   },
   "apps/hermes/react-router.config.ts": {
-    "mtime": 1793965294.8696256,
-    "seen": 1794227779.415631,
+    "mtime": 1794909082.5426233,
+    "seen": 1796987998.93395,
     "ast_hash": "9bc84d2f13fe90d7d5abf0a9f7f40d25",
     "semantic_hash": ""
   },
@@ -732,50 +696,50 @@
     "semantic_hash": ""
   },
   "apps/hermes/tests/chat-usage.spec.tsx": {
-    "mtime": 1794215302.428427,
-    "seen": 1794227779.4156468,
-    "ast_hash": "877af3447b40f7a2415082e97d27134b",
+    "mtime": 1796385295.06097,
+    "seen": 1796987998.9341094,
+    "ast_hash": "83b6df4baf50a80ae36c1caba153de9e",
     "semantic_hash": ""
   },
   "apps/hermes/tests/cited-sources.spec.ts": {
-    "mtime": 1794153985.709537,
-    "seen": 1794227779.415655,
+    "mtime": 1794909082.5426233,
+    "seen": 1796987998.9341207,
     "ast_hash": "4097fcd646319cd3dfdd2667e50f4cc7",
     "semantic_hash": ""
   },
   "apps/hermes/tests/routes/_index.spec.tsx": {
-    "mtime": 1794215302.428427,
-    "seen": 1794227779.4156628,
-    "ast_hash": "2681928937d1b063092aa04e0595c1eb",
+    "mtime": 1796042057.6904807,
+    "seen": 1796987998.9341304,
+    "ast_hash": "bb1750d445d81d2919b6ac214de375bf",
     "semantic_hash": ""
   },
   "apps/hermes/tests/routes/auth.spec.tsx": {
-    "mtime": 1793107546.582011,
-    "seen": 1794227779.4156706,
+    "mtime": 1794909082.5706303,
+    "seen": 1796987998.9341397,
     "ast_hash": "5a7a9f48dc147f6667ba13fd08a928ba",
     "semantic_hash": ""
   },
   "apps/hermes/tests/routes/landing.spec.tsx": {
-    "mtime": 1793107546.582011,
-    "seen": 1794227779.415678,
+    "mtime": 1794909082.6346464,
+    "seen": 1796987998.9341488,
     "ast_hash": "6bc5418ae24643c7237cc2ba38b0f20c",
     "semantic_hash": ""
   },
   "apps/hermes/tests/routes/map-ssr.spec.tsx": {
-    "mtime": 1794153920.8877883,
-    "seen": 1794227779.4156861,
-    "ast_hash": "e71e5653abc8fe059ecd91e98a9870a3",
+    "mtime": 1794909082.6346464,
+    "seen": 1796987998.9341578,
+    "ast_hash": "a3c1e9c6831e6ebb49be38cb38734f4e",
     "semantic_hash": ""
   },
   "apps/hermes/tests/routes/privacy.spec.tsx": {
-    "mtime": 1793107546.582011,
-    "seen": 1794227779.4156935,
-    "ast_hash": "6928ef719a6262c7ba579a4b5a5a7593",
+    "mtime": 1794909082.6346464,
+    "seen": 1796987998.9341671,
+    "ast_hash": "e66ecab9fc14569b7f560a8860e299a6",
     "semantic_hash": ""
   },
   "apps/hermes/tsconfig.app.json": {
-    "mtime": 1794153500.4792345,
-    "seen": 1794227779.4157014,
+    "mtime": 1794909082.6386476,
+    "seen": 1796987998.9341767,
     "ast_hash": "1cd9290b2d8c41a4138cccae490b3b60",
     "semantic_hash": ""
   },
@@ -792,8 +756,8 @@
     "semantic_hash": ""
   },
   "apps/hermes/vite.config.mts": {
-    "mtime": 1793965294.8696256,
-    "seen": 1794227779.4157243,
+    "mtime": 1794909082.6746566,
+    "seen": 1796987998.9344487,
     "ast_hash": "bf2e361279f45705da439fbc4d95db20",
     "semantic_hash": ""
   },
@@ -804,158 +768,152 @@
     "semantic_hash": ""
   },
   "docker-compose.yml": {
-    "mtime": 1793965294.8736267,
-    "seen": 1794227779.4157395,
+    "mtime": 1794909082.6746566,
+    "seen": 1796987998.9345856,
     "ast_hash": "73d027c717e97c41f6b16de3f1466e66",
     "semantic_hash": ""
   },
   "eslint.config.mjs": {
-    "mtime": 1794151980.2033904,
-    "seen": 1794227779.415747,
+    "mtime": 1794909082.6746566,
+    "seen": 1796987998.9345963,
     "ast_hash": "425374491f9210254e8ba7195cb7c289",
     "semantic_hash": ""
   },
   "libs/chat/eslint.config.mjs": {
-    "mtime": 1794151980.2033904,
-    "seen": 1794227779.4157553,
+    "mtime": 1794909082.7426736,
+    "seen": 1796987998.9346066,
     "ast_hash": "06f260bd4e9165f8e14f0497013a9c2a",
     "semantic_hash": ""
   },
   "libs/chat/package.json": {
-    "mtime": 1794152264.248185,
-    "seen": 1794227779.4157624,
+    "mtime": 1794909082.7426736,
+    "seen": 1796987998.9346154,
     "ast_hash": "66ee0f2b3ccfb2b5e846798f38afdd58",
     "semantic_hash": ""
   },
   "libs/chat/src/index.ts": {
-    "mtime": 1794474775.0416312,
-    "seen": 1794474924.5545702,
-    "ast_hash": "a3fc941e819102118034c12166e477e2",
+    "mtime": 1796386203.949759,
+    "seen": 1796987998.9346244,
+    "ast_hash": "ba785ba9af40d3adb2c2eecddc058b9f",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/citations.spec.tsx": {
-    "mtime": 1794153018.0778158,
-    "seen": 1794227779.4157777,
-    "ast_hash": "7c5175721081cb291085d80c1077d230",
+    "mtime": 1796557785.5936096,
+    "seen": 1796987998.934634,
+    "ast_hash": "b8be19ce0b629ff11a5a01b883aa52fa",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/citations.ts": {
-    "mtime": 1794153120.0718572,
-    "seen": 1794227779.4157856,
-    "ast_hash": "42824398effe227c178ea33d2a17e592",
+    "mtime": 1796556389.70895,
+    "seen": 1796987998.9346433,
+    "ast_hash": "0771f7a7c2b68e7421f0c4935b001428",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/config-context.tsx": {
-    "mtime": 1794474791.9607193,
-    "seen": 1794474924.554601,
-    "ast_hash": "82a492b3d1138bd87bffb25258408903",
+    "mtime": 1794909082.7426736,
+    "seen": 1796987998.9346519,
+    "ast_hash": "c303e1443d7b33bb94892a8543afdeef",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/hooks/use-chat.spec.tsx": {
-    "mtime": 1794152737.1748655,
-    "seen": 1794227779.4158006,
-    "ast_hash": "ffa6c8793d08e5faa0456875c4a9cb57",
+    "mtime": 1796557786.0896022,
+    "seen": 1796987998.9346614,
+    "ast_hash": "ba2e118f17863d4d19ead1eeaec8efe0",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/hooks/use-chat.ts": {
-    "mtime": 1794153160.1146278,
-    "seen": 1794227779.415808,
-    "ast_hash": "a85b2757e68a53196fd2c38e20be78ff",
+    "mtime": 1796556284.4164455,
+    "seen": 1796987998.93467,
+    "ast_hash": "6fbd4eb18e4c30a844593d1656707673",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/store/chat-store.spec.ts": {
-    "mtime": 1794152542.3045628,
-    "seen": 1794227779.4158158,
-    "ast_hash": "993ec3ad71791d4f12b9fb01a2cebd0f",
+    "mtime": 1796557786.5975947,
+    "seen": 1796987998.9346788,
+    "ast_hash": "b82f92f0c7a45001c755e53495454a0a",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/store/chat-store.ts": {
-    "mtime": 1794152408.1122837,
-    "seen": 1794227779.4158242,
-    "ast_hash": "cb7c56b1c701033789761d460f37f25b",
+    "mtime": 1796556277.8041625,
+    "seen": 1796987998.9346883,
+    "ast_hash": "79a6719fb24e7c5c8d9312ed40c10141",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/transport/sse.spec.ts": {
-    "mtime": 1794153374.5479035,
-    "seen": 1794227779.4158316,
-    "ast_hash": "1f723f6591465cb8f6e38a9ab4f58432",
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9346964,
+    "ast_hash": "04185b8b03eb39dfa272284cc7bd34d1",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/transport/sse.ts": {
-    "mtime": 1794152845.6046894,
-    "seen": 1794227779.4158392,
-    "ast_hash": "6cfbf5e1d5206d683bf7ad1fb062387d",
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9347055,
+    "ast_hash": "91368a4f75ef517128211a23b4d5fe64",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/ChatComposer.tsx": {
-    "mtime": 1794153145.0415628,
-    "seen": 1794227779.415847,
-    "ast_hash": "3832be1ccd3d95bb380f918f82092b0e",
+    "mtime": 1796641406.560645,
+    "seen": 1796987998.9347415,
+    "ast_hash": "72ed154b7af30852e0608d8113367d4e",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/ChatPanel.tsx": {
-    "mtime": 1794153374.5439034,
-    "seen": 1794227779.415855,
-    "ast_hash": "08ec82e716abedcd66c16c4ab7e3d662",
+    "mtime": 1796641914.9949825,
+    "seen": 1796987998.9347599,
+    "ast_hash": "bb6671ac43f7c7b07ecadaec0c07ac65",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/CitationChip.tsx": {
-    "mtime": 1794153125.1121953,
-    "seen": 1794227779.4158628,
-    "ast_hash": "67a388982b22a47a15fade3f63e11e46",
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9347684,
+    "ast_hash": "9443bddbcf720a65ac7d8ec885f9b221",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/MessageBubble.tsx": {
-    "mtime": 1794153238.1325085,
-    "seen": 1794227779.4158704,
-    "ast_hash": "e818b6e1f7735c8f54609470db19a864",
+    "mtime": 1796641412.39681,
+    "seen": 1796987998.934777,
+    "ast_hash": "332888c0df516ee5501b51a564ec0a0a",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/MessageList.tsx": {
-    "mtime": 1794153137.665051,
-    "seen": 1794227779.4158783,
-    "ast_hash": "c8d1157a3a828489cbf3a2ab4b67d98f",
+    "mtime": 1796641399.64845,
+    "seen": 1796987998.9347866,
+    "ast_hash": "612603585039431882921b4ec56e5c95",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/MessageText.tsx": {
-    "mtime": 1794153125.1121953,
-    "seen": 1794227779.4158864,
-    "ast_hash": "eff787ff1f53a0a79969eecc9a1552d4",
-    "semantic_hash": ""
-  },
-  "libs/chat/src/lib/ui/ScopeSelector.tsx": {
-    "mtime": 1794153145.0335622,
-    "seen": 1794227779.4158945,
-    "ast_hash": "21c608f23fe74134863a084f3e9759f9",
+    "mtime": 1796385191.4264584,
+    "seen": 1796987998.9347954,
+    "ast_hash": "9e490cd60fc401f2b1d92c2a89efba34",
     "semantic_hash": ""
   },
   "libs/chat/src/lib/ui/chat-panel.spec.tsx": {
-    "mtime": 1794153284.388239,
-    "seen": 1794227779.4159024,
-    "ast_hash": "6d5b74f8a0bd03bb06f813d6e1cd942c",
+    "mtime": 1796641517.5717804,
+    "seen": 1796987998.9348044,
+    "ast_hash": "6a4212499e64a53e11cdb92346173751",
     "semantic_hash": ""
   },
   "libs/chat/tsconfig.json": {
-    "mtime": 1794151980.2033904,
-    "seen": 1794227779.4159095,
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9348137,
     "ast_hash": "4592714fa7bc875457148d2a982e26cb",
     "semantic_hash": ""
   },
   "libs/chat/tsconfig.lib.json": {
-    "mtime": 1794152286.4117029,
-    "seen": 1794227779.415918,
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9348226,
     "ast_hash": "abba18df30e9fb68d20356821bed8c42",
     "semantic_hash": ""
   },
   "libs/chat/tsconfig.spec.json": {
-    "mtime": 1794152845.5486894,
-    "seen": 1794227779.4159253,
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.934831,
     "ast_hash": "94d82bd9ed7996fcf4b659b1eabd0a5a",
     "semantic_hash": ""
   },
   "libs/chat/vite.config.mts": {
-    "mtime": 1794152264.248185,
-    "seen": 1794227779.4159331,
+    "mtime": 1794909082.7506757,
+    "seen": 1796987998.9348397,
     "ast_hash": "043f10412eda45489265ac83360a718e",
     "semantic_hash": ""
   },
@@ -972,9 +930,9 @@
     "semantic_hash": ""
   },
   "libs/map/src/index.ts": {
-    "mtime": 1793965294.8736267,
-    "seen": 1794227779.4159553,
-    "ast_hash": "2e1133017abd05cb3b379b56d814494a",
+    "mtime": 1796547289.988475,
+    "seen": 1796987998.9351554,
+    "ast_hash": "1d5192bbc0d91ea6ff34a3b95dd64b8b",
     "semantic_hash": ""
   },
   "libs/map/src/lib/config-context.tsx": {
@@ -984,9 +942,9 @@
     "semantic_hash": ""
   },
   "libs/map/src/lib/hooks/datasync.ts": {
-    "mtime": 1791894688.2378638,
-    "seen": 1794227779.4159708,
-    "ast_hash": "45997cc3c3c88fafeed021da8ddf513a",
+    "mtime": 1796042057.694481,
+    "seen": 1796987998.9353483,
+    "ast_hash": "788b8d1eda93342d3eced448495ebe8c",
     "semantic_hash": ""
   },
   "libs/map/src/lib/hooks/eventDetails.ts": {
@@ -1002,63 +960,63 @@
     "semantic_hash": ""
   },
   "libs/map/src/lib/store/store.spec.ts": {
-    "mtime": 1794153592.603832,
-    "seen": 1794227779.415994,
-    "ast_hash": "2237a702030bbeaf4449dc846ba9311a",
+    "mtime": 1796556604.0341063,
+    "seen": 1796987998.935782,
+    "ast_hash": "4e1f022d1c8a8130505e075778bf1754",
     "semantic_hash": ""
   },
   "libs/map/src/lib/store/store.ts": {
-    "mtime": 1794153586.815286,
-    "seen": 1794227779.416002,
-    "ast_hash": "8b590ffef25de3a602838df24e418a73",
+    "mtime": 1796556497.505557,
+    "seen": 1796987998.9357927,
+    "ast_hash": "e67b302540a136da58d7963cdba50fc0",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/cited-geojson.spec.ts": {
-    "mtime": 1794153708.095548,
-    "seen": 1794227779.4160094,
+    "mtime": 1794909082.9227192,
+    "seen": 1796987998.9358203,
     "ast_hash": "f7cbcb770e4e070697777ca7d6b47bda",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/cited-geojson.ts": {
-    "mtime": 1794153708.095548,
-    "seen": 1794227779.416017,
+    "mtime": 1794909082.9227192,
+    "seen": 1796987998.9358304,
     "ast_hash": "362ae44936c5e910ced536a4edad862a",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/components/EventPopup.spec.tsx": {
-    "mtime": 1793965294.8736267,
-    "seen": 1794227779.4160295,
-    "ast_hash": "d2d1cc528b88779ae9aec164d04935d2",
+    "mtime": 1796644994.389647,
+    "seen": 1796987998.9358895,
+    "ast_hash": "daec6530e1622fedb855a84005c814c2",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/components/EventPopup.tsx": {
-    "mtime": 1793965294.8736267,
-    "seen": 1794227779.4160368,
-    "ast_hash": "85f4df9664af940e748251289e6d2720",
+    "mtime": 1796644987.4534464,
+    "seen": 1796987998.9358985,
+    "ast_hash": "bbc14243cb1d77bb61eb374070f9ae2d",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/components/EventsLoader.spec.tsx": {
-    "mtime": 1793965294.8736267,
-    "seen": 1794227779.416045,
-    "ast_hash": "4dc3c39a10aef98a30e02ba64a0dc8b5",
+    "mtime": 1794909082.938723,
+    "seen": 1796987998.9359074,
+    "ast_hash": "1e919f2be9ff86f40d652fdfb6977f63",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/components/EventsLoader.tsx": {
-    "mtime": 1793965294.8776278,
-    "seen": 1794227779.416053,
-    "ast_hash": "3f402e327f276d9b4f8d90076c198ae3",
+    "mtime": 1794909082.938723,
+    "seen": 1796987998.935917,
+    "ast_hash": "cbfa8d5be913b65232c24cc89e52dcd6",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/components/TlPanel.tsx": {
-    "mtime": 1793965294.8776278,
-    "seen": 1794227779.4160607,
-    "ast_hash": "63febccfb7857a81c1e0b1ea86f37a9c",
+    "mtime": 1796641436.7814991,
+    "seen": 1796987998.9359684,
+    "ast_hash": "c27fedc1b22fdca71bd377c698dad93f",
     "semantic_hash": ""
   },
   "libs/map/src/lib/ui/map-view.tsx": {
-    "mtime": 1794153722.7687862,
-    "seen": 1794227779.416069,
-    "ast_hash": "6a4aeeceb6d85e0eec6c271a10e1439d",
+    "mtime": 1796645006.5099976,
+    "seen": 1796987998.9360046,
+    "ast_hash": "865f4b721569475b8aa345556d05f84b",
     "semantic_hash": ""
   },
   "libs/map/tsconfig.json": {
@@ -1068,14 +1026,14 @@
     "semantic_hash": ""
   },
   "libs/map/tsconfig.lib.json": {
-    "mtime": 1791894688.245864,
-    "seen": 1794227779.4160838,
-    "ast_hash": "6cf6834c96806a7b59f4bab1e6dda05b",
+    "mtime": 1794909082.938723,
+    "seen": 1796987998.9362404,
+    "ast_hash": "4fd22787828aa540f904fa2e6ff3dbc3",
     "semantic_hash": ""
   },
   "libs/map/tsconfig.spec.json": {
-    "mtime": 1793965294.8776278,
-    "seen": 1794227779.4160917,
+    "mtime": 1794909082.9427242,
+    "seen": 1796987998.9362502,
     "ast_hash": "4c7b13969ea70e09338cc2fee7b314ec",
     "semantic_hash": ""
   },
@@ -1086,153 +1044,135 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/project.json": {
-    "mtime": 1793107546.5900114,
-    "seen": 1794227779.4161067,
+    "mtime": 1794909082.9627292,
+    "seen": 1796987998.9364154,
     "ast_hash": "c46658e6a0659cd3fe8f3f77115891e2",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/pyproject.toml": {
-    "mtime": 1794046607.051542,
-    "seen": 1794227779.4161139,
-    "ast_hash": "d87fd61f07e454536390ea3db016a409",
+    "mtime": 1794909082.9627292,
+    "seen": 1796987998.9364262,
+    "ast_hash": "939c2133dbfc51924c26983e947da1c8",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/__init__.py": {
-    "mtime": 1794255167.3432105,
-    "seen": 1794256762.4134316,
-    "ast_hash": "d2439d7f16ff111123506dde2d324a71",
+    "mtime": 1796464106.94205,
+    "seen": 1796987998.9364355,
+    "ast_hash": "c18d4e9fdf769d739d5270cbcc7d65bf",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/__init__.py": {
-    "mtime": 1794047081.9523509,
-    "seen": 1794227779.4161294,
+    "mtime": 1794909082.9627292,
+    "seen": 1796987998.936444,
     "ast_hash": "ff76daa35eb5b112c005cbd644420fbe",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/engine.py": {
-    "mtime": 1794476843.463378,
-    "seen": 1794479095.3530698,
-    "ast_hash": "d578838ccf101692513a8215d733f2e4",
+    "mtime": 1796556244.7427468,
+    "seen": 1796987998.936489,
+    "ast_hash": "ea285a0c6b93db9c0b1987259493011b",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/models/__init__.py": {
-    "mtime": 1794227435.0962133,
-    "seen": 1794227779.416159,
-    "ast_hash": "1bdecae4c97d7b4713d274e5b2a49812",
+    "mtime": 1796042057.6984808,
+    "seen": 1796987998.936498,
+    "ast_hash": "6f6042ac139f362aa066423de9c1993d",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/models/events.py": {
-    "mtime": 1794227435.256229,
-    "seen": 1794227779.4161692,
-    "ast_hash": "4acc86d4c18f8ce08a5b6f064def0d64",
+    "mtime": 1796556244.7427468,
+    "seen": 1796987998.9365063,
+    "ast_hash": "30138ad4d925652d265067f0094f554d",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/models/plan.py": {
-    "mtime": 1794227372.3740015,
-    "seen": 1794227779.4161787,
-    "ast_hash": "8ad29754fca07ef9c759233a62f96828",
+    "mtime": 1796042057.6984808,
+    "seen": 1796987998.9365146,
+    "ast_hash": "9d1123f4f9a44516b2ca0705359da008",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/models/retrieval.py": {
-    "mtime": 1794227381.822952,
-    "seen": 1794227779.416188,
-    "ast_hash": "54490346b3499a6869cbee0137f49dc4",
+    "mtime": 1796042057.6984808,
+    "seen": 1796987998.9365234,
+    "ast_hash": "0a677ed8ff66a557036552b5da409c8f",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/models/scopes.py": {
-    "mtime": 1794227363.909145,
-    "seen": 1794227779.4161983,
-    "ast_hash": "3177b99c1bd57c1a44333af868039d75",
+    "mtime": 1796042057.6984808,
+    "seen": 1796987998.9365323,
+    "ast_hash": "57650987dd743e478bd232523d16784f",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/models/sources.py": {
-    "mtime": 1794390547.0391107,
-    "seen": 1794393117.3447301,
-    "ast_hash": "bbed611eb57a023607ca2b0e1202af30",
+    "mtime": 1796556375.4123387,
+    "seen": 1796987998.9365408,
+    "ast_hash": "f915aa616dbcc815103e4c5feb4f5227",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/planner.py": {
-    "mtime": 1794392893.7660615,
-    "seen": 1794393117.3447418,
-    "ast_hash": "b62949022f969af1e49412c77c08c46c",
+    "mtime": 1796386009.564216,
+    "seen": 1796987998.93655,
+    "ast_hash": "97a6e1934c9e483a1ce70ee7b6d7c4d1",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/prompts.py": {
-    "mtime": 1794392894.7820385,
-    "seen": 1794393117.3447547,
-    "ast_hash": "578e8d43263ad5c55d4bf0374e798a98",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-ai/src/hermes_ai/chat/retriever.py": {
-    "mtime": 1794308247.976654,
-    "seen": 1794309386.773026,
-    "ast_hash": "ffcd52446505ff8e9cee681e22240703",
+    "mtime": 1796556239.9305408,
+    "seen": 1796987998.9365585,
+    "ast_hash": "97fcd156c3e91e0701af0bab2e5c0980",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/web.py": {
-    "mtime": 1794393342.3128445,
-    "seen": 1794417932.4653745,
-    "ast_hash": "3e9c5623b023a44673d27131e727b935",
+    "mtime": 1794909082.96673,
+    "seen": 1796987998.9365854,
+    "ast_hash": "b6c8dce4ccebec9cf8ba6b61f4dc8e1f",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/client.py": {
-    "mtime": 1794309627.1227145,
-    "seen": 1794390092.8203902,
-    "ast_hash": "7e176c7b91c06b78df4dad3b2273cac6",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.936594,
+    "ast_hash": "6da47a8915ba424a4b1815bfa5ba1f32",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/core/__init__.py": {
-    "mtime": 1791894688.245864,
-    "seen": 1794227779.4162567,
-    "ast_hash": "d8df300a29a82500be5acfeac121a119",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9366026,
+    "ast_hash": "c7a004dd829221aaceca3df9a4d4a489",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/core/config.py": {
-    "mtime": 1794258494.6367018,
-    "seen": 1794259120.3455458,
-    "ast_hash": "f5380f462031d2e04a0522ed15ff52ee",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9366107,
+    "ast_hash": "7d9005d0091692d5a2ce0ba7f922f19c",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/core/constants.py": {
-    "mtime": 1793965294.8816288,
-    "seen": 1794227779.416272,
-    "ast_hash": "4aaa06c2c8b21c364e879d714fc016d7",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9366193,
+    "ast_hash": "59f8dc381be0dbf05cab1f82e31ecbc8",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/exceptions.py": {
-    "mtime": 1793965294.8816288,
-    "seen": 1794227779.4162793,
+    "mtime": 1794941180.6998713,
+    "seen": 1796987998.9366279,
     "ast_hash": "c85bcabce10aa7cad2326335a3ec24db",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/extractors/__init__.py": {
-    "mtime": 1791894688.2498639,
-    "seen": 1794227779.4162867,
-    "ast_hash": "76f098135169d42c242ba22458109539",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-ai/src/hermes_ai/extractors/events.py": {
-    "mtime": 1794392899.0179439,
-    "seen": 1794393117.3449376,
-    "ast_hash": "753a343ae6ef7abcf28663698c27213a",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.936637,
+    "ast_hash": "3fbd4f0f74f0dbdb2c26189b28eed22c",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/extractors/tl.py": {
-    "mtime": 1794392900.741906,
-    "seen": 1794393117.34495,
+    "mtime": 1794909082.9707313,
+    "seen": 1796987998.9366887,
     "ast_hash": "65309a108cbbfcca56e5a420a9d9ad8d",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/models/__init__.py": {
-    "mtime": 1791894688.2498639,
-    "seen": 1794227779.4163089,
-    "ast_hash": "9abb0f2a9b94589ba1bcea8c740f57bf",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-ai/src/hermes_ai/models/events.py": {
-    "mtime": 1793107546.5940115,
-    "seen": 1794227779.416317,
-    "ast_hash": "582aa03b5e1640e23f62c6117de75cb3",
+    "mtime": 1796464106.9460502,
+    "seen": 1796987998.9366972,
+    "ast_hash": "3420ae46f2c6e08c7dc43f02af98db8f",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/models/tl.py": {
@@ -1248,44 +1188,44 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/services/geocoding.py": {
-    "mtime": 1793965294.889631,
-    "seen": 1794227779.4163394,
-    "ast_hash": "80144290e6c1e7cbe96228dc1df3badc",
+    "mtime": 1796463984.9349525,
+    "seen": 1796987998.9371555,
+    "ast_hash": "e4dd10213e5e26750c937e4eca0d6404",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/services/llm.py": {
-    "mtime": 1794261841.8918374,
-    "seen": 1794262078.3527505,
-    "ast_hash": "e8bfba607d3b5158b0f3422c8a0a072e",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.937176,
+    "ast_hash": "f3d3a4318af9a016e4ee3d4de8b2e5b9",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/utils/__init__.py": {
-    "mtime": 1791894688.2498639,
-    "seen": 1794227779.4163547,
-    "ast_hash": "1f4611e6174c4fb83fb8f7cfd7c320c6",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9371853,
+    "ast_hash": "4326f5da2568780c739fcdc2f6e4a6f3",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/utils/coercion.py": {
-    "mtime": 1791894688.2498639,
-    "seen": 1794227779.4163625,
-    "ast_hash": "3bb1c25f758d079c61e1ca40752234a3",
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9371965,
+    "ast_hash": "e10ae91cfb2c17b412b9163aa9081367",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/utils/prompts.py": {
-    "mtime": 1794392684.1316125,
-    "seen": 1794393117.3450532,
-    "ast_hash": "1a42eb6ad5ae1774532f7f1bb2ea3afe",
+    "mtime": 1796463416.3845184,
+    "seen": 1796987998.9372058,
+    "ast_hash": "c8d408be93228b0540fe45a531a73d7d",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/utils/rate_limiter.py": {
-    "mtime": 1793965294.889631,
-    "seen": 1794227779.416378,
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.9372163,
     "ast_hash": "97e8aadf877db80d23f9bc78e76221e5",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/utils/tracing.py": {
-    "mtime": 1794262182.3879216,
-    "seen": 1794302736.0696487,
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.937235,
     "ast_hash": "f53371cc050f27a59a29e4ed4762a587",
     "semantic_hash": ""
   },
@@ -1302,93 +1242,93 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_citations.py": {
-    "mtime": 1794048778.1175725,
-    "seen": 1794227779.4164078,
-    "ast_hash": "42b6f7fcbb8e2b1f17df6bf9aa2c25e0",
+    "mtime": 1796557549.1617575,
+    "seen": 1796987998.9375808,
+    "ast_hash": "f701c3889b15435c6f20777fea93c211",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_engine.py": {
-    "mtime": 1794309426.847369,
-    "seen": 1794390092.8205302,
-    "ast_hash": "0b8412a607cbd1aafc1cafd660d4b9ea",
+    "mtime": 1796385018.3978782,
+    "seen": 1796987998.9375906,
+    "ast_hash": "e3045448635d8a31221d7503676504fa",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_models.py": {
-    "mtime": 1794249111.6046648,
-    "seen": 1794249153.918527,
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.9376006,
     "ast_hash": "56b04db45136f43869d0b2205046c5b7",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_planner.py": {
-    "mtime": 1794392735.48728,
-    "seen": 1794393117.3451416,
-    "ast_hash": "b25756dc67a7123a27eb3c6c4ea22c04",
+    "mtime": 1796385010.1176236,
+    "seen": 1796987998.9376097,
+    "ast_hash": "19ebe72d65ebf8d47df2f5cead5a769a",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_prompts.py": {
-    "mtime": 1794392906.7257771,
-    "seen": 1794393117.3451545,
-    "ast_hash": "5706af3a3fe8cc502a039d37acfb8ce4",
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.937619,
+    "ast_hash": "357f29ea37bcebe78786c5c16105a9d6",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_retriever.py": {
-    "mtime": 1794049466.3699696,
-    "seen": 1794227779.416447,
-    "ast_hash": "2cfd90140adb62206772acb5b499e7b9",
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.9376283,
+    "ast_hash": "1075849fa1afb1557582dab0b4b3438b",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_web.py": {
-    "mtime": 1794392907.9097521,
-    "seen": 1794393117.345176,
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.937638,
     "ast_hash": "7872724c317d36deaa6082cc1f669eec",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_chat_wiring.py": {
-    "mtime": 1794309428.5074298,
-    "seen": 1794390092.8205678,
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.9376469,
     "ast_hash": "0a10a9b8990673bb64be98211cd3bdfd",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_client.py": {
-    "mtime": 1794261762.1940134,
-    "seen": 1794262078.3529236,
-    "ast_hash": "df23481ec6fd871971308bad4810703c",
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.9376554,
+    "ast_hash": "b5aa6a73231a78677429f6d4d3c6a023",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_foundation.py": {
-    "mtime": 1794259158.652199,
-    "seen": 1794261540.7271109,
-    "ast_hash": "2d79658653253a3f6b03dc723b2a5df1",
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.9376748,
+    "ast_hash": "3540077f545b3a53e45e9329009321b1",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_geocoding.py": {
-    "mtime": 1794259159.9522247,
-    "seen": 1794261540.727122,
-    "ast_hash": "8ced279ecc1f6d7acc941798c4d74506",
+    "mtime": 1796464107.1940563,
+    "seen": 1796987998.9376833,
+    "ast_hash": "50c5bcdcaf4e284c3bbcaf5a846d89ee",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_import_isolation.py": {
-    "mtime": 1794309430.751512,
-    "seen": 1794390092.8205926,
+    "mtime": 1794909082.9787333,
+    "seen": 1796987998.9376924,
     "ast_hash": "4c9570f38d3a626fc94ce71cdd513292",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_llm_service.py": {
-    "mtime": 1794261763.454042,
-    "seen": 1794262078.3529682,
-    "ast_hash": "596602f98328250d9fe824458d8042be",
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.9377103,
+    "ast_hash": "3b1483878a138238a2cc240c422559b0",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_rate_limiter.py": {
-    "mtime": 1794259162.7642803,
-    "seen": 1794261540.727154,
-    "ast_hash": "c9acab4bf4d391d4e72433f1346d540d",
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.9377189,
+    "ast_hash": "ea016efc1aa5b4dbce1f25851d014907",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/migrations/env.py": {
-    "mtime": 1794472003.0968409,
-    "seen": 1794472221.6361024,
-    "ast_hash": "d95136dc2345e8274ab1d6a094c53a98",
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9377446,
+    "ast_hash": "542ee17f18f86917c8ad9a35d86f5367",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/migrations/versions/2ec3541646e8_initial_schema.py": {
@@ -1434,8 +1374,8 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/migrations/versions/c2d3e4f5a6b7_add_events_fts_index.py": {
-    "mtime": 1794047533.4373863,
-    "seen": 1794227779.416578,
+    "mtime": 1794909082.9827342,
+    "seen": 1796987998.9390016,
     "ast_hash": "9f24f05b9a3e2b842c9fe26c273792d2",
     "semantic_hash": ""
   },
@@ -1482,99 +1422,87 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/project.json": {
-    "mtime": 1793107546.5940115,
-    "seen": 1794227779.416639,
+    "mtime": 1794909083.0307462,
+    "seen": 1796987998.9403782,
     "ast_hash": "523785827ff726187df5e14d580a146a",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/pyproject.toml": {
-    "mtime": 1793107546.5940115,
-    "seen": 1794227779.416647,
+    "mtime": 1794909083.0587533,
+    "seen": 1796987998.9403884,
     "ast_hash": "5d97c742a46c6302f4becab256c3b04c",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/__init__.py": {
-    "mtime": 1791894688.257864,
-    "seen": 1794227779.4166543,
-    "ast_hash": "ca994956b14ec7c70cbd60dda2cece7c",
+    "mtime": 1796718335.9653735,
+    "seen": 1796987998.9403985,
+    "ast_hash": "0587cafbf08603173ff0f7e062ebdcfe",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/base.py": {
-    "mtime": 1794479184.8347259,
-    "seen": 1794479193.9530702,
+    "mtime": 1795027358.5014625,
+    "seen": 1796987998.940408,
     "ast_hash": "51736baa71e77dcca0d9e85e11b16b5c",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/data/sources.json": {
-    "mtime": 1793107546.5940115,
-    "seen": 1794227779.4166846,
-    "ast_hash": "a968c4242e4e52723cda89a28aefcd6d",
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9404173,
+    "ast_hash": "cf4fd96d4c854146c00bcf6102e3e463",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/enums.py": {
-    "mtime": 1794417571.4729753,
-    "seen": 1794417932.4660065,
-    "ast_hash": "50c4daa94c46610290e0a0c038463417",
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9404266,
+    "ast_hash": "a1291442acb2bc8f85a833ff14ef3b1d",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/models/__init__.py": {
-    "mtime": 1791894688.257864,
-    "seen": 1794227779.4166992,
-    "ast_hash": "5a1aca5834ffeb58fedcccf3dbcf13cb",
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9404447,
+    "ast_hash": "401490b9cc71e8455daff9d0b37d764e",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/models/article.py": {
-    "mtime": 1794417589.0137193,
-    "seen": 1794417932.4660275,
-    "ast_hash": "e79509d36d769884c768b9c96c6a0131",
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.940454,
+    "ast_hash": "ae884ba2eaa0b6c28cf9224d136279dc",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/models/event.py": {
-    "mtime": 1794474668.3050497,
-    "seen": 1794474924.5561426,
-    "ast_hash": "8919f475916b0f5cc21c374b193d17c3",
+    "mtime": 1796299908.6827343,
+    "seen": 1796987998.9404888,
+    "ast_hash": "54304c7ef43d93f664335d1edb8d9fa5",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/models/event_tl.py": {
-    "mtime": 1791894688.2618642,
-    "seen": 1794227779.416722,
-    "ast_hash": "34d8af768be7b4d0a7d42a41c6385720",
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9405155,
+    "ast_hash": "2cb1060bd2eb065a7e839716f220f452",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/models/geocode_cache.py": {
-    "mtime": 1794417589.0137193,
-    "seen": 1794417932.4660592,
+    "mtime": 1794909083.0587533,
+    "seen": 1796987998.9405248,
     "ast_hash": "e91b4fb02c9172afa2943d2cee859916",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/models/source.py": {
-    "mtime": 1794417589.02572,
-    "seen": 1794417932.46607,
-    "ast_hash": "c9bd235631df078d111f087e1516d60b",
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9405339,
+    "ast_hash": "e62d3e18177499899aefef1a87ddfb55",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/protocols.py": {
-    "mtime": 1794413143.6814826,
-    "seen": 1794417932.4660802,
-    "ast_hash": "d42d7dad6fe18f48df667fac8c27abc8",
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9405606,
+    "ast_hash": "b725dd8c09d0b94f2d02ccdb4f07559a",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/services/__init__.py": {
-    "mtime": 1794048027.2863739,
-    "seen": 1794227779.4167528,
-    "ast_hash": "14cf84f2f71b722ab2721cdfb62e23b1",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-db/src/hermes_db/services/article.py": {
-    "mtime": 1794474830.643043,
-    "seen": 1794474924.5562031,
-    "ast_hash": "df306cb6f91d9077463a3212c8a6a3ff",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-db/src/hermes_db/services/event.py": {
-    "mtime": 1794417571.4529746,
-    "seen": 1794417932.4661107,
-    "ast_hash": "2c99fa7dad560d520254e9c63aaa3377",
+    "mtime": 1796987406.657489,
+    "seen": 1796987998.9406955,
+    "ast_hash": "2cac71ba4026eddb1d43a1b5112758f9",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/services/geocode.py": {
@@ -1583,22 +1511,16 @@
     "ast_hash": "6ff378649f37a09b46fef6d32d22b72f",
     "semantic_hash": ""
   },
-  "libs/shared/hermes-db/src/hermes_db/services/ranking.py": {
-    "mtime": 1794474836.2348409,
-    "seen": 1794474924.5562334,
-    "ast_hash": "6cf45b8dc15b3176d93fc826ac50df99",
-    "semantic_hash": ""
-  },
   "libs/shared/hermes-db/src/hermes_db/services/search.py": {
-    "mtime": 1794474806.8440127,
-    "seen": 1794474924.5562441,
-    "ast_hash": "b674e9b598929b0d3181204b58727131",
+    "mtime": 1796042057.7184808,
+    "seen": 1796987998.9409761,
+    "ast_hash": "7c5a617f5ce3d086e821f7837f648149",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/services/source.py": {
-    "mtime": 1794474833.7629292,
-    "seen": 1794474924.5562549,
-    "ast_hash": "9b877337c6717ae8fb15e6f252f60494",
+    "mtime": 1796900660.3975308,
+    "seen": 1796987998.9409864,
+    "ast_hash": "3af4ab978cb3c06d60fed949e6c84774",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/services/tl.py": {
@@ -1608,9 +1530,9 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/session.py": {
-    "mtime": 1794417571.464975,
-    "seen": 1794417932.4661715,
-    "ast_hash": "ad1bbd0e6950719d799c360d3d5b83c1",
+    "mtime": 1796900660.669538,
+    "seen": 1796987998.9412327,
+    "ast_hash": "7474bac9b228532b7686e4bb5ab8a8fb",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/__init__.py": {
@@ -1620,39 +1542,39 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/conftest.py": {
-    "mtime": 1794417366.7443693,
-    "seen": 1794417932.4661934,
-    "ast_hash": "120c3da5771e87abedf9214f8db2152f",
+    "mtime": 1796042057.7184808,
+    "seen": 1796987998.941438,
+    "ast_hash": "a55de31ded71c226256c9e8eeb6c1878",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_article_service.py": {
-    "mtime": 1791894688.2618642,
-    "seen": 1794227779.4168355,
-    "ast_hash": "38fd203dc2746a7bca0d143333412c04",
+    "mtime": 1796987521.136046,
+    "seen": 1796987998.9414673,
+    "ast_hash": "7af0173423e148a6d3fd8bee2b81663b",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_base.py": {
-    "mtime": 1794474827.3991647,
-    "seen": 1794474924.5563352,
+    "mtime": 1794909083.0627544,
+    "seen": 1796987998.941477,
     "ast_hash": "24d7a7652ed71a744e8c367aa2d7c525",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_enums.py": {
-    "mtime": 1793107546.5980117,
-    "seen": 1794227779.4168587,
-    "ast_hash": "4b077a8a0222560d0c176617efa5e9ad",
+    "mtime": 1796042057.722481,
+    "seen": 1796987998.9414868,
+    "ast_hash": "0cb5a04234249e1b10fab548c4012b54",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_event_fts.py": {
-    "mtime": 1794047547.4139051,
-    "seen": 1794227779.4168663,
+    "mtime": 1794909083.0667553,
+    "seen": 1796987998.9414968,
     "ast_hash": "8b378ac4c3eeaf0d7299ddc3b704efaa",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_event_service.py": {
-    "mtime": 1794417571.468975,
-    "seen": 1794417932.4662516,
-    "ast_hash": "638eaca5eac83eddd39b2fa819dc8f0b",
+    "mtime": 1796986629.2556405,
+    "seen": 1796987998.9415329,
+    "ast_hash": "07d3f68821875807e3a5646aadfd8f63",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_geocode_service.py": {
@@ -1662,39 +1584,33 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_models.py": {
-    "mtime": 1794413728.4668937,
-    "seen": 1794417932.466271,
-    "ast_hash": "a80122b1ecbb6bddea13c20aafc3ff10",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-db/tests/test_ranking.py": {
-    "mtime": 1794413467.2443855,
-    "seen": 1794417932.4662812,
-    "ast_hash": "e4d012d3e78767191cb654913cee305d",
+    "mtime": 1796299908.6827343,
+    "seen": 1796987998.9417496,
+    "ast_hash": "314ea193972e9c57ce31b831fc93fe58",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_search_service.py": {
-    "mtime": 1794474812.7637541,
-    "seen": 1794474924.556405,
-    "ast_hash": "8c95bec7469f592ff1378bcab1d34ebc",
+    "mtime": 1796042057.722481,
+    "seen": 1796987998.9417775,
+    "ast_hash": "bd8d4273866cd1a2d534b19aadc13373",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_services.py": {
-    "mtime": 1791894688.2658641,
-    "seen": 1794227779.4169128,
-    "ast_hash": "9cddfaf3bede0141b41983516621b52a",
+    "mtime": 1796987807.1888547,
+    "seen": 1796987998.941786,
+    "ast_hash": "d04fe583c5eceb8ac7bfa5800034f7c7",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_session.py": {
-    "mtime": 1794417390.677367,
-    "seen": 1794417932.4663117,
-    "ast_hash": "0701ab4bd66a29a7188da96d5926a45c",
+    "mtime": 1796900685.8421993,
+    "seen": 1796987998.9417953,
+    "ast_hash": "c0e6ac32a4a5555a6667f864c182820a",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_source_service.py": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4169285,
-    "ast_hash": "de18801f71951e082730bd227db227cc",
+    "mtime": 1796900685.6621947,
+    "seen": 1796987998.9418037,
+    "ast_hash": "53c44a883c39ae9e780057ad7426f3d5",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/components.json": {
@@ -1716,39 +1632,39 @@
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/components/ui/button.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4169586,
-    "ast_hash": "e34e1def4af05bdee86065ee3f646613",
+    "mtime": 1796385245.947766,
+    "seen": 1796987998.9422703,
+    "ast_hash": "e5d185826f6b9edde35e50886033e666",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/components/ui/input.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4169657,
-    "ast_hash": "16fcc3900e0f8155c242d1291ada58a9",
+    "mtime": 1794909083.0867603,
+    "seen": 1796987998.94228,
+    "ast_hash": "f51b724ab2b265e663bd751fa1582e6b",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/components/ui/label.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.416973,
-    "ast_hash": "8bd2445c67e63e54313623cc69a9c277",
+    "mtime": 1794909083.0867603,
+    "seen": 1796987998.942289,
+    "ast_hash": "81eee469d53b1489b7a8dd32f353bf7c",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/components/ui/separator.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4169807,
+    "mtime": 1794909083.0867603,
+    "seen": 1796987998.9422987,
     "ast_hash": "59ab01a4389f3f07083b08425a4a7776",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/components/ui/textarea.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4169881,
-    "ast_hash": "cd1359a6c56f353fea6062a534ff1f95",
+    "mtime": 1794909083.0867603,
+    "seen": 1796987998.942308,
+    "ast_hash": "ccc021c3e7283e48a5798cd85e380225",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/index.ts": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.416996,
-    "ast_hash": "4449c74fdf959cd4dea006c71bd85d3f",
+    "mtime": 1794909083.0867603,
+    "seen": 1796987998.942317,
+    "ast_hash": "6d9654cd7a06015da106a724fa69cb9e",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/BootSequence.tsx": {
@@ -1758,39 +1674,39 @@
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/HermesWordmark.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4170113,
+    "mtime": 1794909083.0947623,
+    "seen": 1796987998.9424965,
     "ast_hash": "8c7b4da0d1ed5ebe5c35f1a47e8e0a12",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/LiveClock.tsx": {
-    "mtime": 1793965294.889631,
-    "seen": 1794227779.417019,
-    "ast_hash": "7a6c0c8c1f0512481458ab89fd2af10e",
+    "mtime": 1794909083.0947623,
+    "seen": 1796987998.9425058,
+    "ast_hash": "d3ce057f6b25d4611ad0af64f0045233",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/OAuthButtonGroup.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4170272,
+    "mtime": 1794909083.1707814,
+    "seen": 1796987998.9425159,
     "ast_hash": "d58e13641e3ea81fd74c15dd8947d271",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/RollButton.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4170344,
-    "ast_hash": "6ac03857afdedeea557723407718b434",
+    "mtime": 1796385245.9677665,
+    "seen": 1796987998.9425254,
+    "ast_hash": "f8319b25a4671331c86141106afbfe2e",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/TacticalActionBtn.tsx": {
-    "mtime": 1793107546.602012,
-    "seen": 1794227779.4170425,
-    "ast_hash": "d30963284b2ad6e7592933a0ed52241c",
+    "mtime": 1796385246.0037673,
+    "seen": 1796987998.9425347,
+    "ast_hash": "5a75e1987bb9ba461b082d4ce53e7831",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/ui-components.spec.tsx": {
-    "mtime": 1788951378.083959,
-    "seen": 1794227779.41705,
-    "ast_hash": "b3cddda49df3e26a08c37a5da45b1019",
+    "mtime": 1794909083.1707814,
+    "seen": 1796987998.942544,
+    "ast_hash": "316d6b48e4ea4b766d6a2f541f41ac17",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/src/lib/ui-components.tsx": {
@@ -1818,9 +1734,9 @@
     "semantic_hash": ""
   },
   "libs/shared/ui-components/tsconfig.spec.json": {
-    "mtime": 1788951378.083959,
-    "seen": 1794227779.4170947,
-    "ast_hash": "dadb4e01e916b90fb7be28903d425e86",
+    "mtime": 1794909083.1707814,
+    "seen": 1796987998.9431877,
+    "ast_hash": "510c74467547b213649b63e76162e97c",
     "semantic_hash": ""
   },
   "libs/shared/ui-components/vite.config.mts": {
@@ -1836,44 +1752,44 @@
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/done.json": {
-    "mtime": 1794151815.5930564,
-    "seen": 1794227779.4171245,
-    "ast_hash": "0f5b17b1584135477fa624b19abccd51",
+    "mtime": 1796556583.5052297,
+    "seen": 1796987998.9435031,
+    "ast_hash": "3b9e1ffcc62e214da957abc165454f83",
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/error.json": {
-    "mtime": 1794151815.5930564,
-    "seen": 1794227779.4171445,
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9435134,
     "ast_hash": "503e79faa3362a269d8739628eb16643",
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/request-event.json": {
-    "mtime": 1794151815.5930564,
-    "seen": 1794227779.4171548,
-    "ast_hash": "8edb2b5021875171d4e3622773863b97",
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9435232,
+    "ast_hash": "9b98667004ae68dd10f4bd5636ba48fc",
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/request-global.json": {
-    "mtime": 1794151815.5770402,
-    "seen": 1794227779.417165,
-    "ast_hash": "592e29d3e6fbf0be49ef8c2d95b641ac",
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9435325,
+    "ast_hash": "8deb29d78d24bbda8b3a5981d9481842",
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/request.json": {
-    "mtime": 1794151815.5930564,
-    "seen": 1794227779.4171746,
-    "ast_hash": "e867cb4192c7b92b45df0d86cf2e0daa",
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9435427,
+    "ast_hash": "80a8843adf63c9c7f17cd658febd4bb4",
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/sources.json": {
-    "mtime": 1794151815.5930564,
-    "seen": 1794227779.4171844,
-    "ast_hash": "3a5bb4566c7e95aa5f1df1295b809b93",
+    "mtime": 1796556590.53753,
+    "seen": 1796987998.9435525,
+    "ast_hash": "9752b2332b10365b2a5c646ea9696edb",
     "semantic_hash": ""
   },
   "libs/shared/util-types/fixtures/chat/status.json": {
-    "mtime": 1794151815.5770402,
-    "seen": 1794227779.417193,
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9435623,
     "ast_hash": "6818e80687b634905cd1b7439978d4f4",
     "semantic_hash": ""
   },
@@ -1890,15 +1806,15 @@
     "semantic_hash": ""
   },
   "libs/shared/util-types/src/lib/api-types.spec.ts": {
-    "mtime": 1794151841.8924646,
-    "seen": 1794227779.4172204,
-    "ast_hash": "779cdbae23542c1c5261398bb0e104cf",
+    "mtime": 1796556583.6852374,
+    "seen": 1796987998.9439597,
+    "ast_hash": "ee10e54d55680b2075ab4bdaaf9d3345",
     "semantic_hash": ""
   },
   "libs/shared/util-types/src/lib/api-types.ts": {
-    "mtime": 1794151674.283094,
-    "seen": 1794227779.4172306,
-    "ast_hash": "69050778445bf0fb3ca6655f6369519f",
+    "mtime": 1796556375.4243393,
+    "seen": 1796987998.94397,
+    "ast_hash": "e2ef99aaede29eb646624c7fb81bf554",
     "semantic_hash": ""
   },
   "libs/shared/util-types/src/lib/util-types.ts": {
@@ -1914,129 +1830,129 @@
     "semantic_hash": ""
   },
   "libs/shared/util-types/tsconfig.lib.json": {
-    "mtime": 1794151833.0432372,
-    "seen": 1794227779.417266,
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9442818,
     "ast_hash": "d49542fd69d75702ed077b9a8be21e0e",
     "semantic_hash": ""
   },
   "libs/shared/util-types/tsconfig.spec.json": {
-    "mtime": 1794151833.0432372,
-    "seen": 1794227779.4172735,
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.944292,
     "ast_hash": "3925059fcae62ef0715e634baa7924ef",
     "semantic_hash": ""
   },
   "libs/shared/util-types/vite.config.mts": {
-    "mtime": 1794151833.0392346,
-    "seen": 1794227779.417281,
+    "mtime": 1794909083.1747825,
+    "seen": 1796987998.9443014,
     "ast_hash": "967151abd9f11ac4e48f549d37048153",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/project.json": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4172893,
+    "mtime": 1794909083.2387986,
+    "seen": 1796987998.9443119,
     "ast_hash": "69d85be9114e2964ecd6a805973e5f53",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/pyproject.toml": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4172971,
+    "mtime": 1794909083.2427995,
+    "seen": 1796987998.9443216,
     "ast_hash": "d39219c89fb9ebb70983f37f9213119a",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/src/utils_py/__init__.py": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173048,
-    "ast_hash": "1a5c256124ef4e31a568bca2358b3739",
+    "mtime": 1794909083.2427995,
+    "seen": 1796987998.9443307,
+    "ast_hash": "d20135ca5665c5cf429dcc16d7c7eb36",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/src/utils_py/hello.py": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173129,
+    "mtime": 1794909083.2427995,
+    "seen": 1796987998.94434,
     "ast_hash": "d1525fd53ef8b9f4b72539b49548c56d",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/tests/__init__.py": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173203,
+    "mtime": 1794909083.2508016,
+    "seen": 1796987998.9443603,
     "ast_hash": "3b3fc691efa23b65b3d5ff99410ab360",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/tests/conftest.py": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.417328,
+    "mtime": 1794909083.2708066,
+    "seen": 1796987998.9443693,
     "ast_hash": "ee0dc597fa1c46be344230fe3cad5f3b",
     "semantic_hash": ""
   },
   "libs/shared/utils/py/tests/test_hello.py": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173357,
+    "mtime": 1794909083.2788086,
+    "seen": 1796987998.9443786,
     "ast_hash": "06b6d7756ce9716fbc636190f62126af",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/eslint.config.mjs": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173434,
+    "mtime": 1794909083.2908115,
+    "seen": 1796987998.9443972,
     "ast_hash": "023aac013e6104ae5b38b9dada52c216",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/package.json": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173515,
+    "mtime": 1794909083.3148177,
+    "seen": 1796987998.9444065,
     "ast_hash": "88f01772de80b1db661817b1ff2f86e6",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/src/index.ts": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173589,
+    "mtime": 1794909083.3188186,
+    "seen": 1796987998.9444158,
     "ast_hash": "f41bb965ff1d94df25af98d42ceaa297",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/src/lib/utils-ts.spec.ts": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.4173665,
+    "mtime": 1794909083.3188186,
+    "seen": 1796987998.944425,
     "ast_hash": "be14a48aa01ae2c4d28d4dfe5bb9c548",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/src/lib/utils-ts.ts": {
-    "mtime": 1793107546.606012,
-    "seen": 1794227779.417375,
+    "mtime": 1794909083.3308215,
+    "seen": 1796987998.944435,
     "ast_hash": "89214545a2cc5ed0a5d71828ca193e45",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/tsconfig.json": {
-    "mtime": 1793107546.6100123,
-    "seen": 1794227779.4173827,
+    "mtime": 1794909083.3428247,
+    "seen": 1796987998.9444442,
     "ast_hash": "0215153e41326950936c8469b868958f",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/tsconfig.lib.json": {
-    "mtime": 1793107546.6100123,
-    "seen": 1794227779.4173906,
+    "mtime": 1794909083.3708317,
+    "seen": 1796987998.9444535,
     "ast_hash": "138c93e0919b68fcfeedc49d6345746a",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/tsconfig.spec.json": {
-    "mtime": 1793107546.6100123,
-    "seen": 1794227779.4173982,
+    "mtime": 1794909083.3788335,
+    "seen": 1796987998.9444628,
     "ast_hash": "3b7c5e6d2741f78a448c6e7dd3fbba0c",
     "semantic_hash": ""
   },
   "libs/shared/utils/ts/vitest.config.mts": {
-    "mtime": 1793107546.6100123,
-    "seen": 1794227779.4174056,
+    "mtime": 1794909083.3828347,
+    "seen": 1796987998.9444716,
     "ast_hash": "374320cebad949419ea110efff6c4b4f",
     "semantic_hash": ""
   },
   "nx.json": {
-    "mtime": 1788951378.0919592,
-    "seen": 1794227779.417424,
-    "ast_hash": "5214782dad4da9ef62eb650feddc617e",
+    "mtime": 1794909083.3828347,
+    "seen": 1796987998.9444802,
+    "ast_hash": "916b1811ed181e7da70d0b2cf63ba1fb",
     "semantic_hash": ""
   },
   "opencode.json": {
-    "mtime": 1794249007.678807,
-    "seen": 1794249153.920752,
-    "ast_hash": "893097ca359105e2037caf3d722cf12c",
+    "mtime": 1795863064.629727,
+    "seen": 1796987998.9444902,
+    "ast_hash": "fe7540ddf01da7e69ae9faad9fb66cb5",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-10-20-multi-source-ingestion-and-ranking/.openspec.yaml": {
@@ -2046,20 +1962,20 @@
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/.openspec.yaml": {
-    "mtime": 1794046254.7577736,
-    "seen": 1794227779.4174562,
+    "mtime": 1794909083.3908367,
+    "seen": 1796987998.9446816,
     "ast_hash": "a510889d41a0da0bc16f9dd0a03505b8",
     "semantic_hash": ""
   },
   "openspec/config.yaml": {
     "mtime": 1793107546.6140122,
     "seen": 1794227779.4174638,
-    "ast_hash": "500a0a16229f8fd0848dc7cff85d21e9",
+    "ast_hash": "",
     "semantic_hash": ""
   },
   "package.json": {
-    "mtime": 1794152268.7040424,
-    "seen": 1794227779.4174716,
+    "mtime": 1794909083.4268456,
+    "seen": 1796987998.9447026,
     "ast_hash": "8e771b557f00ffc907483d536d920dc8",
     "semantic_hash": ""
   },
@@ -2070,146 +1986,140 @@
     "semantic_hash": ""
   },
   "project.json": {
-    "mtime": 1793107546.6260128,
-    "seen": 1794227779.4174926,
+    "mtime": 1794909083.4428496,
+    "seen": 1796987998.944851,
     "ast_hash": "35a79b81e0f2d4e2b626b153a94ae9d3",
     "semantic_hash": ""
   },
   "pyproject.toml": {
-    "mtime": 1793107546.6260128,
-    "seen": 1794227779.4175029,
-    "ast_hash": "4562fa6d44254be70e479b922003f4be",
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9448602,
+    "ast_hash": "252055ea8e1db2d27a71501dd6026408",
     "semantic_hash": ""
   },
   "skills-lock.json": {
-    "mtime": 1793965294.9376438,
-    "seen": 1794227779.4175127,
+    "mtime": 1794909083.4588537,
+    "seen": 1796987998.944869,
     "ast_hash": "0b533b67924c3235b6ed91d263e7fdc9",
     "semantic_hash": ""
   },
   "tsconfig.base.json": {
-    "mtime": 1794152282.8797429,
-    "seen": 1794227779.4175205,
+    "mtime": 1794909083.4668558,
+    "seen": 1796987998.9448783,
     "ast_hash": "b576524389fcc02bb3de4ff3ca621192",
     "semantic_hash": ""
   },
   "tsconfig.json": {
-    "mtime": 1794151980.207391,
-    "seen": 1794227779.4175303,
+    "mtime": 1794909083.4668558,
+    "seen": 1796987998.9448876,
     "ast_hash": "ca1b14c2b2094edb85a4000becf689e7",
     "semantic_hash": ""
   },
   "vitest.workspace.ts": {
-    "mtime": 1793965294.9736533,
-    "seen": 1794227779.417541,
+    "mtime": 1794909083.6188939,
+    "seen": 1796987998.9448967,
     "ast_hash": "d536364853852c99f5f89e4f0b9890d7",
     "semantic_hash": ""
   },
-  ".agents/rules/explanations.md": {
-    "mtime": 1794312655.8165216,
-    "seen": 1794390092.821446,
-    "ast_hash": "13ae4a14dd637d104c9bf917c0265f5f",
-    "semantic_hash": ""
-  },
   ".agents/rules/python-standards.md": {
-    "mtime": 1793965294.8136108,
-    "seen": 1794227779.4175594,
-    "ast_hash": "38998d5ae105bfb71d425d394ec676d1",
+    "mtime": 1794909081.9024618,
+    "seen": 1796987998.9449062,
+    "ast_hash": "44f7d589119bf0ea2476ea9acf2c6dde",
     "semantic_hash": ""
   },
   ".agents/rules/react-standards.md": {
-    "mtime": 1793107546.5300088,
-    "seen": 1794227779.4175684,
-    "ast_hash": "863fc0e7287fb679ad9defa62bbc6dc0",
+    "mtime": 1794909081.9024618,
+    "seen": 1796987998.9449155,
+    "ast_hash": "7e312d076ac969bed70296abb8706905",
     "semantic_hash": ""
   },
   ".agents/rules/ts-standards.md": {
-    "mtime": 1793107546.5300088,
-    "seen": 1794227779.4175773,
-    "ast_hash": "23cfe824d03cf005fe536a3947cc73dd",
+    "mtime": 1794909081.9024618,
+    "seen": 1796987998.944924,
+    "ast_hash": "93a55227908af09206eb0910640cf253",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/SKILL.md": {
-    "mtime": 1793965294.8136108,
-    "seen": 1794227779.4175856,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9449422,
     "ast_hash": "d0c949986d5515dd689c18a0ea22e2a7",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/ci-cd.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.417594,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.944951,
     "ast_hash": "5bb81b8c3a4bac1ba4172f3108f22b65",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/cli.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.4176023,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9449606,
     "ast_hash": "e4e7a136e2b07a453b2d10b8736ead54",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/cost-optimization.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.4176116,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9449697,
     "ast_hash": "53a444d0029e80fcf0712016e8c5c53c",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/create-dataset.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.4176211,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9449785,
     "ast_hash": "3e0aa5d692702de93fa818aa1620c80c",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/error-analysis.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.417631,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.944988,
     "ast_hash": "1b34cf304dc91a4f1478e7ea11755e99",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/instrumentation.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.4176407,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.944997,
     "ast_hash": "d6880614c1dfdf2276f29f3b9e582630",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/judge-calibration.md": {
-    "mtime": 1793965294.817612,
-    "seen": 1794227779.417653,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9450068,
     "ast_hash": "e6a8cdda89dc8b795bc49168c6d8840e",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/prompt-engineering.md": {
-    "mtime": 1793965294.8216128,
-    "seen": 1794227779.4176621,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9450166,
     "ast_hash": "f4650420ce998fc6751bbc4c0e8d7587",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/prompt-migration.md": {
-    "mtime": 1793965294.8216128,
-    "seen": 1794227779.4176717,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9450264,
     "ast_hash": "f3af8ce90eab1f7b0f9c5f6e489266b4",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/setting-up-evals.md": {
-    "mtime": 1793965294.8216128,
-    "seen": 1794227779.4176805,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9450352,
     "ast_hash": "49d05f39a6432cd1f414542f6fa9a066",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/skill-feedback.md": {
-    "mtime": 1793965294.8216128,
-    "seen": 1794227779.41769,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9450436,
     "ast_hash": "bb630e73208a9e8921df1a32a5f26330",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/user-feedback.md": {
-    "mtime": 1793965294.8216128,
-    "seen": 1794227779.417699,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.945052,
     "ast_hash": "23dab5ec34606f0a64b87aacc55d1d3f",
     "semantic_hash": ""
   },
   ".agents/skills/langfuse/references/v4-project-migration.md": {
-    "mtime": 1793965294.8216128,
-    "seen": 1794227779.4177089,
+    "mtime": 1794909081.9064627,
+    "seen": 1796987998.9450605,
     "ast_hash": "12a21c8b8065ae5b2fc0acdbd697aac3",
     "semantic_hash": ""
   },
@@ -2286,129 +2196,111 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1793965294.8456192,
-    "seen": 1794227779.417835,
-    "ast_hash": "28ac1dd5ea0f2f148ef9d8ae994ef111",
+    "mtime": 1796299141.5111566,
+    "seen": 1796987998.9466832,
+    "ast_hash": "bdd72d776326d5e0288b83f3bca983de",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1794046277.982429,
-    "seen": 1794227779.4178426,
-    "ast_hash": "b106b843d4a06308cf1836fe9c16713c",
-    "semantic_hash": ""
-  },
-  "apps/hermes-api/.agents/rules/standards.md": {
-    "mtime": 1791894688.2178636,
-    "seen": 1794227779.417852,
-    "ast_hash": "7da128d06baef1833e918be35a9f0f77",
+    "mtime": 1796299141.527159,
+    "seen": 1796987998.9466934,
+    "ast_hash": "210832a4428039d826ae0824a7a80129",
     "semantic_hash": ""
   },
   "apps/hermes-api/AGENTS.md": {
-    "mtime": 1794046277.982429,
-    "seen": 1794227779.4178607,
-    "ast_hash": "595a81acb20a2e1b2729d178c20d9f3b",
+    "mtime": 1796299141.5311596,
+    "seen": 1796987998.9467034,
+    "ast_hash": "59628ed0774d012270e562b2317c445e",
     "semantic_hash": ""
   },
   "apps/hermes-api/README.md": {
-    "mtime": 1794151613.0461001,
-    "seen": 1794227779.4178705,
-    "ast_hash": "e56cf00c528290608af436cbc24bce35",
+    "mtime": 1796299908.6707335,
+    "seen": 1796987998.946713,
+    "ast_hash": "7fa1884c8ae204eda3781ce5cb66a297",
     "semantic_hash": ""
   },
   "apps/hermes-api/docs/architecture.md": {
-    "mtime": 1794151653.1429305,
-    "seen": 1794227779.4178808,
-    "ast_hash": "547dab2c60c176ce274b7e1557743fd3",
+    "mtime": 1796557421.4969237,
+    "seen": 1796987998.9467223,
+    "ast_hash": "e0d9af8fa5840cc2886874265307f9af",
     "semantic_hash": ""
   },
   "apps/hermes-worker/AGENTS.md": {
-    "mtime": 1794417471.2767444,
-    "seen": 1794417932.4678679,
-    "ast_hash": "da37d3893c218b5d464e38cfaa745fee",
+    "mtime": 1796645195.85145,
+    "seen": 1796987998.9467316,
+    "ast_hash": "b213e8e963d8c54cc4f5f60d25bd33cf",
     "semantic_hash": ""
   },
   "apps/hermes-worker/README.md": {
-    "mtime": 1794046277.982429,
-    "seen": 1794227779.417899,
-    "ast_hash": "754b564c5ffffa9055186195a8ab1c55",
+    "mtime": 1796464587.178242,
+    "seen": 1796987998.9467404,
+    "ast_hash": "223d063f6040bae859ff3575d90c7af0",
     "semantic_hash": ""
   },
   "apps/hermes-worker/docs/architecture.md": {
-    "mtime": 1794054035.8652759,
-    "seen": 1794227779.4179082,
-    "ast_hash": "4a7ebbb6c6570d9a4837b82379820bcc",
-    "semantic_hash": ""
-  },
-  "apps/hermes/.agents/rules/standards.md": {
-    "mtime": 1791894688.2338638,
-    "seen": 1794227779.4179163,
-    "ast_hash": "fcabe2c7c8a36c2a435de443fbc308b7",
+    "mtime": 1796645171.782759,
+    "seen": 1796987998.9467487,
+    "ast_hash": "d31f3b1aad4273e349277e37e21fb142",
     "semantic_hash": ""
   },
   "apps/hermes/AGENTS.md": {
-    "mtime": 1793107546.5500097,
-    "seen": 1794227779.4179254,
-    "ast_hash": "926ecbf2c081688bc23932e58db30661",
+    "mtime": 1796299141.5631645,
+    "seen": 1796987998.946758,
+    "ast_hash": "f3e893008a01e1c826a767e52c0bb8d9",
     "semantic_hash": ""
   },
   "apps/hermes/README.md": {
-    "mtime": 1793107546.55401,
-    "seen": 1794227779.417933,
-    "ast_hash": "7b747d689f48a5f4c94fa3d7c5f8af96",
+    "mtime": 1796299908.6747336,
+    "seen": 1796987998.9467669,
+    "ast_hash": "f719dbaaef0bafcd9d597f0e620c4437",
     "semantic_hash": ""
   },
   "apps/hermes/docs/architecture.md": {
-    "mtime": 1794154060.568727,
-    "seen": 1794227779.417942,
-    "ast_hash": "f847acacdc898b56f39641a77fe6c527",
+    "mtime": 1796299141.5631645,
+    "seen": 1796987998.946775,
+    "ast_hash": "f0c4a32fbf93a98bb95e12e870105ffc",
     "semantic_hash": ""
   },
   "docs/architecture.md": {
-    "mtime": 1794054067.342013,
-    "seen": 1794227779.4179513,
-    "ast_hash": "88196ab85068c03f4e884804617754be",
+    "mtime": 1796547538.662372,
+    "seen": 1796987998.946784,
+    "ast_hash": "5eda7711676ab70fd53968a44835d7ca",
     "semantic_hash": ""
   },
   "libs/chat/README.md": {
-    "mtime": 1794153471.9206152,
-    "seen": 1794227779.417961,
-    "ast_hash": "7b6d989a1b64d0a3f7cd8cec2a07c4e0",
+    "mtime": 1796641898.9385304,
+    "seen": 1796987998.9467933,
+    "ast_hash": "33b6775a97c694a00a5fb3947ada4f82",
     "semantic_hash": ""
   },
   "libs/map/.agents/rules/standards.md": {
-    "mtime": 1793793534.2358851,
-    "seen": 1794227779.4179704,
-    "ast_hash": "1193294f3d8cfb3fef74415eec856e18",
+    "mtime": 1796557386.9379625,
+    "seen": 1796987998.946802,
+    "ast_hash": "fe7d2572ce14af1a0a3b953d7c547ed1",
     "semantic_hash": ""
   },
   "libs/map/AGENTS.md": {
-    "mtime": 1793107546.5860112,
-    "seen": 1794227779.4179792,
-    "ast_hash": "bb60c2ed713fe5fa06246c3a33bf27fd",
+    "mtime": 1796299908.6747336,
+    "seen": 1796987998.946812,
+    "ast_hash": "d5aa6383cec7321e82fbfe28aed4cd30",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/AGENTS.md": {
-    "mtime": 1794251442.8894017,
-    "seen": 1794252483.137479,
-    "ast_hash": "7742798eb1b727090dd4ee60a60246e2",
+    "mtime": 1796042057.6984808,
+    "seen": 1796987998.9468307,
+    "ast_hash": "6f5fcc665ca93843e94211a52177e953",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/README.md": {
-    "mtime": 1794259147.9399872,
-    "seen": 1794261540.7292836,
-    "ast_hash": "b53b5072b43f4fb2e23a54f6c5d46673",
-    "semantic_hash": ""
-  },
-  "libs/shared/hermes-db/.agents/rules/standards.md": {
-    "mtime": 1791894688.253864,
-    "seen": 1794227779.4180071,
-    "ast_hash": "ca10ea04ca1382f7d930a0928e8eb32d",
+    "mtime": 1796299141.567165,
+    "seen": 1796987998.9468396,
+    "ast_hash": "3ff25205d6c2364e73c41ecf7b63487b",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/AGENTS.md": {
-    "mtime": 1794472032.2285376,
-    "seen": 1794472221.637001,
-    "ast_hash": "1feab0013f345bbef6d4b89e09a3b218",
+    "mtime": 1796644569.1491845,
+    "seen": 1796987998.9468486,
+    "ast_hash": "f48ef5a3b9c128d8508768c63aa19a3b",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-10-20-multi-source-ingestion-and-ranking/design.md": {
@@ -2442,50 +2334,50 @@
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/design.md": {
-    "mtime": 1794216443.2306828,
-    "seen": 1794227779.4180954,
+    "mtime": 1794909083.3908367,
+    "seen": 1796987998.947818,
     "ast_hash": "336f3b2f195dc194c8a75424a6757a34",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/proposal.md": {
-    "mtime": 1794046254.765774,
-    "seen": 1794227779.4181044,
+    "mtime": 1794909083.3908367,
+    "seen": 1796987998.9478283,
     "ast_hash": "44f2410d8259f6b6c6eb730c224d49a1",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/specs/chat-map-integration/spec.md": {
-    "mtime": 1794046254.765774,
-    "seen": 1794227779.418114,
+    "mtime": 1794909083.3908367,
+    "seen": 1796987998.9478385,
     "ast_hash": "8b83120ffc4ac76a8827d095b43584c4",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/specs/conversational-rag/spec.md": {
-    "mtime": 1794046254.765774,
-    "seen": 1794227779.4181242,
+    "mtime": 1794909083.3908367,
+    "seen": 1796987998.9478476,
     "ast_hash": "e1ec190f71a09cf82e0b93f00943ebeb",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/specs/event-retrieval/spec.md": {
-    "mtime": 1794046254.765774,
-    "seen": 1794227779.418133,
+    "mtime": 1794909083.4028397,
+    "seen": 1796987998.9478574,
     "ast_hash": "c3021c7302508bcd1b0f00fb3fe62e81",
     "semantic_hash": ""
   },
   "openspec/changes/archive/2026-11-09-add-conversational-rag/tasks.md": {
-    "mtime": 1794219202.0163362,
-    "seen": 1794227779.4181437,
+    "mtime": 1794909083.4028397,
+    "seen": 1796987998.947867,
     "ast_hash": "d70a2ea4330173b50e62769fef6c7e1d",
     "semantic_hash": ""
   },
   "openspec/specs/chat-map-integration/spec.md": {
-    "mtime": 1794219304.6893995,
-    "seen": 1794227779.4181507,
+    "mtime": 1794909083.4028397,
+    "seen": 1796987998.9479299,
     "ast_hash": "80b6b566b532d7a36bfc8830ff373a0b",
     "semantic_hash": ""
   },
   "openspec/specs/conversational-rag/spec.md": {
-    "mtime": 1794219304.6893995,
-    "seen": 1794227779.4181585,
+    "mtime": 1794909083.4028397,
+    "seen": 1796987998.9479396,
     "ast_hash": "3d51bff1f5ecf5ad31b77b8e6df78f30",
     "semantic_hash": ""
   },
@@ -2496,8 +2388,8 @@
     "semantic_hash": ""
   },
   "openspec/specs/event-retrieval/spec.md": {
-    "mtime": 1794219304.6893995,
-    "seen": 1794227779.4181752,
+    "mtime": 1794909083.4028397,
+    "seen": 1796987998.9481668,
     "ast_hash": "7731a7124aea93713a01d4b32ecab26a",
     "semantic_hash": ""
   },
@@ -2505,12 +2397,6 @@
     "mtime": 1793107546.6140122,
     "seen": 1794227779.4181828,
     "ast_hash": "009386bb4a67eedc1af7aad416581c7a",
-    "semantic_hash": ""
-  },
-  "reports/apps/hermes-api/unittests/html/index.html": {
-    "mtime": 1794480272.8662527,
-    "seen": 1794480306.7572727,
-    "ast_hash": "426151355ac0f2b87de3aa1aa546c6f7",
     "semantic_hash": ""
   },
   "apps/hermes/app/assets/dark-texture.jpg": {
@@ -2538,80 +2424,1166 @@
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/services/langfuse.py": {
-    "mtime": 1794302531.277462,
-    "seen": 1794302736.0696027,
+    "mtime": 1794909082.9707313,
+    "seen": 1796987998.9371665,
     "ast_hash": "c92f2b3c479c9ba435aa5cb5674ecd8d",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/citations/__init__.py": {
-    "mtime": 1794389850.0490744,
-    "seen": 1794390092.820261,
+    "mtime": 1794909082.9627292,
+    "seen": 1796987998.9364536,
     "ast_hash": "7d9d2536a681abb3a9c88d68a1ee1b04",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/citations/registry.py": {
-    "mtime": 1794392807.0924926,
-    "seen": 1794393117.3446305,
-    "ast_hash": "ed63f8504ed52696a1d5525e4bea41ab",
+    "mtime": 1796556375.4763415,
+    "seen": 1796987998.9364624,
+    "ast_hash": "21133af181c0e87997cb419771cd95b9",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/citations/stream.py": {
-    "mtime": 1794389844.274472,
-    "seen": 1794390092.8202794,
-    "ast_hash": "d91fc95d10722bc631f213724c4eeac8",
+    "mtime": 1796557560.6055148,
+    "seen": 1796987998.936471,
+    "ast_hash": "f2ab0d1ac473bfb465e32663e78cbd65",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/chat/citations/types.py": {
-    "mtime": 1794392660.9344926,
-    "seen": 1794393117.3446565,
+    "mtime": 1794909082.9627292,
+    "seen": 1796987998.93648,
     "ast_hash": "ad4cc130e701931e27b462d70200ca52",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/src/hermes_ai/utils/sanitization.py": {
-    "mtime": 1794393100.4035642,
-    "seen": 1794393117.3450744,
+    "mtime": 1794909082.9747322,
+    "seen": 1796987998.9372256,
     "ast_hash": "872609d90ac9e7c79fd406d2212dae3b",
     "semantic_hash": ""
   },
   "libs/shared/hermes-ai/tests/test_sanitization.py": {
-    "mtime": 1794392950.5529547,
-    "seen": 1794393117.3452508,
-    "ast_hash": "4d9ae8542c7cf52529595793aea31e4b",
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.937736,
+    "ast_hash": "2f4288469ca16d14cd6b73293b7c3553",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/migrations/versions/9e1bb45d1cba_harden_event_schema_indexes_and_.py": {
-    "mtime": 1794413901.28321,
-    "seen": 1794417932.4658115,
+    "mtime": 1794909082.9827342,
+    "seen": 1796987998.9383106,
     "ast_hash": "6a81797cc60ca1c93cadf491b1f93544",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/docs/architecture.md": {
-    "mtime": 1794472174.646376,
-    "seen": 1794472221.6370084,
-    "ast_hash": "f91b79ce1f3c7c64c6b29d3ce63cd4bb",
+    "mtime": 1796299908.678734,
+    "seen": 1796987998.9468663,
+    "ast_hash": "5bcd8fac268aa10d93d41a4e01e44ef8",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/utils/__init__.py": {
-    "mtime": 1794474787.2169628,
-    "seen": 1794474924.556284,
-    "ast_hash": "8539cbab8281cedf48af122eb89f12c0",
+    "mtime": 1796042057.7184808,
+    "seen": 1796987998.9412432,
+    "ast_hash": "92556ddcd687f86ab3f8647c1d06c0d6",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/src/hermes_db/utils/datetime.py": {
-    "mtime": 1794479166.6621664,
-    "seen": 1794479193.9532256,
+    "mtime": 1794909083.0627544,
+    "seen": 1796987998.941253,
     "ast_hash": "8e3c7830da0bc1775a1a213fed86bd5e",
     "semantic_hash": ""
   },
   "libs/shared/hermes-db/tests/test_utils.py": {
-    "mtime": 1794474790.448796,
-    "seen": 1794474924.5564456,
+    "mtime": 1794909083.0667553,
+    "seen": 1796987998.941822,
     "ast_hash": "92c9038819fc575fd2716f0f0358d190",
     "semantic_hash": ""
   },
+  "apps/hermes-api/src/hermes_api/api/v1/threads.py": {
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9288666,
+    "ast_hash": "fd5326380ddd5102b3ce6c5cd9ecb241",
+    "semantic_hash": ""
+  },
+  "apps/hermes-api/src/hermes_api/schemas/threads.py": {
+    "mtime": 1796042057.6704807,
+    "seen": 1796987998.9295228,
+    "ast_hash": "891e3554edf82c8f663c743fd62d2e6a",
+    "semantic_hash": ""
+  },
+  "apps/hermes-api/src/hermes_api/services/event_projection.py": {
+    "mtime": 1796986575.6979833,
+    "seen": 1796987998.929578,
+    "ast_hash": "bc317e7aff500ecef2f01dae59ca982d",
+    "semantic_hash": ""
+  },
+  "apps/hermes-api/src/hermes_api/services/map_snapshot.py": {
+    "mtime": 1796986946.985112,
+    "seen": 1796987998.9295866,
+    "ast_hash": "2771614b04d57cf1bfc231229861f2b4",
+    "semantic_hash": ""
+  },
+  "apps/hermes-api/tests/test_map_snapshot.py": {
+    "mtime": 1796986703.083506,
+    "seen": 1796987998.930481,
+    "ast_hash": "5312d7af02b83aa2ee1228930b986320",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/__init__.py": {
+    "mtime": 1796987432.0511131,
+    "seen": 1796987998.9322097,
+    "ast_hash": "a2524bb7b67b1188c76410bcae5b0af7",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/commands.py": {
+    "mtime": 1796718032.5953546,
+    "seen": 1796987998.9322195,
+    "ast_hash": "83621be0ad2f866c04f0ee1d1fb47e68",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/context.py": {
+    "mtime": 1796642114.6124985,
+    "seen": 1796987998.9322286,
+    "ast_hash": "9de20632d097a2d6f3a6d71e7013542b",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/errors.py": {
+    "mtime": 1796644056.4295793,
+    "seen": 1796987998.9322379,
+    "ast_hash": "4addb51a0e49fdde0e9e57cbc83fb5c8",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/locks.py": {
+    "mtime": 1796719719.3032205,
+    "seen": 1796987998.9322462,
+    "ast_hash": "4d0bd56e28f2b687687bfc5aef2d12d1",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/__init__.py": {
+    "mtime": 1796645125.8014374,
+    "seen": 1796987998.9322546,
+    "ast_hash": "863229a5ba2e039f6b6d5b1674acd2db",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/__init__.py": {
+    "mtime": 1796645125.4214263,
+    "seen": 1796987998.932263,
+    "ast_hash": "524dd19bacfdc790fea7e3eff9c45657",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/cluster.py": {
+    "mtime": 1796987432.6751513,
+    "seen": 1796987998.932271,
+    "ast_hash": "c860402c2d0ea630ad2fcf431b652478",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/consolidate.py": {
+    "mtime": 1796986556.6298864,
+    "seen": 1796987998.9322796,
+    "ast_hash": "0df7a39d2165a54476ce4b285bf5f7ba",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/describe.py": {
+    "mtime": 1796986537.21247,
+    "seen": 1796987998.932289,
+    "ast_hash": "244fedb1913a538913ddebd1185ddcb8",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/reconcile.py": {
+    "mtime": 1796986537.4084747,
+    "seen": 1796987998.9322975,
+    "ast_hash": "5162f83808d5f2fe06be2903fbf40e2c",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/relationship.py": {
+    "mtime": 1796986556.8341627,
+    "seen": 1796987998.9323065,
+    "ast_hash": "63c1a3e6a1fdce9e6eadee085a8fa531",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/score.py": {
+    "mtime": 1796986537.348473,
+    "seen": 1796987998.932315,
+    "ast_hash": "2ae18492ce9d7d4fcd2a8ad2a7c45512",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/events/thread.py": {
+    "mtime": 1796718032.6073549,
+    "seen": 1796987998.9323237,
+    "ast_hash": "1d1e6cf8c4207770c32dc975aa9a3a30",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/ingestion/__init__.py": {
+    "mtime": 1796645125.305423,
+    "seen": 1796987998.9323323,
+    "ast_hash": "469b775f2b496ed01c15265c9abb2e0e",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/ingestion/analyze.py": {
+    "mtime": 1796987807.4448369,
+    "seen": 1796987998.9323401,
+    "ast_hash": "b1e207284b4d8c080cfed654f2073225",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/ingestion/ingest.py": {
+    "mtime": 1796987807.4448369,
+    "seen": 1796987998.9323485,
+    "ast_hash": "db60c2b6ddf3eca2d6224301a9617f1b",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/ops/__init__.py": {
+    "mtime": 1796645125.6294324,
+    "seen": 1796987998.9323566,
+    "ast_hash": "34946cca1efb8a7376c341cb373f5809",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/ops/healthcheck.py": {
+    "mtime": 1796987433.5832071,
+    "seen": 1796987998.932365,
+    "ast_hash": "385bbb0fe41702eccca0107dd4ba5444",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/ops/maintenance.py": {
+    "mtime": 1796987433.9912322,
+    "seen": 1796987998.9323733,
+    "ast_hash": "f15f2d68c6c152d4b4facd502e3da3dc",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/runner.py": {
+    "mtime": 1796718336.0173752,
+    "seen": 1796987998.9324021,
+    "ast_hash": "75e394dc19132b7b47abc21478ea8f82",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/jobs/stages/types.py": {
+    "mtime": 1796717729.8480048,
+    "seen": 1796987998.932411,
+    "ast_hash": "8c607216194000683b82294e9d7456bb",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/actors.py": {
+    "mtime": 1796042057.6744807,
+    "seen": 1796987998.932609,
+    "ast_hash": "dd633d60eed4b867381ab1611be10b95",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/families.py": {
+    "mtime": 1796987434.4352593,
+    "seen": 1796987998.9326181,
+    "ast_hash": "89cb82b0f8d376b6074ad9c8d5f262f4",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/fetch.py": {
+    "mtime": 1796644592.945893,
+    "seen": 1796987998.9326272,
+    "ast_hash": "71ba720bbbd1671cbf7e37475bae08ff",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/fingerprints.py": {
+    "mtime": 1796042057.6784806,
+    "seen": 1796987998.9326823,
+    "ast_hash": "aa5481e62b8c4d8ca97c01b2524e9454",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/labels.py": {
+    "mtime": 1796987434.1912444,
+    "seen": 1796987998.9326906,
+    "ast_hash": "8ee016f90b9e0f4ece0ed78f32a8a184",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/pair_score.py": {
+    "mtime": 1796986557.0464485,
+    "seen": 1796987998.932699,
+    "ast_hash": "286ed2d955630040f2693e397c5c8b7f",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/reset.py": {
+    "mtime": 1796557951.2273757,
+    "seen": 1796987998.9327073,
+    "ast_hash": "ab2534fe407404a8cb6020f541d3ab8f",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/robots.py": {
+    "mtime": 1796042057.6784806,
+    "seen": 1796987998.9327161,
+    "ast_hash": "69e5cbcf7a031b572a3191258f5621b3",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/source_audit.py": {
+    "mtime": 1796042057.6824808,
+    "seen": 1796987998.932724,
+    "ast_hash": "a684695c1d2b31be2f5812f296fb4ee7",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/src/hermes_worker/services/urls.py": {
+    "mtime": 1796721783.2453904,
+    "seen": 1796987998.9327316,
+    "ast_hash": "595c173eed8961204c8f0fe539fc4424",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/integration_utils.py": {
+    "mtime": 1796645158.59038,
+    "seen": 1796987998.9327595,
+    "ast_hash": "1e7b78c05c72143af5aa8e2a5b24d66c",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_analyze_stage.py": {
+    "mtime": 1796987585.7591517,
+    "seen": 1796987998.9327772,
+    "ast_hash": "9b767b270367fd4945a1daaacba42139",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_cluster_stage.py": {
+    "mtime": 1796986646.4321096,
+    "seen": 1796987998.9327948,
+    "ast_hash": "0d30f233084e06c30b4473ea9640ff5f",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_consolidate_stage.py": {
+    "mtime": 1796986673.950026,
+    "seen": 1796987998.9328117,
+    "ast_hash": "db81875fa6cf30fbe3e4f2df228a3a31",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_describe_stage.py": {
+    "mtime": 1796986646.552138,
+    "seen": 1796987998.9328203,
+    "ast_hash": "fcf5c53679ec5d096d3ca94cabeef45b",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_families.py": {
+    "mtime": 1796987549.8814626,
+    "seen": 1796987998.9328284,
+    "ast_hash": "2da869c3c9aba6111eacc6d76334afb4",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_fetch.py": {
+    "mtime": 1796645158.6143806,
+    "seen": 1796987998.9328363,
+    "ast_hash": "a1e9fcf93161c5f836469599f3474167",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_fingerprints.py": {
+    "mtime": 1796645158.6143806,
+    "seen": 1796987998.9328544,
+    "ast_hash": "847e3a14793d8d0dd6f3ecd66559cedf",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_healthcheck.py": {
+    "mtime": 1796645158.6143806,
+    "seen": 1796987998.9328718,
+    "ast_hash": "f5cb0d79f622c1448d5c9070ddc60130",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_ingest_stage.py": {
+    "mtime": 1796987552.4135842,
+    "seen": 1796987998.9328809,
+    "ast_hash": "a0106a5141e570f7de1c3b8239753f58",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_job_locks.py": {
+    "mtime": 1796718336.0813773,
+    "seen": 1796987998.932889,
+    "ast_hash": "b2c873f88c10dc71401caf0eb338f97c",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_job_queue.py": {
+    "mtime": 1796987551.3775346,
+    "seen": 1796987998.9328976,
+    "ast_hash": "333228c952afe5dd14092b92974cd56e",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_job_runner.py": {
+    "mtime": 1796718032.6073549,
+    "seen": 1796987998.9329057,
+    "ast_hash": "fd4cfae29597032ec22e5ac468bd68f3",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_labels.py": {
+    "mtime": 1796987549.5494466,
+    "seen": 1796987998.9329143,
+    "ast_hash": "0e26a63e3f37845d21d52bceea1e0476",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_maintenance.py": {
+    "mtime": 1796987550.6574998,
+    "seen": 1796987998.932922,
+    "ast_hash": "64da8cd4af844770cc49c2a3b9891cae",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_pair_score.py": {
+    "mtime": 1796986646.8001971,
+    "seen": 1796987998.9329298,
+    "ast_hash": "7ef66cc7f64215e25632a96104f03f65",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_reconcile_stage.py": {
+    "mtime": 1796986673.8019967,
+    "seen": 1796987998.9329476,
+    "ast_hash": "4b28f38b74baef13abc73c626c6f89e9",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_relationship_stage.py": {
+    "mtime": 1796986674.1340625,
+    "seen": 1796987998.9329567,
+    "ast_hash": "4096550bee2a9c6a2a891c28981ef231",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_reset.py": {
+    "mtime": 1796645158.6543818,
+    "seen": 1796987998.9329648,
+    "ast_hash": "07bf62489ebae4daf3fefeb2ed4cd177",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_score_stage.py": {
+    "mtime": 1796986646.7001734,
+    "seen": 1796987998.932983,
+    "ast_hash": "bb8a8fdc4050a38b3c98a988c46ad4ad",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_source_audit.py": {
+    "mtime": 1796645158.6823826,
+    "seen": 1796987998.9329908,
+    "ast_hash": "eac4a4f0b4adea207f0cc014fef723b8",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_thread_stage.py": {
+    "mtime": 1796645158.6863828,
+    "seen": 1796987998.9329991,
+    "ast_hash": "836946d1c2715cb055f64ae777e08b9d",
+    "semantic_hash": ""
+  },
+  "apps/hermes-worker/tests/test_urls.py": {
+    "mtime": 1796645158.6863828,
+    "seen": 1796987998.9330068,
+    "ast_hash": "402284cd780386b19b111d4708cadc21",
+    "semantic_hash": ""
+  },
+  "apps/hermes/app/components/landing/SectionChrome.tsx": {
+    "mtime": 1796641467.1463568,
+    "seen": 1796987998.933156,
+    "ast_hash": "9d323236e6af7539dc2a3e14eaa3eabf",
+    "semantic_hash": ""
+  },
+  "libs/chat/src/lib/types/chat-context.types.ts": {
+    "mtime": 1796385060.2111633,
+    "seen": 1796987998.9347146,
+    "ast_hash": "6816ad843b07549542c062843ddd70b7",
+    "semantic_hash": ""
+  },
+  "libs/chat/src/lib/types/citations.types.ts": {
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9347234,
+    "ast_hash": "07aceee10f43f6e5b35df0c59c4b65d8",
+    "semantic_hash": ""
+  },
+  "libs/chat/src/lib/types/sse.types.ts": {
+    "mtime": 1794909082.7466748,
+    "seen": 1796987998.9347322,
+    "ast_hash": "f06e7272276ee90ed8e0dda85a2ba700",
+    "semantic_hash": ""
+  },
+  "libs/chat/src/lib/ui/ChatContextBar.tsx": {
+    "mtime": 1796641354.4951732,
+    "seen": 1796987998.9347503,
+    "ast_hash": "1ae2cd5ec74558073421853f294e556c",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/config-context.spec.tsx": {
+    "mtime": 1794909082.9227192,
+    "seen": 1796987998.9351656,
+    "ast_hash": "ec8e570f2ea500026d76c92258a3fe32",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/bbox.ts": {
+    "mtime": 1796042057.694481,
+    "seen": 1796987998.9353285,
+    "ast_hash": "030d2c235f2b5157a3ef2c8037c31edc",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/datasync.spec.tsx": {
+    "mtime": 1796547290.4725246,
+    "seen": 1796987998.9353385,
+    "ast_hash": "b85599bebade7e436c9ff1780d050fe6",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/eventDetails.spec.tsx": {
+    "mtime": 1796042057.694481,
+    "seen": 1796987998.9353573,
+    "ast_hash": "a653ea5ed972794da0741d916630035d",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/useMapRelationships.spec.tsx": {
+    "mtime": 1796547290.7125494,
+    "seen": 1796987998.9355667,
+    "ast_hash": "d069cc70d5b0e9f48a40f90728dca9cb",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/useMapRelationships.ts": {
+    "mtime": 1796042057.694481,
+    "seen": 1796987998.935577,
+    "ast_hash": "a084f1648a52cbebcd8c67a596bfe8f3",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/useMapSnapshot.spec.tsx": {
+    "mtime": 1796299908.678734,
+    "seen": 1796987998.9355857,
+    "ast_hash": "8ab121d4136a06e1d9f70925fa9e35f3",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/useMapSnapshot.ts": {
+    "mtime": 1796299908.678734,
+    "seen": 1796987998.9355946,
+    "ast_hash": "a4d67e48395713edc1a5d5c11ca42801",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/useThreadDetails.ts": {
+    "mtime": 1796042057.694481,
+    "seen": 1796987998.9356034,
+    "ast_hash": "393134ee32fee2c77e5ed5ded49f0296",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/hooks/useTl.spec.tsx": {
+    "mtime": 1796547290.9605749,
+    "seen": 1796987998.9356122,
+    "ast_hash": "b8be6008264e2d7dc53eaad5a2570b06",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/article-families.spec.ts": {
+    "mtime": 1796461700.3969538,
+    "seen": 1796987998.9358017,
+    "ast_hash": "c2711005390a909b9fa390e8cb04661a",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/article-families.ts": {
+    "mtime": 1796547291.3886187,
+    "seen": 1796987998.9358106,
+    "ast_hash": "4a51277405015b77cc3d0fb18f5354ee",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/ArticleSourceList.spec.tsx": {
+    "mtime": 1796462604.039895,
+    "seen": 1796987998.9358385,
+    "ast_hash": "eb21f9da5d456f509ddf0b35a1492af2",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/ArticleSourceList.tsx": {
+    "mtime": 1796547291.5886393,
+    "seen": 1796987998.9358468,
+    "ast_hash": "a8835e35aba85bc85cc7743a43c75e64",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/ClusterList.spec.tsx": {
+    "mtime": 1796556674.6439588,
+    "seen": 1796987998.9358552,
+    "ast_hash": "92ebccc5039a0c093f7e34a64cd29ed9",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/ClusterList.tsx": {
+    "mtime": 1796641436.7814991,
+    "seen": 1796987998.935863,
+    "ast_hash": "6be2ff14d1606bfa74ec110c891002cf",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/ConnectionPanel.spec.tsx": {
+    "mtime": 1796547291.9206731,
+    "seen": 1796987998.9358711,
+    "ast_hash": "5403482b376d4e7129c727570bef6553",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/ConnectionPanel.tsx": {
+    "mtime": 1796547292.0606875,
+    "seen": 1796987998.9358797,
+    "ast_hash": "895adacef38ba570b61a4e3c30d3ed4f",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/MapHud.spec.tsx": {
+    "mtime": 1796641507.003482,
+    "seen": 1796987998.9359255,
+    "ast_hash": "a6dec4b7159a1268e40e830293f7412e",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/MapHud.tsx": {
+    "mtime": 1796644987.6334517,
+    "seen": 1796987998.9359343,
+    "ast_hash": "5ed968bc4cf92df8d6a011255453d94c",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/RelationshipTooltip.tsx": {
+    "mtime": 1796388070.0035098,
+    "seen": 1796987998.9359426,
+    "ast_hash": "d0b80cb558fdf325adac31788083d9a0",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/StoryPanel.tsx": {
+    "mtime": 1796641436.7814991,
+    "seen": 1796987998.9359503,
+    "ast_hash": "e83e354f9d5b5ccd4fad45a447d3eb41",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/components/TlPanel.spec.tsx": {
+    "mtime": 1796547293.3928242,
+    "seen": 1796987998.9359589,
+    "ast_hash": "cb48c2ec3636fa0db5150feffb94d1e0",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/density-layer.spec.ts": {
+    "mtime": 1796557168.659513,
+    "seen": 1796987998.9359777,
+    "ast_hash": "71edb61ea3c8c613b55ad6863969cd95",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/density-layer.ts": {
+    "mtime": 1796556521.5385838,
+    "seen": 1796987998.9359863,
+    "ast_hash": "9b79b97e8aa60bb75149a1fe1c571831",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/map-view.spec.tsx": {
+    "mtime": 1796557784.8456204,
+    "seen": 1796987998.9359949,
+    "ast_hash": "b588559fcf4d9bc7f3cbbcb50ee6c2bf",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/relationship-corridors.spec.ts": {
+    "mtime": 1796461700.3969538,
+    "seen": 1796987998.9360135,
+    "ast_hash": "464be7fbce71491cb2c9c8a43cd980be",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/relationship-corridors.ts": {
+    "mtime": 1796556447.179407,
+    "seen": 1796987998.9360213,
+    "ast_hash": "2dc6a6b2f52a0e2eb390fac3e7adf070",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/relationship-geojson.spec.ts": {
+    "mtime": 1796556655.1362872,
+    "seen": 1796987998.9360297,
+    "ast_hash": "59ae70f61f4834c56b69316ff11dfc9b",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/relationship-geojson.ts": {
+    "mtime": 1796556432.886796,
+    "seen": 1796987998.9360378,
+    "ast_hash": "cba184c5b2f5c4c78ded3b7b34d2f183",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/relationship-theme.ts": {
+    "mtime": 1796547294.7369623,
+    "seen": 1796987998.9360464,
+    "ast_hash": "0cdc48682200d4cbd316e426cbc77a0f",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/story-groups.spec.ts": {
+    "mtime": 1796461700.4049542,
+    "seen": 1796987998.9360545,
+    "ast_hash": "e0c07365fbd0b1989b247c9417602b54",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/story-groups.ts": {
+    "mtime": 1796556674.6159687,
+    "seen": 1796987998.936063,
+    "ast_hash": "fa0e618667b971311d735c9006ac26c7",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/story-pins.spec.ts": {
+    "mtime": 1796547294.8969786,
+    "seen": 1796987998.9360712,
+    "ast_hash": "36b4409326700a31ee733eafea01875e",
+    "semantic_hash": ""
+  },
+  "libs/map/src/lib/ui/story-pins.ts": {
+    "mtime": 1796547294.9929886,
+    "seen": 1796987998.9360802,
+    "ast_hash": "ae612a1cec3557e87517b0efa125224d",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/chat/state.py": {
+    "mtime": 1796042057.6984808,
+    "seen": 1796987998.936567,
+    "ast_hash": "dd082c700bd3a96cf3a59010f18a80e2",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/chat/tools.py": {
+    "mtime": 1794909082.96673,
+    "seen": 1796987998.9365757,
+    "ast_hash": "90976d40f8dd7142349080dd4d187f05",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/extractors/adjudicate.py": {
+    "mtime": 1796464106.9460502,
+    "seen": 1796987998.936645,
+    "ast_hash": "3faf8335c72ce29e28da691a51d55058",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/extractors/describe.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9366536,
+    "ast_hash": "fe2ea57beaddc8dc01322dfe2e981035",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/extractors/labels.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9366617,
+    "ast_hash": "f434a32ac9c6efcc63e158403f335b42",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/extractors/relationship.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.93667,
+    "ast_hash": "68e3dc0e1a094484c5aa02559e44c92c",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/extractors/thread.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9366784,
+    "ast_hash": "7dc3c05aebd6e3b904f12b67040a24ce",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/models/adjudicate.py": {
+    "mtime": 1796463427.4928005,
+    "seen": 1796987998.9367063,
+    "ast_hash": "92c0dd4184af61a162349dd62c19ddf1",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/models/describe.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9367144,
+    "ast_hash": "b3ad3a75c2a879fcbe500cde53ee029f",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/models/labels.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9367225,
+    "ast_hash": "01b57abf46224a9524477cc006d0fde1",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/models/relationship.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.9367306,
+    "ast_hash": "c7c93fce7143ca1f6a27296956172a27",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/src/hermes_ai/models/thread.py": {
+    "mtime": 1796042057.7024808,
+    "seen": 1796987998.936739,
+    "ast_hash": "d4b0ccd8e8244e97a2629fb48f38a019",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/tests/test_adjudicate.py": {
+    "mtime": 1796464107.1940563,
+    "seen": 1796987998.9375706,
+    "ast_hash": "8959e6e2460de911f15080c7c6bf8a95",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/tests/test_describe.py": {
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.937665,
+    "ast_hash": "5b29c86bce25be086ac49dc3c4e437a3",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/tests/test_labels.py": {
+    "mtime": 1796042057.7064807,
+    "seen": 1796987998.9377012,
+    "ast_hash": "6fe640b729db04451b496f3da09a18fc",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-ai/tests/test_relationship.py": {
+    "mtime": 1796463937.0697374,
+    "seen": 1796987998.937727,
+    "ast_hash": "468038bca99786d0736f9bc3eca3664b",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/219faff153a6_add_event_actors.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9377527,
+    "ast_hash": "7dbb6ac2befd1ebcd33541e56e920732",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/33ae8a869e4e_add_event_relationships.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9379807,
+    "ast_hash": "b3dfd8693114a703132ad816cf739648",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/a3b4c5d6e7f8_add_article_analysis.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.938483,
+    "ast_hash": "17408f7f3ba60382e791207376e2e037",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/b4c5d6e7f8a9_add_event_clustering.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9386578,
+    "ast_hash": "1027dc3f65db41b15be692ec99a4b839",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/c4d5e6f7a8b9_add_article_ledger.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9390113,
+    "ast_hash": "272055da80e1b83fc88f4068426dc0db",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/c5d6e7f8a9b0_add_event_scoring.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9390206,
+    "ast_hash": "9381572412f0fd8cc945f856ff256f7d",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/d5e6f7a8b9c0_add_event_graph.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9396095,
+    "ast_hash": "81a047f4fe31187c1d0355da5c72824b",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/d6e7f8a9b0c1_add_thread_embeddings.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9396195,
+    "ast_hash": "aae296ae73a122c05bf39e1b5886e3ef",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/e5f6a7b8c9d0_add_article_claim_queue.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9401674,
+    "ast_hash": "1288970b40c282267355174d7d75d120",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/e7f8a9b0c1d2_add_event_merges.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9401772,
+    "ast_hash": "a59425a968339b0cb94ef1a1a1dd8f9a",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/f6a7b8c9d0e1_add_source_feed_metadata_and_url_identity.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.9403582,
+    "ast_hash": "8e07fde012b5a04448f7a91976703d4c",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/migrations/versions/f8a9b0c1d2e3_remove_legacy_columns.py": {
+    "mtime": 1796042057.710481,
+    "seen": 1796987998.940368,
+    "ast_hash": "8ce788c2d29445fbc63e80cf1fadd6e0",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/locks.py": {
+    "mtime": 1796718335.949373,
+    "seen": 1796987998.9404354,
+    "ast_hash": "512540657f3bbe4cd8735f213b99ed72",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/models/article_family.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9404624,
+    "ast_hash": "d8b186e79f7614ec344116b0d2273a6e",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/models/article_label.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.940471,
+    "ast_hash": "9d40c546e37028b49b6607f07cb63100",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/models/cluster_decision.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.94048,
+    "ast_hash": "8ce532a1c63b208e69d9a1831750f3c9",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/models/event_member.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.940497,
+    "ast_hash": "448680fa5032d5591da7cef8843e0ead",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/models/event_relationship.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9405057,
+    "ast_hash": "ec600970883edc783b2cbd8761a4f66c",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/models/thread.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9405425,
+    "ast_hash": "7465d982fd2dec22322b6347b1c4333f",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/pgvector_codecs.py": {
+    "mtime": 1796896128.997295,
+    "seen": 1796987998.9405513,
+    "ast_hash": "dddb71c75e6f492ae60999d216e0da55",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/__init__.py": {
+    "mtime": 1796987390.3523755,
+    "seen": 1796987998.940569,
+    "ast_hash": "904af97c13206aa3b91e5b8914f0fc72",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/articles/__init__.py": {
+    "mtime": 1796987389.9363463,
+    "seen": 1796987998.9405775,
+    "ast_hash": "3090f916b7be0b288328a3c4588a7d29",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/articles/article.py": {
+    "mtime": 1796987389.008281,
+    "seen": 1796987998.940586,
+    "ast_hash": "8b3a58f42ec320bc91f79df0f8bed321",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/articles/family.py": {
+    "mtime": 1796987389.152291,
+    "seen": 1796987998.9405942,
+    "ast_hash": "8ca4e3cae1de3bef13726ef9b74566fd",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/articles/label.py": {
+    "mtime": 1796987389.2602987,
+    "seen": 1796987998.9406025,
+    "ast_hash": "6b24d9f1ddb7dbe9f5325f982e98dbc6",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/articles/queue.py": {
+    "mtime": 1796987389.5123165,
+    "seen": 1796987998.940611,
+    "ast_hash": "2f531e54260491f27c467a37c4add5bc",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/__init__.py": {
+    "mtime": 1796986496.7874389,
+    "seen": 1796987998.9406192,
+    "ast_hash": "c920037b8da7a7bcd61dd0886ace0cd5",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/assignment.py": {
+    "mtime": 1796987769.0077722,
+    "seen": 1796987998.9406276,
+    "ast_hash": "5c191009861c0ca15284dc83831d033a",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/lifecycle.py": {
+    "mtime": 1796986496.7354374,
+    "seen": 1796987998.9406364,
+    "ast_hash": "dcc36ebfca62cfde8650187a1197e9af",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/membership.py": {
+    "mtime": 1796986447.5735247,
+    "seen": 1796987998.9406445,
+    "ast_hash": "6515f2dfaf84904421476959c27212f5",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/merge.py": {
+    "mtime": 1796986496.5514321,
+    "seen": 1796987998.9406526,
+    "ast_hash": "71c8ccd898f88be5f0cdeebef6e595cc",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/read.py": {
+    "mtime": 1796986496.6354344,
+    "seen": 1796987998.9406607,
+    "ast_hash": "d88d4d6a123c7e05a01e6999093aef97",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/relationships.py": {
+    "mtime": 1796986496.587433,
+    "seen": 1796987998.9406693,
+    "ast_hash": "d2aba348890454edfaa3c0deedc77a18",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/scoring.py": {
+    "mtime": 1796986447.6735303,
+    "seen": 1796987998.9406774,
+    "ast_hash": "49488df12b473cc502b3ff8962c3a855",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/queries/events/verification.py": {
+    "mtime": 1796986447.5335226,
+    "seen": 1796987998.9406857,
+    "ast_hash": "3664a6622343a2378e95f1557018cb1a",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/services/cluster_decision.py": {
+    "mtime": 1796042057.7144809,
+    "seen": 1796987998.9407043,
+    "ast_hash": "df6189e25749201dec1ab695f2a9e428",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/services/maintenance.py": {
+    "mtime": 1796986509.647791,
+    "seen": 1796987998.9409564,
+    "ast_hash": "591ca34112bd0f25dbb028131c46a64e",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/services/reset.py": {
+    "mtime": 1796557937.2155523,
+    "seen": 1796987998.9409664,
+    "ast_hash": "b06ce9d1bbe648034c58b82432ec04fb",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/src/hermes_db/services/thread.py": {
+    "mtime": 1796986509.5957894,
+    "seen": 1796987998.9409957,
+    "ast_hash": "05968adf747597955201e606be084008",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_article_family_service.py": {
+    "mtime": 1796987521.836081,
+    "seen": 1796987998.941448,
+    "ast_hash": "a5c742dd56220f366b127c79800a72ab",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_article_label_service.py": {
+    "mtime": 1796987521.380058,
+    "seen": 1796987998.941457,
+    "ast_hash": "67786ecfa434f4fd7f83d2e261afaab9",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_event_merge.py": {
+    "mtime": 1796986629.3596702,
+    "seen": 1796987998.9415061,
+    "ast_hash": "774e97c7af3927c07d950fdca66d610d",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_event_relationship_service.py": {
+    "mtime": 1796986629.4957092,
+    "seen": 1796987998.9415147,
+    "ast_hash": "02022d1dbac8311a2237c9d719c1043c",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_event_scoring.py": {
+    "mtime": 1796986629.4236884,
+    "seen": 1796987998.9415233,
+    "ast_hash": "6503795dd0ff1c55734150e908bd4b9d",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_pgvector_codecs.py": {
+    "mtime": 1796895352.0639033,
+    "seen": 1796987998.9417593,
+    "ast_hash": "ef483cc38af6e5184001f600b6f28ea9",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_reset_service.py": {
+    "mtime": 1796557951.5073724,
+    "seen": 1796987998.9417682,
+    "ast_hash": "79d05293a1fd7bdcd7d65a3289bd6eb2",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/tests/test_thread_service.py": {
+    "mtime": 1796986629.6397505,
+    "seen": 1796987998.941812,
+    "ast_hash": "9ca8814d488284acd84a0b9aacc9feca",
+    "semantic_hash": ""
+  },
+  "libs/shared/ui-components/src/lib/CornerReticle.tsx": {
+    "mtime": 1794909083.0867603,
+    "seen": 1796987998.9424858,
+    "ast_hash": "e6e8ff5de41e23d55593fba63280370c",
+    "semantic_hash": ""
+  },
+  "libs/shared/utils/py/src/utils_py/logging.py": {
+    "mtime": 1796552820.541012,
+    "seen": 1796987998.9443495,
+    "ast_hash": "34f942fd987e43b1c7498f94f48a6381",
+    "semantic_hash": ""
+  },
+  "libs/shared/utils/py/tests/test_logging.py": {
+    "mtime": 1794909083.2788086,
+    "seen": 1796987998.9443877,
+    "ast_hash": "165f799939208c404c16b9a45994a243",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/.openspec.yaml": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.944692,
+    "ast_hash": "b39aac0fe25d150d0b35d6444787ec84",
+    "semantic_hash": ""
+  },
+  ".agents/rules/ui-standards.md": {
+    "mtime": 1796299141.5111566,
+    "seen": 1796987998.9449332,
+    "ast_hash": "f60778f077eea8de30b6e79ad9afc631",
+    "semantic_hash": ""
+  },
+  "libs/map/README.md": {
+    "mtime": 1796557377.374267,
+    "seen": 1796987998.9468205,
+    "ast_hash": "0f330dc8efd5518b8c47f66b6a0284e8",
+    "semantic_hash": ""
+  },
+  "libs/shared/hermes-db/README.md": {
+    "mtime": 1796299908.678734,
+    "seen": 1796987998.9468572,
+    "ast_hash": "aad884f67c2174282cec10fa677e0351",
+    "semantic_hash": ""
+  },
+  "libs/shared/ui-components/README.md": {
+    "mtime": 1794909083.0667553,
+    "seen": 1796987998.9468749,
+    "ast_hash": "23bbe83a91e00e92069c37d4b10559a7",
+    "semantic_hash": ""
+  },
+  "libs/shared/util-types/README.md": {
+    "mtime": 1796299908.6827343,
+    "seen": 1796987998.946883,
+    "ast_hash": "c37eeaf7b4975de8a1232ea1ae9f80a1",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/design.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9478755,
+    "ast_hash": "c223a7d0c6ad9469018e629abf09d0dc",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/proposal.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9478848,
+    "ast_hash": "acfd2469b46fd708e0c4dfb2c53861f5",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/specs/event-deduplication/spec.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9478943,
+    "ast_hash": "682b695561d4040ca8cd58f4392e92a7",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/specs/event-relationships/spec.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.947903,
+    "ast_hash": "e198da04b10f92ccaf11188f5c70e882",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/specs/relationship-map-visualization/spec.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9479113,
+    "ast_hash": "be01faadc8566833e031e132ab8533a5",
+    "semantic_hash": ""
+  },
+  "openspec/changes/archive/2026-11-27-news-relationships/tasks.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.94792,
+    "ast_hash": "f044bc1de7b5197e7a3179f957f7779a",
+    "semantic_hash": ""
+  },
+  "openspec/specs/event-deduplication/spec.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9479485,
+    "ast_hash": "d8ecfddb15c83f9dad269e6571e7bec1",
+    "semantic_hash": ""
+  },
+  "openspec/specs/event-relationships/spec.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.948156,
+    "ast_hash": "fd9249b8fd579e7a75febc1c7c6fd911",
+    "semantic_hash": ""
+  },
+  "openspec/specs/relationship-map-visualization/spec.md": {
+    "mtime": 1796042057.726481,
+    "seen": 1796987998.9483175,
+    "ast_hash": "79511e6d6bfdfb736dc6671e82dfa9ba",
+    "semantic_hash": ""
+  },
   "package-lock.json": {
-    "mtime": 1794152273.9799042,
-    "seen": 1794227779.41823,
+    "mtime": 1794909083.4268456,
+    "seen": 1796987998.948937,
     "ast_hash": "796e2d747809c2a47eceb99d3b7f1287",
     "semantic_hash": ""
   }

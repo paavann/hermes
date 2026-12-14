@@ -123,6 +123,18 @@ describe('parseCitations', () => {
     ]);
   });
 
+  it('maps out-of-order markers by their registry marker', () => {
+    const markedSecond = { ...secondEventSource, marker: 'E1' };
+    const markedFirst = { ...eventSource, marker: 'E2' };
+    const segments = parseCitations('Alpha [E2] beta [E1].', [
+      markedSecond,
+      markedFirst,
+    ]);
+
+    expect(segments[1]).toMatchObject({ marker: 'E2', source: markedFirst });
+    expect(segments[3]).toMatchObject({ marker: 'E1', source: markedSecond });
+  });
+
   it('splits grouped markers and treats background specially', () => {
     const segments = parseCitations('[E1, A1, BG]', [
       eventSource,
@@ -180,6 +192,7 @@ describe('parseCitations', () => {
     expect(isFocusableSource(noUrl)).toBe(false);
     expect(isFocusableSource(eventSource)).toBe(true);
     expect(isFocusableSource(webSource)).toBe(true);
+    expect(isFocusableSource(articleSource)).toBe(true);
   });
 });
 
@@ -239,7 +252,10 @@ describe('MessageText', () => {
     );
 
     const buttons = screen.getAllByRole('button');
-    expect(buttons.map((button) => button.textContent)).toEqual(['[E1]', '[E2]']);
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      '[E1]',
+      '[E2]',
+    ]);
     expect(buttons[0].getAttribute('aria-label')).toBe(
       `Open source: ${eventSource.title}`,
     );

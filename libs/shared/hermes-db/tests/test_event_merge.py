@@ -322,7 +322,6 @@ class TestRecentStates:
         row.location_name = "Gaza Strip"
         row.latitude = 31.54
         row.longitude = 34.46
-        row.embedding = [0.1, 0.2]
         row.embedding_model = "embed-1"
         row.member_hash = "mh"
         row.article_count = 1
@@ -338,3 +337,19 @@ class TestRecentStates:
         assert states[0].actors == (
             {"name": "Israel", "kind": "STATE", "role": "ACTOR", "country_code": "IL"},
         )
+        sql = str(session.execute.call_args.args[0].compile())
+        assert "embedding " not in sql.split("FROM")[0]
+
+    def test_candidate_entities_uses_lateral_label_entities(self):
+        ev_id = make_uuid()
+        row = MagicMock()
+        row.event_id = ev_id
+        row.entities = [{"name": " Kyiv "}, {"name": "SUPARCO"}]
+        session = make_async_session(execute_all=[row])
+
+        entities = run(merge.candidate_entities(session, [ev_id]))
+
+        assert entities == {ev_id: {"kyiv", "suparco"}}
+        sql = str(session.execute.call_args.args[0].compile())
+        assert "JOIN LATERAL" in sql
+        assert "article_labels" in sql

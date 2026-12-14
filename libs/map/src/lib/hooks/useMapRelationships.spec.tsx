@@ -54,7 +54,11 @@ function renderRelationships(): ReturnType<
     defaultOptions: { queries: { retry: false } },
   });
   return renderHook(() => useMapRelationships(), {
-    wrapper: ({ children }: { children: React.ReactNode }): React.JSX.Element => (
+    wrapper: ({
+      children,
+    }: {
+      children: React.ReactNode;
+    }): React.JSX.Element => (
       <MapConfigProvider config={CONFIG}>
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       </MapConfigProvider>

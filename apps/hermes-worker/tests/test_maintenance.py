@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
-from hermes_db.services.event_lifecycle import LifecycleResult
+from hermes_db.queries.events.lifecycle import LifecycleResult
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ops.maintenance import (
@@ -47,15 +47,14 @@ def test_requeue_stale_claims_stage_commits_and_counts() -> None:
     async def _test() -> None:
         ctx, session = _context(_settings())
 
-        with patch("hermes_worker.jobs.stages.ops.maintenance.ArticleQueue") as queue_cls:
-            queue = queue_cls.return_value
-            queue.requeue_stale = AsyncMock(return_value=(2, 1))
+        with patch("hermes_worker.jobs.stages.ops.maintenance.queue") as queue_mod:
+            queue_mod.requeue_stale = AsyncMock(return_value=(2, 1))
 
             stats = await RequeueStaleClaimsStage().run(ctx)
 
-        queue_cls.assert_called_once_with(session)
-        call = queue.requeue_stale.await_args
+        call = queue_mod.requeue_stale.await_args
         assert call is not None
+        assert call.args == (session,)
         assert call.kwargs["limit"] == 50
         assert call.kwargs["max_attempts"] == 3
         age = datetime.now(UTC) - call.kwargs["older_than"]
@@ -71,15 +70,16 @@ def test_event_lifecycle_stage_commits_and_counts() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.ops.maintenance.EventLifecycleService"
-        ) as service_cls:
-            service = service_cls.return_value
-            service.run = AsyncMock(return_value=LifecycleResult(staled=4, archived=2))
+            "hermes_worker.jobs.stages.ops.maintenance.lifecycle"
+        ) as lifecycle_mod:
+            lifecycle_mod.run = AsyncMock(
+                return_value=LifecycleResult(staled=4, archived=2)
+            )
 
             stats = await EventLifecycleStage().run(ctx)
 
-        service_cls.assert_called_once_with(session)
-        service.run.assert_awaited_once_with(
+        lifecycle_mod.run.assert_awaited_once_with(
+            session,
             stale_hours=24,
             archive_hours=48,
         )
@@ -94,10 +94,11 @@ def test_event_lifecycle_stage_does_not_commit_on_failure() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.ops.maintenance.EventLifecycleService"
-        ) as service_cls:
-            service = service_cls.return_value
-            service.run = AsyncMock(side_effect=RuntimeError("database unavailable"))
+            "hermes_worker.jobs.stages.ops.maintenance.lifecycle"
+        ) as lifecycle_mod:
+            lifecycle_mod.run = AsyncMock(
+                side_effect=RuntimeError("database unavailable")
+            )
 
             with pytest.raises(RuntimeError, match="database unavailable"):
                 await EventLifecycleStage().run(ctx)

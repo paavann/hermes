@@ -1,5 +1,9 @@
 {
   "type": "done",
+  "scope": {
+    "type": "event",
+    "event_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+  },
   "provenance": {
     "events": 1,
     "articles": 1,
@@ -22,5 +26,6 @@
     "total_tokens": 1020
   },
   "web_used": true,
-  "degraded": ["planner_fallback"]
+  "degraded": ["planner_fallback"],
+  "answer": "Talks resumed on Tuesday [E1]."
 }

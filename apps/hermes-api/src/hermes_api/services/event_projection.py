@@ -1,5 +1,5 @@
-from hermes_db.services.event import MapEventRow
-from hermes_db.services.event_relationship import MapRelationshipView
+from hermes_db.queries.events.read import MapEventRow
+from hermes_db.queries.events.relationships import MapRelationshipView
 from hermes_api.schemas.events import (
     EventActorItem,
     MapEventResponse,
@@ -66,6 +66,7 @@ def map_event_response(
         category=event.category,
         category_color=event.category_color,
         location_name=event.location_name,
+        country_code=event.country_code,
         latitude=row.latitude,
         longitude=row.longitude,
         importance_score=event.importance_score,
@@ -96,12 +97,14 @@ def relationship_edge_response(
         source_category=edge.source_category,
         source_category_color=edge.source_category_color,
         source_location_name=edge.source_location_name,
+        source_country_code=edge.source_country_code,
         source_latitude=edge.source_latitude,
         source_longitude=edge.source_longitude,
         target_headline=edge.target_headline,
         target_category=edge.target_category,
         target_category_color=edge.target_category_color,
         target_location_name=edge.target_location_name,
+        target_country_code=edge.target_country_code,
         target_latitude=edge.target_latitude,
         target_longitude=edge.target_longitude,
         relationship_type=edge.relationship_type,

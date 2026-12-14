@@ -10,7 +10,6 @@ from hermes_worker.jobs.errors import (
     SchemaCheckError,
     format_error,
 )
-from hermes_db.services import ArticleQueue
 from hermes_worker.jobs.stages.runner import StageResult, run_stages
 from hermes_worker.jobs.stages.types import (
     Stage,
@@ -21,7 +20,6 @@ from hermes_worker.jobs.stages.types import (
 
 
 __all__ = [
-    "ArticleQueue",
     "BudgetExhaustedError",
     "JobContext",
     "JobError",

@@ -275,19 +275,20 @@ def test_fallback_plan_strips_invisible_characters() -> None:
     assert plan.query == "port strike"
 
 
-def test_resolve_scope_infers_global_viewport_and_event() -> None:
+def test_resolve_scope_defaults_to_viewport_and_infers_event_and_global() -> None:
     event_id = uuid.uuid4()
     bbox = BoundingBox(north=45.0, south=25.0, east=-70.0, west=-125.0)
     map_context = ChatMapContext(event_id=event_id, bbox=bbox)
 
-    global_scope, global_browse = resolve_scope(
+    default_scope, default_browse = resolve_scope(
         "Summarize events",
         ChatPlan(query="recent events"),
         explicit_scope=None,
         map_context=map_context,
     )
-    assert global_scope.type is ScopeType.GLOBAL
-    assert global_browse is True
+    assert default_scope.type is ScopeType.VIEWPORT
+    assert default_scope.bbox == bbox
+    assert default_browse is True
 
     vp_scope, vp_browse = resolve_scope(
         "what are the events am I seeing in my screen right now?",
@@ -309,6 +310,24 @@ def test_resolve_scope_infers_global_viewport_and_event() -> None:
     assert ev_scope.event_id == event_id
     assert ev_browse is False
 
+    phrase_scope, _ = resolve_scope(
+        "tell me more about this event",
+        ChatPlan(query="meta officials"),
+        explicit_scope=None,
+        map_context=map_context,
+    )
+    assert phrase_scope.type is ScopeType.EVENT
+    assert phrase_scope.event_id == event_id
+
+    global_scope, global_browse = resolve_scope(
+        "what is happening globally?",
+        ChatPlan(query="world news", target_scope=ScopeType.GLOBAL),
+        explicit_scope=None,
+        map_context=map_context,
+    )
+    assert global_scope.type is ScopeType.GLOBAL
+    assert global_browse is True
+
     topic_scope, topic_browse = resolve_scope(
         "what is happening in Japan?",
         ChatPlan(query="Japan news", location="Japan", target_scope=ScopeType.GLOBAL),
@@ -319,7 +338,7 @@ def test_resolve_scope_infers_global_viewport_and_event() -> None:
     assert topic_browse is False
 
 
-def test_fallback_plan_infers_scope_and_browse_from_map_context() -> None:
+def test_fallback_plan_defaults_to_viewport_and_honours_explicit_global() -> None:
     bbox = BoundingBox(north=50.0, south=10.0, east=40.0, west=-10.0)
     ctx = ChatMapContext(event_id=uuid.uuid4(), bbox=bbox)
 
@@ -328,8 +347,12 @@ def test_fallback_plan_infers_scope_and_browse_from_map_context() -> None:
     assert screen_plan.browse is True
 
     summary_plan = fallback_plan(
-        "Provide a concise global situation briefing summarizing recent events and key developments.",
+        "Provide a concise situation briefing summarizing recent events and key developments.",
         map_context=ctx,
     )
-    assert summary_plan.target_scope is ScopeType.GLOBAL
+    assert summary_plan.target_scope is ScopeType.VIEWPORT
     assert summary_plan.browse is True
+
+    global_plan = fallback_plan("what is happening globally?", map_context=ctx)
+    assert global_plan.target_scope is ScopeType.GLOBAL
+    assert global_plan.browse is True

@@ -35,10 +35,12 @@ from hermes_ai.chat.models import (
 from hermes_ai.exceptions import ConfigurationError
 from hermes_api.core.config import Settings
 from hermes_api.schemas.chat import (
+    ChatBoundingBox,
     ChatCoverage,
     ChatDoneEvent,
     ChatErrorEvent,
     ChatEventScope,
+    ChatGlobalScope,
     ChatMapContext,
     ChatProvenance,
     ChatRequest,
@@ -380,6 +382,23 @@ def _sse_frame(event: EngineEvent) -> str:
     return f"event: {payload.type}\ndata: {payload.model_dump_json()}\n\n"
 
 
+def _api_scope(
+    scope: ChatScope,
+) -> ChatEventScope | ChatViewportScope | ChatGlobalScope:
+    if scope.type is ScopeType.EVENT and scope.event_id is not None:
+        return ChatEventScope(event_id=scope.event_id)
+    if scope.type is ScopeType.VIEWPORT and scope.bbox is not None:
+        return ChatViewportScope(
+            bbox=ChatBoundingBox(
+                north=scope.bbox.north,
+                south=scope.bbox.south,
+                east=scope.bbox.east,
+                west=scope.bbox.west,
+            )
+        )
+    return ChatGlobalScope()
+
+
 def _api_event(
     event: EngineEvent,
 ) -> (
@@ -396,6 +415,7 @@ def _api_event(
     if isinstance(event, DoneEvent):
         usage = event.usage
         return ChatDoneEvent(
+            scope=_api_scope(event.scope),
             provenance=ChatProvenance(
                 events=event.provenance.events,
                 articles=event.provenance.articles,
@@ -423,6 +443,7 @@ def _api_event(
             ),
             web_used=event.web_used,
             degraded=[flag.value for flag in event.degraded],
+            answer=event.answer,
         )
     return ChatErrorEvent(
         code=event.code.value,
@@ -434,6 +455,7 @@ def _api_event(
 def _api_source(source: EngineSource) -> ChatSource:
     return ChatSource(
         kind=source.kind.value,
+        marker=source.marker,
         id=source.id,
         event_id=source.event_id,
         title=source.title,

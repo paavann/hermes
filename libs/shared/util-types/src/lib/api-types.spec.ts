@@ -48,6 +48,7 @@ const request: ChatRequest = {
 
 const eventSource: ChatSource = {
   kind: 'event',
+  marker: 'E1',
   id: 'E1',
   event_id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
   title: 'Ceasefire talks resume in Geneva',
@@ -63,6 +64,7 @@ const eventSource: ChatSource = {
 
 const articleSource: ChatSource = {
   kind: 'article',
+  marker: 'A1',
   id: 'A1',
   event_id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
   title: 'Talks resume',
@@ -78,6 +80,7 @@ const articleSource: ChatSource = {
 
 const timelineSource: ChatSource = {
   kind: 'timeline',
+  marker: 'T1',
   id: 'T1',
   event_id: null,
   title: '2024 ceasefire',
@@ -93,6 +96,7 @@ const timelineSource: ChatSource = {
 
 const webSource: ChatSource = {
   kind: 'web',
+  marker: 'W1',
   id: 'W1',
   event_id: null,
   title: 'Regional update',
@@ -117,6 +121,10 @@ const sources: ChatSourcesEvent = {
 };
 const done: ChatDoneEvent = {
   type: 'done',
+  scope: {
+    type: 'event',
+    event_id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+  },
   provenance: {
     events: 1,
     articles: 1,
@@ -136,6 +144,7 @@ const done: ChatDoneEvent = {
   usage: { prompt_tokens: 900, completion_tokens: 120, total_tokens: 1020 },
   web_used: true,
   degraded: ['planner_fallback'],
+  answer: 'Talks resumed on Tuesday [E1].',
 };
 const error: ChatErrorEvent = {
   type: 'error',
@@ -215,12 +224,14 @@ describe('event relationship contracts', () => {
       source_category: 'SCIENCE',
       source_category_color: '#a855f7',
       source_location_name: 'China',
+      source_country_code: 'CN',
       source_latitude: 34.79,
       source_longitude: 103.71,
       target_headline: 'SUPARCO watch party in Islamabad celebrates launch',
       target_category: 'TECHNOLOGY',
       target_category_color: '#00f0ff',
       target_location_name: 'Islamabad, Pakistan',
+      target_country_code: 'PK',
       target_latitude: 33.6946,
       target_longitude: 73.0646,
       relationship_type: 'REACTION',
@@ -251,6 +262,7 @@ describe('event relationship contracts', () => {
       category: 'SCIENCE',
       category_color: '#a855f7',
       location_name: 'China',
+      country_code: 'CN',
       latitude: 34.79,
       longitude: 103.71,
       importance_score: 35,
@@ -291,6 +303,7 @@ describe('event relationship contracts', () => {
     };
 
     expect(mapEdge.relationship_type).toBe('REACTION');
+    expect(mapEdge.source_country_code).toBe('CN');
     expect(detailEvent.relationship_count).toBe(1);
     expect(detailEvent.relationships?.[0].direction).toBe('OUTGOING');
     expect(detailEvent.actors?.[0].role).toBe('ACTOR');

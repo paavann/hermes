@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import type { EventRelationshipType } from '@hermes/util-types';
+
 export interface BoundingBox {
   north: number;
   south: number;
@@ -20,6 +22,13 @@ export interface FocusRequest {
   nonce: number;
 }
 
+const ALL_RELATIONSHIP_TYPES: EventRelationshipType[] = [
+  'CAUSED',
+  'FOLLOW_UP',
+  'REACTION',
+  'RELATED',
+];
+
 interface MapState {
   selectedEventId: string | null;
   selectedEventLngLat: [number, number] | null;
@@ -29,6 +38,11 @@ interface MapState {
   citedEvents: CitedEvent[];
   focusRequest: FocusRequest | null;
   showRelationships: boolean;
+  showArcs: boolean;
+  showDensity: boolean;
+  showAllEdges: boolean;
+  enabledRelationshipTypes: EventRelationshipType[];
+  hoveredRelationshipType: EventRelationshipType | null;
 
   setSelectedEventId: (
     id: string | null,
@@ -39,6 +53,11 @@ interface MapState {
   setCitedEvents: (events: CitedEvent[]) => void;
   focusEvent: (eventId: string, lngLat: [number, number]) => void;
   toggleRelationships: () => void;
+  toggleArcs: () => void;
+  toggleDensity: () => void;
+  toggleAllEdges: () => void;
+  toggleRelationshipType: (type: EventRelationshipType) => void;
+  setHoveredRelationshipType: (type: EventRelationshipType | null) => void;
 }
 
 let focusNonce = 0;
@@ -52,6 +71,11 @@ export const useMapStore = create<MapState>((set) => ({
   citedEvents: [],
   focusRequest: null,
   showRelationships: true,
+  showArcs: false,
+  showDensity: false,
+  showAllEdges: false,
+  enabledRelationshipTypes: ALL_RELATIONSHIP_TYPES,
+  hoveredRelationshipType: null,
   setSelectedEventId: (id, lngLat = null) =>
     set({ selectedEventId: id, selectedEventLngLat: lngLat }),
   setViewport: (viewport) => set({ viewport }),
@@ -68,4 +92,22 @@ export const useMapStore = create<MapState>((set) => ({
   },
   toggleRelationships: () =>
     set((state) => ({ showRelationships: !state.showRelationships })),
+  toggleArcs: () => set((state) => ({ showArcs: !state.showArcs })),
+  toggleDensity: () => set((state) => ({ showDensity: !state.showDensity })),
+  toggleAllEdges: () =>
+    set((state) => ({ showAllEdges: !state.showAllEdges })),
+  toggleRelationshipType: (type) =>
+    set((state) => {
+      const enabled = state.enabledRelationshipTypes.includes(type);
+      return {
+        enabledRelationshipTypes: enabled
+          ? state.enabledRelationshipTypes.filter((item) => item !== type)
+          : ALL_RELATIONSHIP_TYPES.filter(
+              (item) =>
+                item === type || state.enabledRelationshipTypes.includes(item),
+            ),
+      };
+    }),
+  setHoveredRelationshipType: (hoveredRelationshipType) =>
+    set({ hoveredRelationshipType }),
 }));

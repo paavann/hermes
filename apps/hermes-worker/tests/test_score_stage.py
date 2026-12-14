@@ -46,22 +46,27 @@ def test_score_stage_pages_until_short_page() -> None:
         second_page = [_state()]
 
         with patch(
-            "hermes_worker.jobs.stages.events.score.EventScoringService"
-        ) as service_cls:
-            service = service_cls.return_value
-            service.active_states = AsyncMock(side_effect=[first_page, second_page])
-            service.rescore = AsyncMock(
-                return_value=MagicMock(capped=False, breaking_override=False)
+            "hermes_worker.jobs.stages.events.score.scoring"
+        ) as scoring_mod:
+            scoring_mod.active_states = AsyncMock(side_effect=[first_page, second_page])
+            scoring_mod.rescore_page = AsyncMock(
+                side_effect=[
+                    [
+                        MagicMock(capped=False, breaking_override=False),
+                        MagicMock(capped=False, breaking_override=False),
+                    ],
+                    [MagicMock(capped=False, breaking_override=False)],
+                ]
             )
 
             stats = await ScoreStage().run(ctx)
 
         assert stats.counters["scored"] == 3
-        assert service.active_states.await_count == 2
-        assert service.rescore.await_count == 3
+        assert scoring_mod.active_states.await_count == 2
+        assert scoring_mod.rescore_page.await_count == 2
         assert session.commit.await_count == 2
 
-        first_call, second_call = service.active_states.await_args_list
+        first_call, second_call = scoring_mod.active_states.await_args_list
         assert first_call.kwargs["after_id"] is None
         assert second_call.kwargs["after_id"] == first_page[-1].id
 
@@ -73,12 +78,11 @@ def test_score_stage_counts_capped_and_breaking() -> None:
         ctx, _session = _context(_settings(EVENT_SCORE_PAGE_SIZE=10))
 
         with patch(
-            "hermes_worker.jobs.stages.events.score.EventScoringService"
-        ) as service_cls:
-            service = service_cls.return_value
-            service.active_states = AsyncMock(return_value=[_state()])
-            service.rescore = AsyncMock(
-                return_value=MagicMock(capped=True, breaking_override=True)
+            "hermes_worker.jobs.stages.events.score.scoring"
+        ) as scoring_mod:
+            scoring_mod.active_states = AsyncMock(return_value=[_state()])
+            scoring_mod.rescore_page = AsyncMock(
+                return_value=[MagicMock(capped=True, breaking_override=True)]
             )
 
             stats = await ScoreStage().run(ctx)
@@ -92,41 +96,22 @@ def test_score_stage_counts_capped_and_breaking() -> None:
     asyncio.run(_test())
 
 
-def test_score_stage_counts_missing_events() -> None:
-    async def _test() -> None:
-        ctx, _session = _context(_settings(EVENT_SCORE_PAGE_SIZE=10))
-
-        with patch(
-            "hermes_worker.jobs.stages.events.score.EventScoringService"
-        ) as service_cls:
-            service = service_cls.return_value
-            service.active_states = AsyncMock(return_value=[_state()])
-            service.rescore = AsyncMock(return_value=None)
-
-            stats = await ScoreStage().run(ctx)
-
-        assert stats.counters == {"missing": 1}
-
-    asyncio.run(_test())
-
-
 def test_score_stage_with_no_events_is_idempotent() -> None:
     async def _test() -> None:
         ctx, session = _context(_settings())
 
         with patch(
-            "hermes_worker.jobs.stages.events.score.EventScoringService"
-        ) as service_cls:
-            service = service_cls.return_value
-            service.active_states = AsyncMock(return_value=[])
-            service.rescore = AsyncMock()
+            "hermes_worker.jobs.stages.events.score.scoring"
+        ) as scoring_mod:
+            scoring_mod.active_states = AsyncMock(return_value=[])
+            scoring_mod.rescore_page = AsyncMock(return_value=[])
 
             first = await ScoreStage().run(ctx)
             second = await ScoreStage().run(ctx)
 
         assert first.counters == {}
         assert second.counters == {}
-        assert service.rescore.await_count == 0
-        assert session.commit.await_count == 2
+        assert scoring_mod.rescore_page.await_count == 0
+        assert session.commit.await_count == 0
 
     asyncio.run(_test())

@@ -198,7 +198,7 @@ sequenceDiagram
 
 ### Scope Resolution & Retrieval
 
-- Requests may provide an explicit `scope` (`event`, `viewport`, or `global`) and/or live `context` (`ChatMapContext`: `event_id`, `bbox`). When `scope` is omitted (the map overlay default), the planner resolves `event`, `viewport`, or `global` dynamically from the message intent and live map context (viewport bounding boxes are split at the antimeridian when needed).
+- Requests may provide an explicit `scope` (`event`, `viewport`, or `global`) and/or live `context` (`ChatMapContext`: `event_id`, `bbox`). When `scope` is omitted (the map overlay default), the planner resolves `viewport` by default whenever bounds are attached, `event` for questions that reference the attached event, and `global` only for explicit worldwide/out-of-view requests or when no map context is attached (viewport bounding boxes are split at the antimeridian when needed).
 - `DbChatRetriever` bridges `hermes-ai`'s `ChatRetriever` protocol to `SearchService`. It opens a short-lived `AsyncSessionLocal` per retrieval, loads the ranked events plus linked articles and ready timeline nodes, then closes the session **before** answer generation starts. No database session is held during streaming.
 - Lexical and semantic candidate branches are built directly over `Event` columns so the weighted `idx_events_fts` GIN index is used; semantic search uses the pgvector embedding column. Fusion uses reciprocal rank fusion with bounded recency/trending boosts. When the embedding call fails, retrieval degrades to lexical-only and reports `semantic_unavailable`.
 - Tavily is consulted by the search node when local coverage is thin or recency-stale. The answer model may also call the `web_search` tool when the supplied evidence is insufficient. Failures degrade to a local-only answer with `web_unavailable`.
@@ -218,8 +218,8 @@ status(accepted) -> status(planning) -> status(retrieving)
 - `status.stage` is forwarded verbatim and drives the UI waiting label before the
   first token. Tool invocations re-emit `retrieving` or `searching` before the
   model resumes `generating`.
-- `sources` contains only the sources actually cited, deduplicated in first-citation order.
-- `done` reports provenance counts, coverage, usage, `web_used`, and `degraded` flags.
+- `sources` contains only the sources actually cited, deduplicated in first-citation order, each carrying its registry `marker` so the client can resolve out-of-order citations.
+- `done` reports the resolved `scope` plus provenance counts, coverage, usage, `web_used`, `degraded` flags, and the finalized `answer` (bare registered markers are wrapped in brackets before finalization).
 - `error` is terminal and may replace `done` after the stream opens (`RETRIEVAL_FAILED`, `MODEL_TIMEOUT`, `STREAM_TIMEOUT`, `MODEL_FAILED`, `INTERNAL_ERROR`, `CHAT_BUSY`).
 - Preflight failures (validation, rate, budget, concurrency, disabled chat) are JSON responses with the standard error envelope before the stream opens.
 - Keepalive comments (`: keepalive`) are emitted at most every 10 seconds while a stage is pending. On disconnect the generator stops, closes the source iterator, releases the concurrency slot, and reconciles the budget with known usage.

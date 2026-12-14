@@ -177,6 +177,9 @@ def test_source_event_shape_parses() -> None:
 
 def test_done_and_error_event_snapshots() -> None:
     done = ChatDoneEvent(
+        scope=ChatViewportScope(
+            bbox=ChatBoundingBox(north=50.0, south=10.0, east=40.0, west=-10.0)
+        ),
         provenance=ChatProvenance(events=1, articles=1, background=True),
         coverage=ChatCoverage(level="sufficient", result_count=1),
         usage=ChatUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
@@ -187,6 +190,15 @@ def test_done_and_error_event_snapshots() -> None:
 
     assert done.model_dump(mode="json") == {
         "type": "done",
+        "scope": {
+            "type": "viewport",
+            "bbox": {
+                "north": 50.0,
+                "south": 10.0,
+                "east": 40.0,
+                "west": -10.0,
+            },
+        },
         "provenance": {
             "events": 1,
             "articles": 1,
@@ -210,6 +222,7 @@ def test_done_and_error_event_snapshots() -> None:
         },
         "web_used": False,
         "degraded": ["semantic_unavailable"],
+        "answer": None,
     }
     assert error.model_dump(mode="json") == {
         "type": "error",

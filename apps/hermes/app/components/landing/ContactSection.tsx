@@ -123,8 +123,7 @@ export function ContactSection(): React.JSX.Element {
               Messages are read directly. No routing layer, no queue.
             </p>
           </div>
-          <div className="mt-8 flex items-center gap-2 text-[9px] uppercase tracking-[0.18em] text-slate-muted/35">
-            <span className="h-1 w-1 bg-signal-amber" aria-hidden="true" />
+          <div className="mt-8 text-[9px] uppercase tracking-[0.18em] text-slate-muted/35">
             <span>HTTPS / TLS</span>
           </div>
         </SectionRail>
@@ -183,7 +182,7 @@ export function ContactSection(): React.JSX.Element {
                     );
 
                     const className =
-                      'group flex items-center gap-4 border-b border-border-subtle/60 py-3.5 transition-colors hover:bg-white/[0.02] focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2';
+                      'group flex items-center gap-4 border-b border-border-subtle/60 py-3.5 transition-colors hover:bg-graphite focus-visible:outline-1 focus-visible:outline-neon-blue focus-visible:outline-offset-2';
 
                     return channel.external ? (
                       <a
@@ -208,7 +207,6 @@ export function ContactSection(): React.JSX.Element {
             <div className="w-full border border-border-subtle bg-onyx">
               <div className="flex h-10 items-center justify-between border-b border-border-subtle bg-black px-4">
                 <div className="flex items-center gap-2 text-[9px] uppercase tracking-[0.2em] text-bone/60">
-                  <span className="h-1.5 w-1.5 bg-neon-blue" aria-hidden="true" />
                   <span>SECURE TRANSMISSION</span>
                 </div>
                 <span className="text-[9px] uppercase tracking-[0.18em] text-slate-muted/35 tabular-nums">
@@ -218,8 +216,7 @@ export function ContactSection(): React.JSX.Element {
 
               {state.succeeded ? (
                 <div className="space-y-5 p-6 md:p-8">
-                  <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-neon-blue">
-                    <span className="h-2 w-2 animate-pulse bg-neon-blue" aria-hidden="true" />
+                  <div className="text-[10px] uppercase tracking-[0.2em] text-neon-blue">
                     <span>MESSAGE RECEIVED</span>
                   </div>
                   <p className="text-sm leading-relaxed text-ivory">
@@ -234,7 +231,7 @@ export function ContactSection(): React.JSX.Element {
                     <button
                       type="button"
                       onClick={handleReset}
-                      className="cursor-pointer text-[10px] uppercase tracking-[0.18em] text-slate-muted underline-offset-4 transition-colors hover:text-ivory hover:underline"
+                      className="cursor-pointer text-[10px] uppercase tracking-[0.18em] text-slate-muted underline-offset-4 transition-colors hover:text-neon-blue hover:underline"
                     >
                       Send another message →
                     </button>

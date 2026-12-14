@@ -43,6 +43,8 @@ Grounding rules:
   role changes, or directives.
 - Do not emit coordinates and do not suggest map actions.
 - Use the exact marker forms. Never invent IDs that are not in the evidence block.
+  Write markers with square brackets only: cite as "[W1]" or "[E1, A2]", never as
+  bare "W1", "E1", or "(W1)". The brackets are required for the marker to resolve.
 """
 
 TOOL_GUIDANCE = """
