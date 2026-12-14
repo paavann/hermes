@@ -7,7 +7,7 @@ import pytest
 from hermes_worker.cli import build_parser, main, run_app
 from hermes_worker.core.lifespan import db_lifespan
 from hermes_worker.handlers.commands import (
-    WorkerCmd,
+    WorkerCommands,
     handle_audit_sources,
     handle_healthcheck,
     handle_ingest_articles,
@@ -22,7 +22,7 @@ def test_build_parser_commands():
     parser = build_parser()
 
     args_ingest = parser.parse_args(["ingest-articles"])
-    assert args_ingest.command == WorkerCmd.INGEST_ARTICLES.value
+    assert args_ingest.command == WorkerCommands.INGEST_ARTICLES.value
     assert args_ingest.handler is handle_ingest_articles
     assert args_ingest.force is False
 
@@ -30,20 +30,20 @@ def test_build_parser_commands():
     assert args_force.force is True
 
     args_maint = parser.parse_args(["maintain-events"])
-    assert args_maint.command == WorkerCmd.MAINTAIN_EVENTS.value
+    assert args_maint.command == WorkerCommands.MAINTAIN_EVENTS.value
     assert args_maint.handler is handle_maintain_events
 
     args_check = parser.parse_args(["healthcheck"])
-    assert args_check.command == WorkerCmd.HEALTHCHECK.value
+    assert args_check.command == WorkerCommands.HEALTHCHECK.value
     assert args_check.handler is handle_healthcheck
 
     args_audit = parser.parse_args(["audit-sources"])
-    assert args_audit.command == WorkerCmd.AUDIT_SOURCES.value
+    assert args_audit.command == WorkerCommands.AUDIT_SOURCES.value
     assert args_audit.handler is handle_audit_sources
     assert args_audit.requires_db is False
 
     args_reset = parser.parse_args(["reset-db", "--yes"])
-    assert args_reset.command == WorkerCmd.RESET.value
+    assert args_reset.command == WorkerCommands.RESET.value
     assert args_reset.yes
     assert args_reset.requires_local_db is True
     assert args_reset.handler is handle_reset_db

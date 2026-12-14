@@ -1,11 +1,11 @@
 import logging
-from functools import partial
 from collections.abc import Sequence
+from functools import partial
 
 import asyncpg
+from pgvector import HalfVector, SparseVector, Vector
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine
-from pgvector import HalfVector, SparseVector, Vector
 
 
 logger = logging.getLogger(__name__)

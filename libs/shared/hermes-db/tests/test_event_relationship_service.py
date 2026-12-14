@@ -390,12 +390,14 @@ class TestUpsertAndRead:
             src_category="POLITICS",
             src_color="#3b82f6",
             src_location="Pyongyang",
+            src_country="KP",
             src_lat=39.03,
             src_lng=125.76,
             tgt_headline="Orders closure",
             tgt_category="CONFLICT",
             tgt_color="#ef4444",
             tgt_location="Pyongyang",
+            tgt_country="KP",
             tgt_lat=39.03,
             tgt_lng=125.76,
         )
@@ -406,6 +408,8 @@ class TestUpsertAndRead:
         assert len(edges) == 1
         assert edges[0].id == edge_id
         assert edges[0].relationship_type == EventRelationshipType.FOLLOW_UP
+        assert edges[0].source_country_code == "KP"
+        assert edges[0].target_country_code == "KP"
         assert edges[0].source_latitude == 39.03
 
     def test_counts_for_events_aggregates_both_directions(self):
