@@ -20,7 +20,7 @@ from hermes_db.enums import (
 )
 from hermes_db.models.event import Event
 from hermes_db.models.thread import Thread
-from hermes_db.services.event_membership import EventMembershipService, MemberRecord
+from hermes_db.queries.events.membership import MemberRecord, current_members
 from hermes_db.utils.datetime import ensure_utc
 
 
@@ -117,7 +117,6 @@ class ThreadEventView:
 class ThreadService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        self._membership = EventMembershipService(session)
 
     async def create_thread(
         self,
@@ -269,7 +268,7 @@ class ThreadService:
         )
         rows = (await self._session.execute(stmt)).all()
         event_ids = [row.id for row in rows]
-        members = await self._membership.current_members(event_ids)
+        members = await current_members(self._session, event_ids)
 
         timestamps = [
             ensure_utc(row.latest_published_at)
@@ -362,7 +361,7 @@ class ThreadService:
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).all()
-        members = await self._membership.current_members([row.id for row in rows])
+        members = await current_members(self._session, [row.id for row in rows])
         by_event: dict[uuid.UUID, list[MemberRecord]] = {}
         for member in members:
             by_event.setdefault(member.event_id, []).append(member)

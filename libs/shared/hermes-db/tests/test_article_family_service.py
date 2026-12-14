@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.articles.family — ArticleFamilyService."""
+"""Tests for hermes_db.queries.articles.family."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -7,10 +7,8 @@ from unittest.mock import MagicMock
 from conftest import make_async_session, make_uuid, run
 
 from hermes_db.models.article_family import ArticleFamily
-from hermes_db.services.articles.family import (
-    ArticleFamilyService,
-    FamilyEmbeddingMatch,
-)
+from hermes_db.queries.articles import family as family_queries
+from hermes_db.queries.articles.family import FamilyEmbeddingMatch
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
@@ -32,7 +30,8 @@ class TestRecentCandidates:
         session = make_async_session(execute_all=[row])
 
         candidates = run(
-            ArticleFamilyService(session).recent_candidates(
+            family_queries.recent_candidates(
+                session,
                 since=NOW,
                 limit=100,
             )
@@ -61,7 +60,8 @@ class TestRecentCandidates:
         session = make_async_session(execute_all=[row])
 
         candidates = run(
-            ArticleFamilyService(session).recent_candidates(
+            family_queries.recent_candidates(
+                session,
                 since=NOW,
                 limit=10,
             )
@@ -83,7 +83,8 @@ class TestRecentCandidates:
         session = make_async_session(execute_all=[row])
 
         candidates = run(
-            ArticleFamilyService(session).recent_candidates(
+            family_queries.recent_candidates(
+                session,
                 since=NOW,
                 limit=None,
                 include_embeddings=False,
@@ -104,7 +105,8 @@ class TestFindBestEmbeddingMatch:
         session = make_async_session()
 
         match = run(
-            ArticleFamilyService(session).find_best_embedding_match(
+            family_queries.find_best_embedding_match(
+                session,
                 embedding=[],
                 since=NOW - timedelta(days=7),
                 min_similarity=0.97,
@@ -127,7 +129,8 @@ class TestFindBestEmbeddingMatch:
         session.execute.return_value.first = MagicMock(return_value=row)
 
         match = run(
-            ArticleFamilyService(session).find_best_embedding_match(
+            family_queries.find_best_embedding_match(
+                session,
                 embedding=[1.0, 0.0, 0.0],
                 since=NOW - timedelta(days=7),
                 min_similarity=0.97,
@@ -152,7 +155,8 @@ class TestFindBestEmbeddingMatch:
         session.execute.return_value.first = MagicMock(return_value=None)
 
         match = run(
-            ArticleFamilyService(session).find_best_embedding_match(
+            family_queries.find_best_embedding_match(
+                session,
                 embedding=[1.0, 0.0],
                 since=NOW - timedelta(days=7),
                 min_similarity=0.97,
@@ -172,7 +176,8 @@ class TestCreate:
         session = make_async_session()
 
         family_id = run(
-            ArticleFamilyService(session).create(
+            family_queries.create(
+                session,
                 article_id=article_id,
                 title_simhash="a" * 16,
                 body_simhash="b" * 16,
@@ -203,7 +208,8 @@ class TestAddMember:
         session = make_async_session()
 
         run(
-            ArticleFamilyService(session).add_member(
+            family_queries.add_member(
+                session,
                 family_id=family_id,
                 article_id=article_id,
                 title_simhash="a" * 16,
@@ -228,7 +234,8 @@ class TestAddMember:
         session = make_async_session()
 
         run(
-            ArticleFamilyService(session).add_member(
+            family_queries.add_member(
+                session,
                 family_id=family_id,
                 article_id=article_id,
                 title_simhash="a" * 16,
@@ -250,7 +257,7 @@ class TestListForArticles:
     def test_empty_input_does_not_query(self):
         session = make_async_session()
 
-        assert run(ArticleFamilyService(session).list_for_articles([])) == []
+        assert run(family_queries.list_for_articles(session, [])) == []
         session.execute.assert_not_awaited()
 
     def test_returns_joined_families(self):
@@ -258,7 +265,8 @@ class TestListForArticles:
         session = make_async_session(execute_scalars=families)
 
         assert run(
-            ArticleFamilyService(session).list_for_articles(
-                [make_uuid(), make_uuid()]
+            family_queries.list_for_articles(
+                session,
+                [make_uuid(), make_uuid()],
             )
         ) == families

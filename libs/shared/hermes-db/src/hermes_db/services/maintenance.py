@@ -14,8 +14,8 @@ from hermes_db.models.article_label import ArticleLabel
 from hermes_db.models.cluster_decision import ClusterDecision
 from hermes_db.models.event import Event
 from hermes_db.models.event_member import EventMember
-from hermes_db.services.event_lifecycle import EventLifecycleService
-from hermes_db.services.event_membership import EventMembershipService
+from hermes_db.queries.events.lifecycle import purge_archived_embeddings
+from hermes_db.queries.events.membership import recompute
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +37,6 @@ class RetentionResult:
 class MaintenanceService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        self._membership = EventMembershipService(session)
 
     async def reconcile_counts(
         self,
@@ -55,7 +54,7 @@ class MaintenanceService:
             stmt = stmt.where(Event.id > after_id)
         event_ids = list((await self._session.execute(stmt)).scalars().all())
         for event_id in event_ids:
-            await self._membership.recompute(event_id)
+            await recompute(self._session, event_id)
         return event_ids
 
     async def consistency_report(self) -> ConsistencyReport:
@@ -140,9 +139,9 @@ class MaintenanceService:
             .where(EventMember.removed_at.is_not(None))
             .where(EventMember.removed_at < moment - timedelta(days=180))
         )
-        embeddings = await EventLifecycleService(
-            self._session
-        ).purge_archived_embeddings(now=moment, after_days=30)
+        embeddings = await purge_archived_embeddings(
+            self._session, now=moment, after_days=30
+        )
         return RetentionResult(
             cluster_decisions=_rowcount(decisions),
             removed_members=_rowcount(members),

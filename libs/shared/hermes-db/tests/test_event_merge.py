@@ -9,7 +9,7 @@ from conftest import make_async_session, make_uuid, run
 from hermes_db.enums import EventRelationshipType, EventScope, EventStatus
 from hermes_db.models.event import Event
 from hermes_db.models.event_relationship import EventRelationship
-from hermes_db.services.event_merge import EventMergeService
+from hermes_db.queries.events import merge
 
 
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -40,10 +40,9 @@ class TestResolveEventId:
     def test_returns_same_id_when_not_merged(self):
         session = make_async_session()
         session.scalar = AsyncMock(return_value=None)
-        service = EventMergeService(session)
         event_id = make_uuid()
 
-        assert run(service.resolve_event_id(event_id)) == event_id
+        assert run(merge.resolve_event_id(session, event_id)) == event_id
         session.scalar.assert_awaited_once()
 
     def test_follows_merge_redirect_chain(self):
@@ -51,38 +50,38 @@ class TestResolveEventId:
         second_id = make_uuid()
         session = make_async_session()
         session.scalar = AsyncMock(side_effect=[second_id, None])
-        service = EventMergeService(session)
 
-        assert run(service.resolve_event_id(first_id)) == second_id
+        assert run(merge.resolve_event_id(session, first_id)) == second_id
 
     def test_breaks_merge_cycles(self):
         first_id = make_uuid()
         second_id = make_uuid()
         session = make_async_session()
         session.scalar = AsyncMock(side_effect=[second_id, first_id])
-        service = EventMergeService(session)
 
-        assert run(service.resolve_event_id(first_id)) == first_id
+        assert run(merge.resolve_event_id(session, first_id)) == first_id
 
 
 class TestMerge:
     def test_rejects_self_merge(self):
         session = make_async_session()
-        service = EventMergeService(session)
         event_id = make_uuid()
 
-        assert run(service.merge(survivor_id=event_id, loser_id=event_id, reason="dup")) is False
+        assert (
+            run(merge.merge(session, survivor_id=event_id, loser_id=event_id, reason="dup"))
+            is False
+        )
         session.get.assert_not_awaited()
 
     def test_returns_false_when_events_missing(self):
         session = make_async_session()
         session.scalar = AsyncMock(return_value=None)
         session.get = AsyncMock(return_value=None)
-        service = EventMergeService(session)
 
         assert (
             run(
-                service.merge(
+                merge.merge(
+                    session,
                     survivor_id=make_uuid(),
                     loser_id=make_uuid(),
                     reason="dup",
@@ -100,11 +99,11 @@ class TestMerge:
         session = make_async_session()
         session.scalar = AsyncMock(return_value=None)
         session.get = AsyncMock(side_effect=[loser, survivor])
-        service = EventMergeService(session)
 
         assert (
             run(
-                service.merge(
+                merge.merge(
+                    session,
                     survivor_id=survivor_id,
                     loser_id=loser_id,
                     reason="dup",
@@ -122,11 +121,11 @@ class TestMerge:
         session = make_async_session()
         session.scalar = AsyncMock(return_value=None)
         session.get = AsyncMock(side_effect=[loser, survivor])
-        service = EventMergeService(session)
 
         assert (
             run(
-                service.merge(
+                merge.merge(
+                    session,
                     survivor_id=survivor.id,
                     loser_id=loser.id,
                     reason="dup",
@@ -148,14 +147,13 @@ class TestMerge:
         aggregate.latest_published_at = NOW
 
         with patch(
-            "hermes_db.services.event_merge.EventMembershipService"
-        ) as membership_cls:
-            membership = membership_cls.return_value
-            membership.recompute = AsyncMock(return_value=aggregate)
-            service = EventMergeService(session)
-
+            "hermes_db.queries.events.merge.recompute",
+            new_callable=AsyncMock,
+            return_value=aggregate,
+        ) as recompute_mock:
             merged = run(
-                service.merge(
+                merge.merge(
+                    session,
                     survivor_id=survivor.id,
                     loser_id=loser.id,
                     reason="same incident",
@@ -165,8 +163,8 @@ class TestMerge:
 
         assert merged is True
         assert session.execute.await_count == 5
-        assert membership.recompute.await_args_list[0].args == (loser.id,)
-        assert membership.recompute.await_args_list[1].args == (survivor.id,)
+        assert recompute_mock.await_args_list[0].args == (session, loser.id)
+        assert recompute_mock.await_args_list[1].args == (session, survivor.id)
         session.flush.assert_awaited_once()
 
         assert loser.status == EventStatus.MERGED
@@ -196,14 +194,14 @@ class TestMerge:
         aggregate.latest_published_at = NOW
 
         with patch(
-            "hermes_db.services.event_merge.EventMembershipService"
-        ) as membership_cls:
-            membership_cls.return_value.recompute = AsyncMock(return_value=aggregate)
-            service = EventMergeService(session)
-
+            "hermes_db.queries.events.merge.recompute",
+            new_callable=AsyncMock,
+            return_value=aggregate,
+        ):
             assert (
                 run(
-                    service.merge(
+                    merge.merge(
+                        session,
                         survivor_id=survivor_id,
                         loser_id=loser_id,
                         reason="dup",
@@ -214,7 +212,8 @@ class TestMerge:
             )
             assert (
                 run(
-                    service.merge(
+                    merge.merge(
+                        session,
                         survivor_id=survivor_id,
                         loser_id=loser_id,
                         reason="dup",
@@ -287,11 +286,13 @@ class TestMerge:
         aggregate = MagicMock()
         aggregate.latest_published_at = NOW
         with patch(
-            "hermes_db.services.event_merge.EventMembershipService"
-        ) as membership_cls:
-            membership_cls.return_value.recompute = AsyncMock(return_value=aggregate)
+            "hermes_db.queries.events.merge.recompute",
+            new_callable=AsyncMock,
+            return_value=aggregate,
+        ):
             merged = run(
-                EventMergeService(session).merge(
+                merge.merge(
+                    session,
                     survivor_id=survivor.id,
                     loser_id=loser.id,
                     reason="dup",
@@ -331,7 +332,7 @@ class TestRecentStates:
         row.actors = [{"name": "Israel", "kind": "STATE", "role": "ACTOR", "country_code": "IL"}]
 
         session = make_async_session(execute_all=[row])
-        states = run(EventMergeService(session).recent_states(since=NOW, limit=10))
+        states = run(merge.recent_states(session, since=NOW, limit=10))
 
         assert len(states) == 1
         assert states[0].actors == (

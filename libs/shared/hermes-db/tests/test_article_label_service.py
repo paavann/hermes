@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.articles.label — ArticleLabelService.
+"""Tests for hermes_db.queries.articles.label.
 
 All tests use a mocked AsyncSession so no database is involved.
 """
@@ -16,7 +16,7 @@ from hermes_db.enums import (
     EventScope,
 )
 from hermes_db.models.article_label import ArticleLabel
-from hermes_db.services.articles.label import ArticleLabelService
+from hermes_db.queries.articles import label as label_queries
 
 
 class _Label:
@@ -47,10 +47,10 @@ class TestUpsertLabel:
     def test_returns_label_from_returning_clause(self):
         stored = MagicMock(spec=ArticleLabel)
         session = make_async_session(execute_scalar_one_or_none=stored)
-        svc = ArticleLabelService(session)
 
         result = run(
-            svc.upsert_label(
+            label_queries.upsert_label(
+                session,
                 article_id=make_uuid(),
                 prompt_version="label-v1",
                 model="test/model",
@@ -64,11 +64,11 @@ class TestUpsertLabel:
 
     def test_values_include_label_payload(self):
         session = make_async_session(execute_scalar_one_or_none=MagicMock())
-        svc = ArticleLabelService(session)
         article_id = make_uuid()
 
         run(
-            svc.upsert_label(
+            label_queries.upsert_label(
+                session,
                 article_id=article_id,
                 prompt_version="label-v1",
                 model="test/model",
@@ -98,10 +98,10 @@ class TestUpsertLabel:
 
     def test_skips_returning_clause_when_disabled(self):
         session = make_async_session()
-        svc = ArticleLabelService(session)
 
         result = run(
-            svc.upsert_label(
+            label_queries.upsert_label(
+                session,
                 article_id=make_uuid(),
                 prompt_version="label-v1",
                 model="test/model",
@@ -119,41 +119,37 @@ class TestReadLabels:
     def test_get_label_returns_match(self):
         stored = MagicMock(spec=ArticleLabel)
         session = make_async_session(execute_scalar_one_or_none=stored)
-        svc = ArticleLabelService(session)
 
-        assert run(svc.get_label(make_uuid(), "label-v1")) is stored
+        assert run(label_queries.get_label(session, make_uuid(), "label-v1")) is stored
 
     def test_get_label_returns_none_when_missing(self):
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = ArticleLabelService(session)
 
-        assert run(svc.get_label(make_uuid(), "label-v1")) is None
+        assert run(label_queries.get_label(session, make_uuid(), "label-v1")) is None
 
     def test_has_label_true(self):
         session = make_async_session(execute_scalar_one_or_none=make_uuid())
-        svc = ArticleLabelService(session)
 
-        assert run(svc.has_label(make_uuid(), "label-v1")) is True
+        assert run(label_queries.has_label(session, make_uuid(), "label-v1")) is True
 
     def test_has_label_false(self):
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = ArticleLabelService(session)
 
-        assert run(svc.has_label(make_uuid(), "label-v1")) is False
+        assert run(label_queries.has_label(session, make_uuid(), "label-v1")) is False
 
     def test_list_labels_returns_batch(self):
         labels = [MagicMock(spec=ArticleLabel), MagicMock(spec=ArticleLabel)]
         session = make_async_session(execute_scalars=labels)
-        svc = ArticleLabelService(session)
 
-        result = run(svc.list_labels([make_uuid(), make_uuid()], "label-v1"))
+        result = run(
+            label_queries.list_labels(session, [make_uuid(), make_uuid()], "label-v1")
+        )
 
         assert result == labels
         session.execute.assert_awaited_once()
 
     def test_list_labels_empty_input_does_not_query(self):
         session = make_async_session()
-        svc = ArticleLabelService(session)
 
-        assert run(svc.list_labels([], "label-v1")) == []
+        assert run(label_queries.list_labels(session, [], "label-v1")) == []
         session.execute.assert_not_awaited()

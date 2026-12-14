@@ -10,8 +10,8 @@ from hermes_db.enums import (
     SelectionTier,
     VerificationStatus,
 )
-from hermes_db.services.event_membership import MemberRecord
-from hermes_db.services.event_scoring import (
+from hermes_db.queries.events.membership import MemberRecord
+from hermes_db.queries.events.scoring import (
     BREAKING_MIN_SCORE,
     FILLER_THRESHOLD,
     PRIMARY_THRESHOLD,
@@ -43,9 +43,6 @@ def _member(
         source_slug="example",
         source_credibility=credibility,
         published_at=published_at or NOW,
-        embedding=None,
-        embedding_model=None,
-        input_quality=None,
         article_type=article_type,
         fact="A fact.",
         certainty=None,

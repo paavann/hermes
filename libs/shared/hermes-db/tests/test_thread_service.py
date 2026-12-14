@@ -4,7 +4,7 @@ All tests use a mocked AsyncSession so no database is involved.
 """
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from conftest import make_async_session, make_uuid, run
 from sqlalchemy.engine import CursorResult
@@ -277,9 +277,12 @@ class TestRecompute:
         member.fact = "Explosion reported in the capital."
 
         svc = ThreadService(session)
-        svc._membership.current_members = AsyncMock(return_value=[member])
-
-        result = run(svc.recompute(thread.id, now=NOW))
+        with patch(
+            "hermes_db.services.thread.current_members",
+            new_callable=AsyncMock,
+            return_value=[member],
+        ):
+            result = run(svc.recompute(thread.id, now=NOW))
 
         assert result is thread
         assert thread.event_count == 1

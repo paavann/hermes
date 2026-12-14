@@ -1,4 +1,4 @@
-"""Read-side tests for :class:`hermes_db.services.event.EventService`."""
+"""Read-side tests for :mod:`hermes_db.queries.events.read`."""
 
 import uuid
 from datetime import UTC, datetime
@@ -8,7 +8,7 @@ from conftest import make_async_session, make_uuid, run
 
 from hermes_db.enums import EventScope, EventStatus
 from hermes_db.models.event import Event
-from hermes_db.services.event import EventService
+from hermes_db.queries.events import read
 
 
 def _result(
@@ -29,9 +29,8 @@ def _result(
 def test_get_events_returns_scalars() -> None:
     event = MagicMock(spec=Event)
     session = make_async_session(execute_scalars=[event])
-    service = EventService(session)
 
-    events = run(service.get_events(status=EventStatus.ACTIVE, limit=10))
+    events = run(read.get_events(session, status=EventStatus.ACTIVE, limit=10))
 
     assert events == [event]
     session.execute.assert_awaited_once()
@@ -40,19 +39,18 @@ def test_get_events_returns_scalars() -> None:
 
 def test_get_events_accepts_scope_and_no_status() -> None:
     session = make_async_session(execute_scalars=[])
-    service = EventService(session)
 
-    assert run(service.get_events(status=None, scope=EventScope.CITY)) == []
+    assert run(read.get_events(session, status=None, scope=EventScope.CITY)) == []
 
 
 def test_get_events_by_bbox_returns_rows() -> None:
     event = MagicMock(spec=Event)
     row = (event, -0.1, 51.5, "London")
     session = make_async_session(execute_all=[row])
-    service = EventService(session)
 
     rows = run(
-        service.get_events_by_bbox(
+        read.get_events_by_bbox(
+            session,
             north=52.0,
             south=51.0,
             east=1.0,
@@ -78,9 +76,8 @@ def test_get_event_by_id_returns_survivor_after_merge_redirect() -> None:
             _result(scalar_one_or_none=survivor),
         ]
     )
-    service = EventService(session)
 
-    result = run(service.get_event_by_id(make_uuid()))
+    result = run(read.get_event_by_id(session, make_uuid()))
 
     assert result is survivor
     assert session.execute.await_count == 2
@@ -89,9 +86,8 @@ def test_get_event_by_id_returns_survivor_after_merge_redirect() -> None:
 def test_get_event_by_id_returns_none_when_missing() -> None:
     session = make_async_session()
     session.execute = AsyncMock(return_value=_result(scalar_one_or_none=None))
-    service = EventService(session)
 
-    assert run(service.get_event_by_id(make_uuid())) is None
+    assert run(read.get_event_by_id(session, make_uuid())) is None
 
 
 def test_get_event_by_id_breaks_merge_cycles() -> None:
@@ -109,9 +105,8 @@ def test_get_event_by_id_breaks_merge_cycles() -> None:
             _result(scalar_one_or_none=second),
         ]
     )
-    service = EventService(session)
 
-    assert run(service.get_event_by_id(first_id)) is None
+    assert run(read.get_event_by_id(session, first_id)) is None
     assert session.execute.await_count == 2
 
 
@@ -120,9 +115,8 @@ def test_get_active_events_maps_rows_to_dicts() -> None:
     session = make_async_session(
         execute_all=[(event_id, "Headline", "Berlin", "POLITICS")]
     )
-    service = EventService(session)
 
-    result = run(service.get_active_events())
+    result = run(read.get_active_events(session))
 
     assert result == [
         {
@@ -138,9 +132,8 @@ def test_get_active_events_normalizes_missing_location() -> None:
     session = make_async_session(
         execute_all=[(make_uuid(), "Headline", None, "POLITICS")]
     )
-    service = EventService(session)
 
-    assert run(service.get_active_events())[0]["location_name"] == "N/A"
+    assert run(read.get_active_events(session))[0]["location_name"] == "N/A"
 
 
 def test_get_active_events_by_embeddings_deduplicates_and_skips_empty() -> None:
@@ -148,11 +141,11 @@ def test_get_active_events_by_embeddings_deduplicates_and_skips_empty() -> None:
     session = make_async_session(
         execute_all=[(event_id, "Headline", "City", "POLITICS")]
     )
-    service = EventService(session)
 
     result = run(
-        service.get_active_events_by_embeddings(
-            [None, [], [0.1] * 8, [0.2] * 8]
+        read.get_active_events_by_embeddings(
+            session,
+            [None, [], [0.1] * 8, [0.2] * 8],
         )
     )
 
@@ -169,9 +162,8 @@ def test_get_active_events_by_embeddings_deduplicates_and_skips_empty() -> None:
 
 def test_get_active_events_by_embeddings_empty_input_skips_query() -> None:
     session = make_async_session()
-    service = EventService(session)
 
-    assert run(service.get_active_events_by_embeddings([])) == []
+    assert run(read.get_active_events_by_embeddings(session, [])) == []
     session.execute.assert_not_awaited()
 
 
@@ -181,13 +173,12 @@ def test_event_timestamp_defaults_are_utc() -> None:
     assert event.first_reported_at.tzinfo is UTC
 
 
-def test_relationship_counts_delegates_to_relationship_service() -> None:
+def test_relationship_counts_delegates_to_relationships_queries() -> None:
     first = make_uuid()
     second = make_uuid()
     session = make_async_session(execute_all=[(first, second)])
-    service = EventService(session)
 
-    counts = run(service.relationship_counts([first, second]))
+    counts = run(read.relationship_counts(session, [first, second]))
 
     assert counts == {first: 1, second: 1}
     session.execute.assert_awaited_once()

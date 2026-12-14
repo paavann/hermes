@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.event_relationship — EventRelationshipService."""
+"""Tests for hermes_db.queries.events.relationships."""
 
 import uuid
 from datetime import UTC, datetime
@@ -10,8 +10,8 @@ from conftest import make_async_session, make_uuid, run
 
 from hermes_db.enums import EventRelationshipType
 from hermes_db.models.event_relationship import EventRelationship
-from hermes_db.services.event_relationship import (
-    EventRelationshipService,
+from hermes_db.queries.events import relationships
+from hermes_db.queries.events.relationships import (
     RelationshipAnchorEvent,
     canonical_pair_key,
 )
@@ -102,11 +102,13 @@ class TestRecallAndAnchors:
         member.entities = [{"name": " Zeeshan   Ali "}, {"name": "SUPARCO"}]
 
         with patch(
-            "hermes_db.services.event_relationship.EventMembershipService"
-        ) as membership_cls:
-            membership_cls.return_value.current_members = AsyncMock(return_value=[member])
-            svc = EventRelationshipService(session)
-            anchors = run(svc.recent_anchor_events(since=NOW, limit=10))
+            "hermes_db.queries.events.relationships.current_members",
+            new_callable=AsyncMock,
+            return_value=[member],
+        ):
+            anchors = run(
+                relationships.recent_anchor_events(session, since=NOW, limit=10)
+            )
 
         assert len(anchors) == 1
         assert anchors[0].id == event_id
@@ -116,10 +118,9 @@ class TestRecallAndAnchors:
 
     def test_neighbor_candidates_skips_when_anchor_has_no_embedding(self):
         session = make_async_session()
-        svc = EventRelationshipService(session)
         anchor = _anchor(embedding=None)
 
-        assert run(svc.neighbor_candidates(anchor, since=NOW)) == []
+        assert run(relationships.neighbor_candidates(session, anchor, since=NOW)) == []
         session.execute.assert_not_awaited()
 
     def test_neighbor_candidates_queries_without_country_veto(self):
@@ -129,12 +130,13 @@ class TestRecallAndAnchors:
         session = make_async_session(execute_all=[row])
 
         with patch(
-            "hermes_db.services.event_relationship.EventMembershipService"
-        ) as membership_cls:
-            membership_cls.return_value.current_members = AsyncMock(return_value=[])
-            svc = EventRelationshipService(session)
+            "hermes_db.queries.events.relationships.current_members",
+            new_callable=AsyncMock,
+            return_value=[],
+        ):
             neighbors = run(
-                svc.neighbor_candidates(
+                relationships.neighbor_candidates(
+                    session,
                     anchor,
                     since=NOW,
                     min_embedding_sim=0.62,
@@ -152,12 +154,12 @@ class TestRecallAndAnchors:
 class TestUpsertAndRead:
     def test_upsert_rejects_self_loop(self):
         session = make_async_session()
-        svc = EventRelationshipService(session)
         event_id = make_uuid()
 
         with pytest.raises(ValueError, match="distinct"):
             run(
-                svc.upsert_relationship(
+                relationships.upsert_relationship(
+                    session,
                     source_event_id=event_id,
                     target_event_id=event_id,
                     relationship_type=EventRelationshipType.RELATED,
@@ -169,12 +171,12 @@ class TestUpsertAndRead:
 
     def test_upsert_inserts_new_relationship(self):
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = EventRelationshipService(session)
         src = make_uuid()
         tgt = make_uuid()
 
         rel = run(
-            svc.upsert_relationship(
+            relationships.upsert_relationship(
+                session,
                 source_event_id=src,
                 target_event_id=tgt,
                 relationship_type=EventRelationshipType.REACTION,
@@ -204,10 +206,10 @@ class TestUpsertAndRead:
             pair_hash="old-hash",
         )
         session = make_async_session(execute_scalar_one_or_none=existing)
-        svc = EventRelationshipService(session)
 
         rel = run(
-            svc.upsert_relationship(
+            relationships.upsert_relationship(
+                session,
                 source_event_id=src,
                 target_event_id=tgt,
                 relationship_type=EventRelationshipType.CAUSED,
@@ -230,9 +232,8 @@ class TestUpsertAndRead:
         a = make_uuid()
         b = make_uuid()
         session = make_async_session(execute_all=[(b, a, "hash-ab")])
-        svc = EventRelationshipService(session)
 
-        result = run(svc.existing_pair_hashes([(a, b)]))
+        result = run(relationships.existing_pair_hashes(session, [(a, b)]))
 
         assert result == {canonical_pair_key(a, b): "hash-ab"}
 
@@ -289,9 +290,8 @@ class TestUpsertAndRead:
             tgt_time=NOW,
         )
         session = make_async_session(execute_all=[row_out, row_in])
-        svc = EventRelationshipService(session)
 
-        views = run(svc.relationships_for_event(center))
+        views = run(relationships.relationships_for_event(session, center))
 
         assert len(views) == 2
         assert views[0].direction == "OUTGOING"
@@ -325,9 +325,8 @@ class TestUpsertAndRead:
             tgt_lng=125.76,
         )
         session = make_async_session(execute_all=[row])
-        svc = EventRelationshipService(session)
 
-        edges = run(svc.relationships_for_event_ids([src]))
+        edges = run(relationships.relationships_for_event_ids(session, [src]))
 
         assert len(edges) == 1
         assert edges[0].id == edge_id
@@ -339,8 +338,7 @@ class TestUpsertAndRead:
         b = make_uuid()
         c = make_uuid()
         session = make_async_session(execute_all=[(a, b), (c, a)])
-        svc = EventRelationshipService(session)
 
-        counts = run(svc.counts_for_events([a, b]))
+        counts = run(relationships.counts_for_events(session, [a, b]))
 
         assert counts == {a: 2, b: 1}

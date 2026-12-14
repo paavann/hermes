@@ -6,7 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import func, select, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +17,7 @@ from hermes_db.enums import (
     AssignmentMethod,
     CredibilityTier,
     EventStatus,
+    IngestStatus,
     VerificationStatus,
 )
 from hermes_db.models.article import Article
@@ -35,30 +37,45 @@ from hermes_db.utils.datetime import ensure_utc
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
-class MemberRecord:
+class MemberRecord(BaseModel):
     """One current member with the fields aggregation and scoring need."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
 
     event_id: uuid.UUID
     article_id: uuid.UUID
-    family_id: uuid.UUID | None
-    source_id: uuid.UUID | None
-    source_name: str | None
-    source_origin_group: str | None
-    source_slug: str | None
-    source_credibility: CredibilityTier | None
-    published_at: datetime | None
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
-    input_quality: float | None
-    article_type: ArticleType | None
-    fact: str | None
-    certainty: ArticleCertainty | None
-    consequence: int | None
-    specificity: int | None
-    scale_facts: tuple[tuple[str, object], ...]
-    entities: tuple[dict[str, object], ...]
-    locations: tuple[dict[str, object], ...]
+    family_id: uuid.UUID | None = None
+    source_id: uuid.UUID | None = None
+    source_name: str | None = None
+    source_origin_group: str | None = None
+    source_slug: str | None = None
+    source_credibility: CredibilityTier | None = None
+    published_at: datetime | None = None
+    article_type: ArticleType | None = None
+    fact: str | None = None
+    certainty: ArticleCertainty | None = None
+    consequence: int | None = None
+    specificity: int | None = None
+    scale_facts: tuple[tuple[str, object], ...] = ()
+    entities: tuple[dict[str, object], ...] = ()
+    locations: tuple[dict[str, object], ...] = ()
+
+    @field_validator("published_at", mode="after")
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
+
+    @field_validator("scale_facts", mode="before")
+    @classmethod
+    def _coerce_scale_facts(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return tuple(value.items())
+        return () if value is None else value
+
+    @field_validator("entities", "locations", mode="before")
+    @classmethod
+    def _none_to_empty(cls, value: object) -> object:
+        return () if value is None else value
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,34 +87,6 @@ class EventAggregate:
     verification_status: VerificationStatus
     latest_published_at: datetime | None
     first_published_at: datetime | None
-    centroid: tuple[float, ...] | None
-    embedding_model: str | None
-
-
-def _latest_label_subquery():
-    rank = (
-        func.row_number()
-        .over(
-            partition_by=ArticleLabel.article_id,
-            order_by=(ArticleLabel.labeled_at.desc(), ArticleLabel.id),
-        )
-        .label("rank")
-    )
-    return (
-        select(
-            ArticleLabel.article_id.label("article_id"),
-            ArticleLabel.fact.label("fact"),
-            ArticleLabel.certainty.label("certainty"),
-            ArticleLabel.consequence.label("consequence"),
-            ArticleLabel.specificity.label("specificity"),
-            ArticleLabel.article_type.label("article_type"),
-            ArticleLabel.scale_facts.label("scale_facts"),
-            ArticleLabel.entities.label("entities"),
-            ArticleLabel.locations.label("locations"),
-            rank,
-        )
-        .subquery("ranked_labels")
-    )
 
 
 async def current_members(
@@ -107,79 +96,51 @@ async def current_members(
     """Load current member articles and latest labels for the given events."""
     if not event_ids:
         return []
-    labels = _latest_label_subquery()
+    latest_label = (
+        select(
+            ArticleLabel.fact,
+            ArticleLabel.certainty,
+            ArticleLabel.consequence,
+            ArticleLabel.specificity,
+            ArticleLabel.article_type,
+            ArticleLabel.scale_facts,
+            ArticleLabel.entities,
+            ArticleLabel.locations,
+        )
+        .where(ArticleLabel.article_id == Article.id)
+        .order_by(ArticleLabel.labeled_at.desc(), ArticleLabel.id)
+        .limit(1)
+        .lateral("latest_label")
+    )
     stmt = (
         select(
             EventMember.event_id,
-            Article.id,
+            Article.id.label("article_id"),
             Article.family_id,
             Article.source_id,
-            Source.name,
-            Source.origin_group,
-            Source.slug,
-            Source.credibility,
+            Source.name.label("source_name"),
+            Source.origin_group.label("source_origin_group"),
+            Source.slug.label("source_slug"),
+            Source.credibility.label("source_credibility"),
             Article.published_at,
-            Article.embedding,
-            Article.embedding_model,
-            Article.input_quality,
-            labels.c.fact,
-            labels.c.certainty,
-            labels.c.consequence,
-            labels.c.specificity,
-            labels.c.article_type,
-            labels.c.scale_facts,
-            labels.c.entities,
-            labels.c.locations,
+            latest_label.c.fact,
+            latest_label.c.certainty,
+            latest_label.c.consequence,
+            latest_label.c.specificity,
+            latest_label.c.article_type,
+            latest_label.c.scale_facts,
+            latest_label.c.entities,
+            latest_label.c.locations,
         )
         .join(Article, Article.id == EventMember.article_id)
-        .join(Source, Source.id == Article.source_id, isouter=True)
-        .join(labels, labels.c.article_id == Article.id, isouter=True)
+        .outerjoin(Source, Source.id == Article.source_id)
+        .outerjoin(latest_label, true())
         .where(EventMember.event_id.in_(event_ids))
         .where(EventMember.is_current.is_(True))
-        .where((labels.c.rank.is_(None)) | (labels.c.rank == 1))
         .order_by(EventMember.event_id, Article.published_at.nullslast(), Article.id)
     )
     rows = (await session.execute(stmt)).all()
-    records: list[MemberRecord] = []
-    for row in rows:
-        embedding: tuple[float, ...] | None = None
-        if row.embedding is not None:
-            embedding = tuple(float(value) for value in row.embedding)
-        records.append(
-            MemberRecord(
-                event_id=row.event_id,
-                article_id=row.id,
-                family_id=row.family_id,
-                source_id=row.source_id,
-                source_name=row.name,
-                source_origin_group=row.origin_group,
-                source_slug=row.slug,
-                source_credibility=(
-                    CredibilityTier(row.credibility)
-                    if row.credibility is not None
-                    else None
-                ),
-                published_at=ensure_utc(row.published_at)
-                if row.published_at is not None
-                else None,
-                embedding=embedding,
-                embedding_model=row.embedding_model,
-                input_quality=row.input_quality,
-                article_type=(
-                    ArticleType(row.article_type)
-                    if row.article_type is not None
-                    else None
-                ),
-                fact=row.fact,
-                certainty=row.certainty,
-                consequence=row.consequence,
-                specificity=row.specificity,
-                scale_facts=tuple((row.scale_facts or {}).items()),
-                entities=tuple(row.entities or ()),
-                locations=tuple(row.locations or ()),
-            )
-        )
-    return records
+    return [MemberRecord.model_validate(row) for row in rows]
 
 
 async def family_origin_groups(
@@ -205,6 +166,7 @@ async def add_member(
     confidence: float | None,
     score_breakdown: dict[str, object],
     assigned_at: datetime | None = None,
+    ingest_status: IngestStatus | None = None,
 ) -> EventMember:
     """Attach an article to an event as a current member."""
     now = assigned_at or datetime.now(UTC)
@@ -218,15 +180,28 @@ async def add_member(
         is_current=True,
     )
     session.add(member)
+    article_values: dict[str, object] = {
+        "event_id": event_id,
+        "assigned_at": now,
+        "assignment_method": method,
+        "assignment_confidence": confidence,
+    }
+    if ingest_status is not None:
+        article_values.update(
+            {
+                "ingest_status": ingest_status,
+                "claimed_at": None,
+                "claimed_by": None,
+                "last_error": None,
+                "reject_stage": None,
+                "reject_reason": None,
+                "rejected_at": None,
+            }
+        )
     await session.execute(
         update(Article)
         .where(Article.id == article_id)
-        .values(
-            event_id=event_id,
-            assigned_at=now,
-            assignment_method=method,
-            assignment_confidence=confidence,
-        )
+        .values(**article_values)
         .execution_options(synchronize_session=False)
     )
     return member
@@ -258,7 +233,6 @@ async def remove_members(
 
 
 async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregate:
-    """Recompute counts, verification, timestamps, and centroid."""
     members = await current_members(session, [event_id])
     family_ids = [m.family_id for m in members if m.family_id is not None]
     family_origins = await family_origin_groups(session, family_ids)
@@ -281,22 +255,32 @@ async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregat
     ]
     verification: VerificationResult = compute_verification(evidence)
 
-    embeddings = [m.embedding for m in members if m.embedding is not None]
-    centroid: tuple[float, ...] | None = None
-    if embeddings:
-        count = len(embeddings)
-        width = len(embeddings[0])
-        centroid = tuple(
-            sum(vector[index] for vector in embeddings) / count
-            for index in range(width)
-        )
-    embedding_model = next(
-        (m.embedding_model for m in members if m.embedding_model is not None),
-        None,
-    )
     published = [m.published_at for m in members if m.published_at is not None]
     latest = max(published) if published else None
     earliest = min(published) if published else None
+
+    centroid_sq = (
+        select(func.avg(Article.embedding))
+        .join(EventMember, EventMember.article_id == Article.id)
+        .where(
+            EventMember.event_id == event_id,
+            EventMember.is_current.is_(True),
+            Article.embedding.is_not(None),
+        )
+        .scalar_subquery()
+    )
+    embedding_model_sq = (
+        select(Article.embedding_model)
+        .join(EventMember, EventMember.article_id == Article.id)
+        .where(
+            EventMember.event_id == event_id,
+            EventMember.is_current.is_(True),
+            Article.embedding_model.is_not(None),
+        )
+        .order_by(Article.published_at.nullslast(), Article.id)
+        .limit(1)
+        .scalar_subquery()
+    )
 
     await session.execute(
         update(Event)
@@ -309,8 +293,8 @@ async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregat
             verification_status=verification.status,
             latest_published_at=latest,
             last_member_added_at=datetime.now(UTC),
-            embedding=list(centroid) if centroid is not None else None,
-            embedding_model=embedding_model,
+            embedding=centroid_sq,
+            embedding_model=embedding_model_sq,
         )
         .execution_options(synchronize_session=False)
     )
@@ -322,13 +306,10 @@ async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregat
         verification_status=verification.status,
         latest_published_at=latest,
         first_published_at=earliest,
-        centroid=centroid,
-        embedding_model=embedding_model,
     )
 
 
 async def reactivate(session: AsyncSession, event_id: uuid.UUID) -> bool:
-    """Promote a stale event back to active when new coverage arrives."""
     stmt = (
         update(Event)
         .where(Event.id == event_id)

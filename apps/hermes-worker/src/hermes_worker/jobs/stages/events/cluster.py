@@ -16,18 +16,14 @@ from hermes_db.enums import (
     AssignmentMethod,
     ClusterDecisionKind,
     EventScope,
+    EventStatus,
     ImpactLevel,
     IngestStatus,
 )
 from hermes_db.models.event import Event
-from hermes_db.services import (
-    ArticleService,
-    AssignableArticle,
-    ClusterDecisionService,
-    EventAssignmentService,
-    EventCandidate,
-    EventMembershipService,
-)
+from hermes_db.queries.events import assignment, membership
+from hermes_db.queries.events.assignment import AssignableArticle, EventCandidate
+from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
@@ -75,16 +71,55 @@ class ClusterStage:
         )
 
         async with ctx.session_factory() as session:
-            articles = await EventAssignmentService(session).unclustered_articles(
-                limit=settings.EVENT_CLUSTER_BATCH_SIZE
+            articles = await assignment.get_unclustered_articles(
+                session,
+                limit=settings.EVENT_CLUSTER_BATCH_SIZE,
+                since=state.since,
             )
         state.stats.add("articles", len(articles))
         if not articles:
             return state.stats
 
         for wave in batched(articles, settings.EVENT_CLUSTER_WAVE_SIZE, strict=False):
+            wave_articles = list(wave)
             try:
-                await self._process_wave(ctx, list(wave), state)
+                pending: list[_PendingArticle] = []
+                created_event_ids: list[uuid.UUID] = []
+                async with ctx.session_factory() as session:
+                    candidates_by_article = await assignment.get_event_candidates(
+                        session,
+                        wave_articles,
+                        ann_limit=settings.EVENT_CLUSTER_ANN_LIMIT,
+                        country_limit=settings.EVENT_CLUSTER_COUNTRY_LIMIT,
+                        cap=settings.EVENT_CLUSTER_CANDIDATE_CAP,
+                    )
+                    for article in wave_articles:
+                        try:
+                            await self._classify_article(
+                                ctx,
+                                session,
+                                article,
+                                candidates_by_article.get(article.id, ()),
+                                created_event_ids,
+                                state,
+                                pending,
+                            )
+                        except Exception as exc:
+                            logger.error(
+                                "cluster article %s failed: %s.",
+                                article.id,
+                                format_error(exc),
+                                exc_info=True,
+                            )
+                            state.stats.add("article_errors")
+                    await session.commit()
+                if pending:
+                    await self._resolve_pending(
+                        ctx,
+                        pending,
+                        created_event_ids,
+                        state,
+                    )
             except BudgetExhaustedError:
                 state.stats.add("budget_exhausted")
                 logger.warning("llm budget exhausted during clustering.")
@@ -98,67 +133,17 @@ class ClusterStage:
                 state.stats.add("wave_errors")
         return state.stats
 
-    async def _process_wave(
-        self,
-        ctx: JobContext,
-        articles: Sequence[AssignableArticle],
-        state: _RunState,
-    ) -> None:
-        pending: list[_PendingArticle] = []
-
-        async with ctx.session_factory() as session:
-            for article in articles:
-                try:
-                    await self._classify_article(
-                        ctx,
-                        session,
-                        article,
-                        state,
-                        pending,
-                    )
-                except Exception as exc:
-                    logger.error(
-                        "cluster article %s failed: %s.",
-                        article.id,
-                        format_error(exc),
-                        exc_info=True,
-                    )
-                    state.stats.add("article_errors")
-            await session.commit()
-
-        if pending:
-            await self._resolve_pending(ctx, pending, state)
-
     async def _classify_article(
         self,
         ctx: JobContext,
         session: AsyncSession,
         article: AssignableArticle,
+        candidates: Sequence[EventCandidate],
+        created_event_ids: list[uuid.UUID],
         state: _RunState,
         pending: list[_PendingArticle],
     ) -> None:
-        settings = ctx.settings
-        assignment = EventAssignmentService(session)
-        candidates = await assignment.candidates(
-            article,
-            since=state.since,
-            ann_limit=settings.EVENT_CLUSTER_ANN_LIMIT,
-            country_limit=settings.EVENT_CLUSTER_COUNTRY_LIMIT,
-            cap=settings.EVENT_CLUSTER_CANDIDATE_CAP,
-        )
-        scored = [
-            (candidate, score)
-            for candidate in candidates
-            if (
-                score := score_pair(
-                    article,
-                    candidate,
-                    article_location=_article_location(article),
-                )
-            ).veto
-            is None
-        ]
-        scored.sort(key=lambda item: item[1].score, reverse=True)
+        scored = _score_candidates(article, candidates)
         best = scored[0] if scored else None
 
         if best is not None and best[1].score >= AUTO_ATTACH_THRESHOLD:
@@ -182,56 +167,74 @@ class ClusterStage:
             )
             return
 
-        await self._create(ctx, session, article, state)
+        if await self._match_wave_created(
+            ctx,
+            session,
+            article,
+            created_event_ids,
+            state,
+            pending=pending,
+        ):
+            return
+
+        created_id = await self._create(ctx, session, article, state)
+        created_event_ids.append(created_id)
 
     async def _resolve_pending(
         self,
         ctx: JobContext,
         pending: Sequence[_PendingArticle],
+        created_event_ids: list[uuid.UUID],
         state: _RunState,
     ) -> None:
         adjudicator = ctx.require_ai().adjudicator
         prompt_version = adjudicator.prompt_version
         decisions: dict[tuple[uuid.UUID, uuid.UUID], _Decision] = {}
         uncached: list[tuple[AssignableArticle, EventCandidate]] = []
+        hashes = {
+            (item.article.id, candidate.id): _pair_hash(
+                item.article.id,
+                candidate,
+                prompt_version,
+            )
+            for item in pending
+            for candidate, _score in item.candidates
+        }
 
         async with ctx.session_factory() as session:
-            cache = ClusterDecisionService(session)
-            for item in pending:
-                for candidate, _score in item.candidates:
-                    key = (item.article.id, candidate.id)
-                    cached = await cache.get(
-                        _pair_hash(item.article.id, candidate, prompt_version)
-                    )
-                    if cached is None:
-                        uncached.append((item.article, candidate))
-                        continue
-                    decisions[key] = _Decision(
-                        kind=cached.decision,
-                        confidence=cached.confidence or 0.0,
-                    )
-                    state.stats.add("adjudication_cached")
+            cached_by_hash = await ClusterDecisionService(session).get_many(
+                list(hashes.values())
+            )
+        for item in pending:
+            for candidate, _score in item.candidates:
+                key = (item.article.id, candidate.id)
+                cached = cached_by_hash.get(hashes[key])
+                if cached is None:
+                    uncached.append((item.article, candidate))
+                    continue
+                decisions[key] = _Decision(
+                    kind=cached.decision,
+                    confidence=cached.confidence or 0.0,
+                )
+                state.stats.add("adjudication_cached")
 
         if uncached:
             await self._adjudicate(ctx, uncached, prompt_version, state, decisions)
-            async with ctx.session_factory() as session:
-                cache = ClusterDecisionService(session)
-                for (article_id, candidate_id), decision in decisions.items():
-                    candidate = _find_candidate(pending, candidate_id)
-                    if candidate is None:
-                        continue
-                    await cache.save(
-                        pair_hash=_pair_hash(
-                            article_id,
-                            candidate,
-                            prompt_version,
-                        ),
-                        decision=decision.kind,
-                        confidence=decision.confidence,
-                        model=adjudicator.model_name,
-                        prompt_version=prompt_version,
-                    )
-                await session.commit()
+            to_save: list[ClusterDecisionEntry] = [
+                {
+                    "pair_hash": hashes[(article.id, candidate.id)],
+                    "decision": decision.kind,
+                    "confidence": decision.confidence,
+                    "model": adjudicator.model_name,
+                    "prompt_version": prompt_version,
+                }
+                for article, candidate in uncached
+                if (decision := decisions.get((article.id, candidate.id))) is not None
+            ]
+            if to_save:
+                async with ctx.session_factory() as session:
+                    await ClusterDecisionService(session).save_many(to_save)
+                    await session.commit()
 
         async with ctx.session_factory() as session:
             for item in pending:
@@ -243,7 +246,16 @@ class ClusterStage:
                     if chosen is None or score.score > chosen[1].score:
                         chosen = (candidate, score, decision)
                 if chosen is None:
-                    await self._create(ctx, session, item.article, state)
+                    if await self._match_wave_created(
+                        ctx,
+                        session,
+                        item.article,
+                        created_event_ids,
+                        state,
+                    ):
+                        continue
+                    created_id = await self._create(ctx, session, item.article, state)
+                    created_event_ids.append(created_id)
                 else:
                     await self._attach(
                         ctx,
@@ -319,8 +331,8 @@ class ClusterStage:
         state: _RunState,
         confidence: float | None = None,
     ) -> None:
-        membership = EventMembershipService(session)
         await membership.add_member(
+            session,
             event_id=candidate.id,
             article_id=article.id,
             method=method,
@@ -334,12 +346,14 @@ class ClusterStage:
                 **score.components,
             },
             assigned_at=state.now,
+            ingest_status=IngestStatus.CLUSTERED,
         )
-        aggregate = await membership.recompute(candidate.id)
-        await membership.reactivate(candidate.id)
+        aggregate = await membership.recompute(session, candidate.id)
 
         event = await session.get(Event, candidate.id)
         if event is not None:
+            if event.status == EventStatus.STALE:
+                event.status = EventStatus.ACTIVE
             event.latest_published_at = aggregate.latest_published_at
             event.last_updated_at = state.now
             if (
@@ -349,7 +363,7 @@ class ClusterStage:
                 event.first_reported_at = article.published_at
             event.locations = _merge_locations(event.locations, article.locations)
             if event.country_code is None:
-                event.country_code = EventAssignmentService.article_country(article)
+                event.country_code = assignment.article_country(article)
             if event.location_name is None and event.locations:
                 primary = event.locations[0]
                 name = primary.get("name")
@@ -370,10 +384,6 @@ class ClusterStage:
             # Membership changed, so the description is stale.
             event.member_hash = None
 
-        await ArticleService(session).finalize(
-            article.id,
-            status=IngestStatus.CLUSTERED,
-        )
         state.stats.add(
             "attached_auto" if method == AssignmentMethod.AUTO else "attached_llm"
         )
@@ -384,8 +394,7 @@ class ClusterStage:
         session: AsyncSession,
         article: AssignableArticle,
         state: _RunState,
-    ) -> None:
-        assignment = EventAssignmentService(session)
+    ) -> uuid.UUID:
         location_name, country_code = _primary_location(article)
         latitude: float | None = None
         longitude: float | None = None
@@ -405,6 +414,7 @@ class ClusterStage:
         )
         first_reported_at = article.published_at or state.now
         event = await assignment.create_event(
+            session,
             article,
             headline=_headline(article),
             summary=article.fact,
@@ -420,32 +430,81 @@ class ClusterStage:
             latest_published_at=article.published_at,
             now=state.now,
         )
-        membership = EventMembershipService(session)
         await membership.add_member(
+            session,
             event_id=event.id,
             article_id=article.id,
             method=AssignmentMethod.AUTO,
             confidence=1.0,
             score_breakdown={"band": "new_event"},
             assigned_at=state.now,
+            ingest_status=IngestStatus.CLUSTERED,
         )
-        await membership.recompute(event.id)
-        await ArticleService(session).finalize(
-            article.id,
-            status=IngestStatus.CLUSTERED,
-        )
+        await membership.recompute(session, event.id)
         state.stats.add("events_created")
+        return event.id
+
+    async def _match_wave_created(
+        self,
+        ctx: JobContext,
+        session: AsyncSession,
+        article: AssignableArticle,
+        created_event_ids: Sequence[uuid.UUID],
+        state: _RunState,
+        *,
+        pending: list[_PendingArticle] | None = None,
+    ) -> bool:
+        if not created_event_ids:
+            return False
+        wave_candidates = await assignment.get_event_candidates_by_ids(
+            session,
+            article,
+            created_event_ids,
+        )
+        wave_scored = _score_candidates(article, wave_candidates)
+        wave_best = wave_scored[0] if wave_scored else None
+        if wave_best is None:
+            return False
+        if wave_best[1].score >= AUTO_ATTACH_THRESHOLD:
+            await self._attach(
+                ctx,
+                session,
+                article,
+                wave_best[0],
+                wave_best[1],
+                method=AssignmentMethod.AUTO,
+                state=state,
+            )
+            return True
+        if pending is not None and wave_best[1].score >= LLM_BAND_THRESHOLD:
+            pending.append(
+                _PendingArticle(
+                    article=article,
+                    candidates=tuple(wave_scored[:MAX_ADJUDICATED_PAIRS_PER_ARTICLE]),
+                )
+            )
+            return True
+        return False
 
 
-def _find_candidate(
-    pending: Sequence[_PendingArticle],
-    candidate_id: uuid.UUID,
-) -> EventCandidate | None:
-    for item in pending:
-        for candidate, _score in item.candidates:
-            if candidate.id == candidate_id:
-                return candidate
-    return None
+def _score_candidates(
+    article: AssignableArticle,
+    candidates: Sequence[EventCandidate],
+) -> list[tuple[EventCandidate, PairScore]]:
+    scored = [
+        (candidate, score)
+        for candidate in candidates
+        if (
+            score := score_pair(
+                article,
+                candidate,
+                article_location=_article_location(article),
+            )
+        ).veto
+        is None
+    ]
+    scored.sort(key=lambda item: item[1].score, reverse=True)
+    return scored
 
 
 def _pair_hash(

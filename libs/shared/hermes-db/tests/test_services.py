@@ -1,9 +1,9 @@
 from hermes_db.enums import CredibilityTier, EventStatus
 from hermes_db.models import Article, Event, Source
+from hermes_db.queries.articles import ArticleLedgerRow
+from hermes_db.queries.articles import article as article_queries
+from hermes_db.queries.events import read
 from hermes_db.services import (
-    ArticleLedgerRow,
-    ArticleService,
-    EventService,
     SourceService,
     canonical_domain_from_url,
     load_sources_config,
@@ -24,8 +24,8 @@ def test_services_importable():
     assert callable(load_sources_config)
     assert canonical_domain_from_url("https://www.example.com") == "example.com"
     assert ArticleLedgerRow is not None
-    assert hasattr(ArticleService, "insert_ledger_rows")
+    assert callable(article_queries.insert_ledger_rows)
     assert hasattr(SourceService, "get_due_sources")
-    assert hasattr(EventService, "get_events")
-    assert hasattr(EventService, "get_event_by_id")
-    assert hasattr(EventService, "get_events_by_bbox")
+    assert callable(read.get_events)
+    assert callable(read.get_event_by_id)
+    assert callable(read.get_events_by_bbox)

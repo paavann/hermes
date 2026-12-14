@@ -1,4 +1,4 @@
-"""Tests for hermes_db.services.articles.article — ArticleService.
+"""Tests for hermes_db.queries.articles.article.
 
 All tests use a mocked AsyncSession so no database is involved.
 """
@@ -18,7 +18,7 @@ from hermes_db.enums import (
     SourceFetchPolicy,
 )
 from hermes_db.models.article import Article
-from hermes_db.services.articles.article import ArticleService
+from hermes_db.queries.articles import article as article_queries
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
@@ -56,26 +56,32 @@ class TestArticleUrlExists:
     )
     def test_returns_correct_bool(self, session_url_exists, expected):
         """Should return True when the URL is already in the DB, False otherwise."""
-        svc = ArticleService(session_url_exists)
-        result = run(svc.article_url_exists("https://example.com/article"))
+        result = run(
+            article_queries.article_url_exists(
+                session_url_exists, "https://example.com/article"
+            )
+        )
         assert result is expected
 
     def test_executes_exactly_one_query(self):
         """Should issue exactly one SELECT to the DB."""
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = ArticleService(session)
-        run(svc.article_url_exists("https://example.com/article"))
+        run(article_queries.article_url_exists(session, "https://example.com/article"))
         session.execute.assert_awaited_once()
 
     def test_url_not_exists_returns_false(self):
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = ArticleService(session)
-        assert run(svc.article_url_exists("https://new-url.com")) is False
+        assert (
+            run(article_queries.article_url_exists(session, "https://new-url.com"))
+            is False
+        )
 
     def test_url_exists_returns_true(self):
         session = make_async_session(execute_scalar_one_or_none=make_uuid())
-        svc = ArticleService(session)
-        assert run(svc.article_url_exists("https://existing.com")) is True
+        assert (
+            run(article_queries.article_url_exists(session, "https://existing.com"))
+            is True
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -84,23 +90,23 @@ class TestArticleUrlExists:
 
 
 class TestCreateArticle:
-    def _make_svc(
+    def _make_session(
         self, *, returned_article: Article | None = None
-    ) -> tuple[ArticleService, AsyncMock]:
-        """Build a service backed by a session mock.
+    ) -> AsyncMock:
+        """Build a session mock.
 
         ``returned_article`` is what ``execute(...).scalar_one_or_none()`` yields,
         simulating the RETURNING clause on the pg upsert.
         """
-        session = make_async_session(execute_scalar_one_or_none=returned_article)
-        return ArticleService(session), session
+        return make_async_session(execute_scalar_one_or_none=returned_article)
 
     def test_returns_article_instance(self):
         """create_article must return the Article returned by the upsert RETURNING clause."""
         mock_article = MagicMock(spec=Article)
-        svc, _ = self._make_svc(returned_article=mock_article)
+        session = self._make_session(returned_article=mock_article)
         result = run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 event_id=make_uuid(),
                 source_id=make_uuid(),
                 title="Test title",
@@ -111,9 +117,10 @@ class TestCreateArticle:
 
     def test_returns_none_on_duplicate_url(self):
         """When the upsert hits ON CONFLICT DO NOTHING, RETURNING yields nothing → None."""
-        svc, _ = self._make_svc(returned_article=None)
+        session = self._make_session(returned_article=None)
         result = run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 event_id=make_uuid(),
                 source_id=make_uuid(),
                 title="Dupe",
@@ -124,9 +131,10 @@ class TestCreateArticle:
 
     def test_executes_exactly_one_query(self):
         """create_article must issue exactly one execute (the upsert INSERT ... RETURNING)."""
-        svc, session = self._make_svc()
+        session = self._make_session()
         run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 event_id=make_uuid(),
                 source_id=make_uuid(),
                 title="Title",
@@ -137,9 +145,10 @@ class TestCreateArticle:
 
     def test_does_not_call_session_add(self):
         """Upsert path must not call session.add() — that was the old plain-insert approach."""
-        svc, session = self._make_svc()
+        session = self._make_session()
         run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 event_id=make_uuid(),
                 source_id=make_uuid(),
                 title="T",
@@ -152,9 +161,10 @@ class TestCreateArticle:
         """When published_at is omitted the article returned from DB should be unchanged."""
         mock_article = MagicMock(spec=Article)
         mock_article.published_at = None
-        svc, _ = self._make_svc(returned_article=mock_article)
+        session = self._make_session(returned_article=mock_article)
         article = run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 event_id=make_uuid(),
                 source_id=make_uuid(),
                 title="No date",
@@ -195,10 +205,10 @@ class TestCreateLedgerArticle:
         """Ledger inserts must not require event or source membership."""
         mock_article = MagicMock(spec=Article)
         session = make_async_session(execute_scalar_one_or_none=mock_article)
-        svc = ArticleService(session)
 
         result = run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 title="Ledger article",
                 url="https://example.com/ledger",
             )
@@ -209,10 +219,10 @@ class TestCreateLedgerArticle:
     def test_ledger_fields_are_stored(self):
         """Feed summary and URL identity fields must reach the insert."""
         session = make_async_session(execute_scalar_one_or_none=MagicMock(spec=Article))
-        svc = ArticleService(session)
 
         run(
-            svc.create_article(
+            article_queries.create_article(
+                session,
                 title="Ledger article",
                 url="https://example.com/ledger",
                 source_id=make_uuid(),
@@ -240,11 +250,11 @@ class TestCreateLedgerArticle:
 class TestInsertLedgerRows:
     def test_inserts_a_batch_and_returns_inserted_count(self):
         session = make_async_session(execute_scalars=[make_uuid(), make_uuid()])
-        svc = ArticleService(session)
         source_id = make_uuid()
 
         inserted = run(
-            svc.insert_ledger_rows(
+            article_queries.insert_ledger_rows(
+                session,
                 [
                     {
                         "source_id": source_id,
@@ -266,7 +276,7 @@ class TestInsertLedgerRows:
                         "published_at": None,
                         "language": "en",
                     },
-                ]
+                ],
             )
         )
 
@@ -277,10 +287,10 @@ class TestInsertLedgerRows:
 
     def test_counts_only_rows_returned_by_postgres(self):
         session = make_async_session(execute_scalars=[make_uuid()])
-        svc = ArticleService(session)
 
         inserted = run(
-            svc.insert_ledger_rows(
+            article_queries.insert_ledger_rows(
+                session,
                 [
                     {
                         "source_id": make_uuid(),
@@ -292,7 +302,7 @@ class TestInsertLedgerRows:
                         "published_at": None,
                         "language": None,
                     }
-                ]
+                ],
             )
         )
 
@@ -300,9 +310,8 @@ class TestInsertLedgerRows:
 
     def test_empty_batch_does_not_query(self):
         session = make_async_session()
-        svc = ArticleService(session)
 
-        assert run(svc.insert_ledger_rows([])) == 0
+        assert run(article_queries.insert_ledger_rows(session, [])) == 0
         session.execute.assert_not_awaited()
 
 
@@ -315,28 +324,33 @@ class TestFindArticle:
     def test_find_by_url_returns_article(self):
         mock_article = MagicMock(spec=Article)
         session = make_async_session(execute_scalar_one_or_none=mock_article)
-        svc = ArticleService(session)
 
-        assert run(svc.find_by_url("https://example.com/a")) is mock_article
+        assert (
+            run(article_queries.find_by_url(session, "https://example.com/a"))
+            is mock_article
+        )
 
     def test_find_by_url_returns_none(self):
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = ArticleService(session)
 
-        assert run(svc.find_by_url("https://example.com/missing")) is None
+        assert (
+            run(article_queries.find_by_url(session, "https://example.com/missing"))
+            is None
+        )
 
     def test_find_by_content_hash_returns_article(self):
         mock_article = MagicMock(spec=Article)
         session = make_async_session(execute_scalar_one_or_none=mock_article)
-        svc = ArticleService(session)
 
-        assert run(svc.find_by_content_hash("b" * 64)) is mock_article
+        assert (
+            run(article_queries.find_by_content_hash(session, "b" * 64))
+            is mock_article
+        )
 
     def test_find_by_content_hash_returns_none(self):
         session = make_async_session(execute_scalar_one_or_none=None)
-        svc = ArticleService(session)
 
-        assert run(svc.find_by_content_hash("c" * 64)) is None
+        assert run(article_queries.find_by_content_hash(session, "c" * 64)) is None
 
 
 # ---------------------------------------------------------------------------
@@ -348,18 +362,23 @@ class TestSetIngestStatus:
     def test_returns_updated_row_count(self):
         session = make_async_session()
         session.execute.return_value = _make_cursor_result(2)
-        svc = ArticleService(session)
 
         assert (
-            run(svc.set_ingest_status([make_uuid(), make_uuid()], IngestStatus.LABELED))
+            run(
+                article_queries.set_ingest_status(
+                    session, [make_uuid(), make_uuid()], IngestStatus.LABELED
+                )
+            )
             == 2
         )
 
     def test_empty_ids_does_not_query(self):
         session = make_async_session()
-        svc = ArticleService(session)
 
-        assert run(svc.set_ingest_status([], IngestStatus.LABELED)) == 0
+        assert (
+            run(article_queries.set_ingest_status(session, [], IngestStatus.LABELED))
+            == 0
+        )
         session.execute.assert_not_awaited()
 
 
@@ -368,27 +387,24 @@ class TestAssignEvent:
         event_id = make_uuid()
         session = make_async_session()
         session.execute.return_value = _make_cursor_result(3)
-        svc = ArticleService(session)
 
-        assert run(svc.assign_event([make_uuid()], event_id)) == 3
+        assert run(article_queries.assign_event(session, [make_uuid()], event_id)) == 3
 
         stmt = session.execute.call_args.args[0]
         assert stmt.compile().params["event_id"] == event_id
 
     def test_empty_ids_does_not_query(self):
         session = make_async_session()
-        svc = ArticleService(session)
 
-        assert run(svc.assign_event([], make_uuid())) == 0
+        assert run(article_queries.assign_event(session, [], make_uuid())) == 0
         session.execute.assert_not_awaited()
 
     def test_clear_event_members_returns_row_count(self):
         event_id = make_uuid()
         session = make_async_session()
         session.execute.return_value = _make_cursor_result(4)
-        svc = ArticleService(session)
 
-        assert run(svc.clear_event_members(event_id)) == 4
+        assert run(article_queries.clear_event_members(session, event_id)) == 4
 
         stmt = session.execute.call_args.args[0]
         assert stmt.compile().params["event_id_1"] == event_id
@@ -403,16 +419,16 @@ class TestListArticles:
     def test_list_event_articles_returns_members(self):
         articles = [MagicMock(spec=Article), MagicMock(spec=Article)]
         session = make_async_session(execute_scalars=articles)
-        svc = ArticleService(session)
 
-        assert run(svc.list_event_articles(make_uuid())) == articles
+        assert run(article_queries.list_event_articles(session, make_uuid())) == articles
 
     def test_list_by_ingest_status_returns_batch(self):
         articles = [MagicMock(spec=Article)]
         session = make_async_session(execute_scalars=articles)
-        svc = ArticleService(session)
 
-        result = run(svc.list_by_ingest_status(IngestStatus.NEW, limit=25))
+        result = run(
+            article_queries.list_by_ingest_status(session, IngestStatus.NEW, limit=25)
+        )
 
         assert result == articles
         stmt = session.execute.call_args.args[0]
@@ -454,7 +470,7 @@ class TestLoadForAnalysis:
         article = _article_mock(source=source)
         session = make_async_session(execute_scalars=[article])
 
-        snapshots = run(ArticleService(session).load_for_analysis([article.id]))
+        snapshots = run(article_queries.load_for_analysis(session, [article.id]))
 
         assert len(snapshots) == 1
         snapshot = snapshots[0]
@@ -469,7 +485,7 @@ class TestLoadForAnalysis:
         article = _article_mock(source=None)
         session = make_async_session(execute_scalars=[article])
 
-        snapshots = run(ArticleService(session).load_for_analysis([article.id]))
+        snapshots = run(article_queries.load_for_analysis(session, [article.id]))
 
         assert snapshots[0].fetch_policy == SourceFetchPolicy.SUMMARY_ONLY
         assert snapshots[0].paywall is True
@@ -477,7 +493,7 @@ class TestLoadForAnalysis:
     def test_empty_input_does_not_query(self):
         session = make_async_session()
 
-        assert run(ArticleService(session).load_for_analysis([])) == []
+        assert run(article_queries.load_for_analysis(session, [])) == []
         session.execute.assert_not_awaited()
 
 
@@ -487,7 +503,8 @@ class TestSaveText:
         session = make_async_session()
 
         run(
-            ArticleService(session).save_text(
+            article_queries.save_text(
+                session,
                 article_id,
                 body_source=ArticleBodySource.FULL_TEXT,
                 body_simhash="b" * 16,
@@ -514,7 +531,8 @@ class TestSaveEmbedding:
         session = make_async_session()
 
         run(
-            ArticleService(session).save_embedding(
+            article_queries.save_embedding(
+                session,
                 article_id,
                 model="test/embed",
                 embedding=[0.1, 0.2, 0.3],
@@ -535,7 +553,8 @@ class TestFinalize:
         session = make_async_session()
 
         run(
-            ArticleService(session).finalize(
+            article_queries.finalize(
+                session,
                 article_id,
                 status=IngestStatus.REJECTED,
                 reject_stage=RejectStage.GATE,
@@ -556,7 +575,8 @@ class TestFinalize:
         session = make_async_session()
 
         run(
-            ArticleService(session).finalize(
+            article_queries.finalize(
+                session,
                 article_id,
                 status=IngestStatus.LABELED,
             )

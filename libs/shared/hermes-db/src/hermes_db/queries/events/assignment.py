@@ -3,17 +3,29 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import datetime
 
 from geoalchemy2.functions import ST_X, ST_Y
-from sqlalchemy import func, select, union
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import (
+    Float,
+    String,
+    Uuid,
+    and_,
+    case,
+    cast,
+    column,
+    func,
+    literal,
+    select,
+    true,
+    union,
+    values,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import (
     ArticleCategory,
-    ArticleCertainty,
-    ArticleType,
     EventForm,
     EventScope,
     EventStatus,
@@ -24,92 +36,136 @@ from hermes_db.models.article import Article
 from hermes_db.models.article_label import ArticleLabel
 from hermes_db.models.event import Event
 from hermes_db.models.event_member import EventMember
-from hermes_db.models.source import Source
 from hermes_db.utils.datetime import ensure_utc
 
 
-@dataclass(frozen=True, slots=True)
-class AssignableArticle:
+class AssignableArticle(BaseModel):
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
     id: uuid.UUID
     title: str
-    url: str
-    feed_summary: str | None
-    published_at: datetime | None
-    source_id: uuid.UUID | None
-    source_name: str | None
-    source_slug: str | None
-    source_origin_group: str | None
-    family_id: uuid.UUID | None
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
+    feed_summary: str | None = None
+    published_at: datetime | None = None
+    embedding_model: str | None = None
     fact: str
-    event_time: datetime | None
-    article_type: ArticleType
-    category: ArticleCategory
-    event_form: EventForm | None
-    specificity: int | None
-    consequence: int | None
-    certainty: ArticleCertainty | None
-    severity: int | None
-    scope: EventScope | None
-    confidence: float | None
-    entities: tuple[dict[str, object], ...]
-    locations: tuple[dict[str, object], ...]
+    event_time: datetime | None = None
+    category: ArticleCategory = ArticleCategory.OTHER
+    event_form: EventForm | None = None
+    severity: int | None = None
+    scope: EventScope | None = None
+    entities: tuple[dict[str, object], ...] = ()
+    locations: tuple[dict[str, object], ...] = ()
+
+    @field_validator("published_at", "event_time", mode="after")
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _default_category(cls, value: object) -> object:
+        return ArticleCategory.OTHER if value is None else value
+
+    @field_validator("entities", "locations", mode="before")
+    @classmethod
+    def _none_to_empty(cls, value: object) -> object:
+        return () if value is None else value
 
     @property
     def effective_time(self) -> datetime | None:
         return self.event_time or self.published_at
 
 
-@dataclass(frozen=True, slots=True)
-class EventCandidate:
+class EventCandidate(BaseModel):
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
     id: uuid.UUID
     ai_headline: str
-    ai_summary: str | None
+    ai_summary: str | None = None
     category: str
     scope: EventScope
-    event_time: datetime | None
-    latest_published_at: datetime | None
-    country_code: str | None
-    latitude: float | None
-    longitude: float | None
-    member_hash: str | None
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
-    locations: tuple[dict[str, object], ...]
-    entities: frozenset[str]
-    event_form: EventForm | None
+    event_time: datetime | None = None
+    latest_published_at: datetime | None = None
+    country_code: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    member_hash: str | None = None
+    embedding_similarity: float = 0.0
+    locations: tuple[dict[str, object], ...] = ()
+    entities: frozenset[str] = frozenset()
+    event_form: EventForm | None = None
+
+    @field_validator("event_time", "latest_published_at", mode="after")
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
+
+    @field_validator("embedding_similarity", mode="before")
+    @classmethod
+    def _default_similarity(cls, value: object) -> object:
+        return 0.0 if value is None else value
+
+    @field_validator("locations", mode="before")
+    @classmethod
+    def _none_to_empty(cls, value: object) -> object:
+        return () if value is None else value
 
 
-def _latest_label_subquery():
-    rank = (
-        func.row_number()
-        .over(
-            partition_by=ArticleLabel.article_id,
-            order_by=(ArticleLabel.labeled_at.desc(), ArticleLabel.id),
-        )
-        .label("rank")
-    )
-    return (
+async def get_unclustered_articles(
+    session: AsyncSession,
+    limit: int,
+    since: datetime | None = None,
+) -> list[AssignableArticle]:
+    latest_label = (
         select(
-            ArticleLabel.article_id.label("article_id"),
-            ArticleLabel.fact.label("fact"),
-            ArticleLabel.event_time.label("event_time"),
-            ArticleLabel.article_type.label("article_type"),
-            ArticleLabel.category.label("category"),
-            ArticleLabel.event_form.label("event_form"),
-            ArticleLabel.specificity.label("specificity"),
-            ArticleLabel.consequence.label("consequence"),
-            ArticleLabel.certainty.label("certainty"),
-            ArticleLabel.severity.label("severity"),
-            ArticleLabel.scope.label("scope"),
-            ArticleLabel.confidence.label("confidence"),
-            ArticleLabel.entities.label("entities"),
-            ArticleLabel.locations.label("locations"),
-            rank,
+            ArticleLabel.fact,
+            ArticleLabel.event_time,
+            ArticleLabel.category,
+            ArticleLabel.event_form,
+            ArticleLabel.severity,
+            ArticleLabel.scope,
+            ArticleLabel.entities,
+            ArticleLabel.locations,
         )
-        .subquery("ranked_labels")
+        .where(ArticleLabel.article_id == Article.id)
+        .order_by(ArticleLabel.labeled_at.desc(), ArticleLabel.id)
+        .limit(1)
+        .lateral("latest_label")
     )
+    order_time = func.coalesce(
+        latest_label.c.event_time,
+        Article.published_at,
+        Article.ingested_at,
+    )
+    stmt = (
+        select(
+            Article.id,
+            Article.title,
+            func.left(Article.feed_summary, 1500).label("feed_summary"),
+            Article.published_at,
+            Article.embedding_model,
+            latest_label.c.fact,
+            latest_label.c.event_time,
+            latest_label.c.category,
+            latest_label.c.event_form,
+            latest_label.c.severity,
+            latest_label.c.scope,
+            latest_label.c.entities,
+            latest_label.c.locations,
+        )
+        .join(latest_label, true())
+        .where(
+            Article.ingest_status == IngestStatus.LABELED,
+            Article.event_id.is_(None),
+            Article.reject_stage.is_(None),
+            latest_label.c.fact.is_not(None),
+        )
+    )
+    if since is not None:
+        stmt = stmt.where(order_time >= ensure_utc(since))
+    stmt = stmt.order_by(order_time, Article.id).limit(limit)
+    rows = (await session.execute(stmt)).all()
+    return [AssignableArticle.model_validate(row) for row in rows]
 
 
 def member_hash(article_ids: Sequence[uuid.UUID]) -> str:
@@ -119,7 +175,6 @@ def member_hash(article_ids: Sequence[uuid.UUID]) -> str:
 
 
 def article_country(article: AssignableArticle) -> str | None:
-    """Return the first valid two-letter country code from article locations."""
     for location in article.locations:
         code = location.get("country_code")
         if isinstance(code, str) and len(code) == 2:
@@ -127,106 +182,7 @@ def article_country(article: AssignableArticle) -> str | None:
     return None
 
 
-async def unclustered_articles(
-    session: AsyncSession,
-    *,
-    limit: int,
-) -> list[AssignableArticle]:
-    """Load the oldest labeled articles not yet attached to an event."""
-    labels = _latest_label_subquery()
-    order_time = func.coalesce(
-        labels.c.event_time,
-        Article.published_at,
-        Article.ingested_at,
-    )
-    stmt = (
-        select(
-            Article.id,
-            Article.title,
-            Article.url,
-            Article.feed_summary,
-            Article.published_at,
-            Article.source_id,
-            Source.name,
-            Source.slug,
-            Source.origin_group,
-            Article.family_id,
-            Article.embedding,
-            Article.embedding_model,
-            labels.c.fact,
-            labels.c.event_time,
-            labels.c.article_type,
-            labels.c.category,
-            labels.c.event_form,
-            labels.c.specificity,
-            labels.c.consequence,
-            labels.c.certainty,
-            labels.c.severity,
-            labels.c.scope,
-            labels.c.confidence,
-            labels.c.entities,
-            labels.c.locations,
-        )
-        .join(Source, Source.id == Article.source_id, isouter=True)
-        .join(labels, labels.c.article_id == Article.id)
-        .where(Article.ingest_status == IngestStatus.LABELED)
-        .where(Article.event_id.is_(None))
-        .where(Article.reject_stage.is_(None))
-        .where(labels.c.rank == 1)
-        .where(labels.c.fact.is_not(None))
-        .order_by(order_time, Article.id)
-        .limit(limit)
-    )
-    rows = (await session.execute(stmt)).all()
-    articles: list[AssignableArticle] = []
-    for row in rows:
-        embedding: tuple[float, ...] | None = None
-        if row.embedding is not None:
-            embedding = tuple(float(value) for value in row.embedding)
-        articles.append(
-            AssignableArticle(
-                id=row.id,
-                title=row.title,
-                url=row.url,
-                feed_summary=row.feed_summary,
-                published_at=ensure_utc(row.published_at)
-                if row.published_at is not None
-                else None,
-                source_id=row.source_id,
-                source_name=row.name,
-                source_slug=row.slug,
-                source_origin_group=row.origin_group,
-                family_id=row.family_id,
-                embedding=embedding,
-                embedding_model=row.embedding_model,
-                fact=row.fact,
-                event_time=ensure_utc(row.event_time)
-                if row.event_time is not None
-                else None,
-                article_type=(
-                    ArticleType(row.article_type)
-                    if row.article_type is not None
-                    else ArticleType.OTHER
-                ),
-                category=ArticleCategory(row.category)
-                if row.category is not None
-                else ArticleCategory.OTHER,
-                event_form=EventForm(row.event_form)
-                if row.event_form is not None
-                else None,
-                specificity=row.specificity,
-                consequence=row.consequence,
-                certainty=ArticleCertainty(row.certainty)
-                if row.certainty is not None
-                else None,
-                severity=row.severity,
-                scope=EventScope(row.scope) if row.scope is not None else None,
-                confidence=row.confidence,
-                entities=tuple(row.entities or ()),
-                locations=tuple(row.locations or ()),
-            )
-        )
-    return articles
+
 
 
 async def _candidate_signals(
@@ -235,14 +191,23 @@ async def _candidate_signals(
 ) -> tuple[dict[uuid.UUID, frozenset[str]], dict[uuid.UUID, EventForm]]:
     if not event_ids:
         return {}, {}
-    stmt = (
+    latest_label = (
         select(
-            EventMember.event_id,
             ArticleLabel.entities,
             ArticleLabel.event_form,
         )
-        .join(Article, Article.id == EventMember.article_id)
-        .join(ArticleLabel, ArticleLabel.article_id == Article.id)
+        .where(ArticleLabel.article_id == EventMember.article_id)
+        .order_by(ArticleLabel.labeled_at.desc(), ArticleLabel.id)
+        .limit(1)
+        .lateral("latest_label")
+    )
+    stmt = (
+        select(
+            EventMember.event_id,
+            latest_label.c.entities,
+            latest_label.c.event_form,
+        )
+        .join(latest_label, true())
         .where(EventMember.event_id.in_(event_ids))
         .where(EventMember.is_current.is_(True))
     )
@@ -250,7 +215,7 @@ async def _candidate_signals(
     form_counts: dict[uuid.UUID, dict[EventForm, int]] = {
         event_id: {} for event_id in event_ids
     }
-    rows = (await session.execute(stmt)).all()
+    rows = (await session.execute(stmt)).all() # returns '[(event_id, entities, event_form), ...]'.
     for event_id, raw_entities, raw_form in rows:
         for entity in raw_entities or []:
             name = entity.get("name")
@@ -267,102 +232,208 @@ async def _candidate_signals(
     return {event_id: frozenset(names) for event_id, names in grouped.items()}, forms
 
 
-async def candidates(
+_CANDIDATE_EVENT_COLUMNS = (
+    Event.id,
+    Event.ai_headline,
+    Event.ai_summary,
+    Event.category,
+    Event.scope,
+    Event.event_time,
+    Event.latest_published_at,
+    Event.country_code,
+    ST_Y(Event.location).label("latitude"),
+    ST_X(Event.location).label("longitude"),
+    Event.member_hash,
+    Event.locations,
+)
+
+
+async def _hydrate_candidates(
     session: AsyncSession,
-    article: AssignableArticle,
+    event_rows: Sequence[object],
+) -> dict[uuid.UUID, EventCandidate]:
+    if not event_rows:
+        return {}
+    event_ids = [row.id for row in event_rows]  # type: ignore[attr-defined]
+    entities, forms = await _candidate_signals(session, event_ids)
+    return {
+        row.id: EventCandidate.model_validate(row).model_copy(  # type: ignore[attr-defined]
+            update={
+                "entities": entities.get(row.id, frozenset()),  # type: ignore[attr-defined]
+                "event_form": forms.get(row.id),  # type: ignore[attr-defined]
+            }
+        )
+        for row in event_rows
+    }
+
+
+async def get_event_candidates(
+    session: AsyncSession,
+    articles: Sequence[AssignableArticle],
     *,
-    since: datetime,
     ann_limit: int = 20,
     country_limit: int = 20,
     cap: int = 40,
-) -> list[EventCandidate]:
-    """Recall candidate active/stale events for an article via ANN and country block."""
+) -> dict[uuid.UUID, list[EventCandidate]]:
+    if not articles:
+        return {}
+
+    batch = values(
+        column("article_id", Uuid),
+        column("country_code", String(2)),
+        name="batch_articles",
+    ).data([(article.id, article_country(article)) for article in articles])
+
     base = [
         Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
         Event.merged_into_id.is_(None),
-        func.coalesce(Event.event_time, Event.latest_published_at) >= since,
     ]
-    if article.embedding:
-        distance = Event.embedding.cosine_distance(list(article.embedding))
-    else:
-        distance = None
-
-    ann_stmt = select(Event.id).where(*base).where(Event.embedding.is_not(None))
-    if distance is not None:
-        ann_stmt = ann_stmt.order_by(distance)
-    else:
-        ann_stmt = ann_stmt.order_by(Event.last_updated_at.desc())
-    ann_ids = ann_stmt.limit(ann_limit)
-
-    country_code = article_country(article)
-    id_queries = [ann_ids]
-    if country_code is not None:
-        country_stmt = (
-            select(Event.id)
-            .where(*base)
-            .where(Event.country_code == country_code)
-            .order_by(Event.last_updated_at.desc())
-            .limit(country_limit)
+    distance = Event.embedding.cosine_distance(Article.embedding)
+    ann_stmt = (
+        select(Event.id.label("event_id"))
+        .where(*base)
+        .where(
+            Article.embedding_model.is_not(None),
+            Event.embedding.is_not(None),
+            Event.embedding_model == Article.embedding_model,
         )
-        id_queries.append(country_stmt)
-
-    ids = union(*id_queries).subquery("candidate_ids")
-    stmt = (
-        select(
-            Event.id,
-            Event.ai_headline,
-            Event.ai_summary,
-            Event.category,
-            Event.scope,
-            Event.event_time,
-            Event.latest_published_at,
-            Event.country_code,
-            ST_Y(Event.location).label("latitude"),
-            ST_X(Event.location).label("longitude"),
-            Event.member_hash,
-            Event.embedding,
-            Event.embedding_model,
-            Event.locations,
-        )
-        .join(ids, ids.c.id == Event.id)
-        .limit(cap)
+        .order_by(distance)
+        .limit(ann_limit)
+        .correlate(Article)
     )
-    rows = (await session.execute(stmt)).all()
-    entities, forms = await _candidate_signals(session, [row.id for row in rows])
-    result: list[EventCandidate] = []
-    for row in rows:
-        embedding: tuple[float, ...] | None = None
-        if row.embedding is not None:
-            embedding = tuple(float(value) for value in row.embedding)
-        result.append(
-            EventCandidate(
-                id=row.id,
-                ai_headline=row.ai_headline,
-                ai_summary=row.ai_summary,
-                category=row.category,
-                scope=EventScope(row.scope),
-                event_time=ensure_utc(row.event_time)
-                if row.event_time is not None
-                else None,
-                latest_published_at=ensure_utc(row.latest_published_at)
-                if row.latest_published_at is not None
-                else None,
-                country_code=row.country_code,
-                latitude=float(row.latitude)
-                if row.latitude is not None
-                else None,
-                longitude=float(row.longitude)
-                if row.longitude is not None
-                else None,
-                member_hash=row.member_hash,
-                embedding=embedding,
-                embedding_model=row.embedding_model,
-                locations=tuple(row.locations or ()),
-                entities=entities.get(row.id, frozenset()),
-                event_form=forms.get(row.id),
+    country_stmt = (
+        select(Event.id.label("event_id"))
+        .where(*base)
+        .where(
+            batch.c.country_code.is_not(None),
+            Event.country_code == batch.c.country_code,
+        )
+        .order_by(Event.last_updated_at.desc())
+        .limit(country_limit)
+        .correlate(batch)
+    )
+    fallback_stmt = (
+        select(Event.id.label("event_id"))
+        .where(*base)
+        .where(
+            Article.embedding_model.is_(None),
+            batch.c.country_code.is_(None),
+        )
+        .order_by(Event.last_updated_at.desc())
+        .limit(ann_limit)
+        .correlate(batch, Article)
+    )
+
+    candidate_ids = union(ann_stmt, country_stmt, fallback_stmt).subquery(
+        "candidate_ids"
+    )
+    similarity_expr = case(
+        (
+            and_(
+                Article.embedding_model.is_not(None),
+                Event.embedding.is_not(None),
+                Event.embedding_model == Article.embedding_model,
+            ),
+            func.greatest(
+                0.0,
+                func.coalesce(1.0 - cast(distance, Float), 0.0),
+            ),
+        ),
+        else_=0.0,
+    ).label("embedding_similarity")
+    lateral_candidates = (
+        select(candidate_ids.c.event_id, similarity_expr)
+        .select_from(candidate_ids.join(Event, Event.id == candidate_ids.c.event_id))
+        .limit(cap)
+        .correlate(batch, Article)
+        .lateral("cand")
+    )
+
+    pair_stmt = select(
+        batch.c.article_id,
+        lateral_candidates.c.event_id,
+        lateral_candidates.c.embedding_similarity,
+    ).select_from(
+        batch.join(Article, Article.id == batch.c.article_id).join(
+            lateral_candidates, true()
+        )
+    )
+    pair_rows = (await session.execute(pair_stmt)).all()
+
+    grouped: dict[uuid.UUID, list[EventCandidate]] = {
+        article.id: [] for article in articles
+    }
+    if not pair_rows:
+        return grouped
+
+    unique_event_ids = list({event_id for _, event_id, _ in pair_rows})
+    event_stmt = select(*_CANDIDATE_EVENT_COLUMNS).where(
+        Event.id.in_(unique_event_ids)
+    )
+    event_rows = (await session.execute(event_stmt)).all()
+    by_event_id = await _hydrate_candidates(session, event_rows)
+    for article_id, event_id, similarity in pair_rows:
+        candidate = by_event_id.get(event_id)
+        if candidate is None:
+            continue
+        grouped[article_id].append(
+            candidate.model_copy(
+                update={"embedding_similarity": float(similarity or 0.0)}
             )
         )
-    return result
+    return grouped
+
+
+async def get_event_candidates_by_ids(
+    session: AsyncSession,
+    article: AssignableArticle,
+    event_ids: Sequence[uuid.UUID],
+) -> list[EventCandidate]:
+    """Load specific candidate events (e.g. created earlier in the same wave)."""
+    unique_ids = list(dict.fromkeys(event_ids))
+    if not unique_ids:
+        return []
+
+    if article.embedding_model is not None:
+        article_emb = (
+            select(Article.embedding)
+            .where(Article.id == article.id)
+            .scalar_subquery()
+        )
+        similarity_expr = case(
+            (
+                and_(
+                    Event.embedding.is_not(None),
+                    Event.embedding_model == article.embedding_model,
+                ),
+                func.greatest(
+                    0.0,
+                    func.coalesce(
+                        1.0 - cast(Event.embedding.cosine_distance(article_emb), Float),
+                        0.0,
+                    ),
+                ),
+            ),
+            else_=0.0,
+        ).label("embedding_similarity")
+    else:
+        similarity_expr = literal(0.0, Float).label("embedding_similarity")
+
+    stmt = (
+        select(*_CANDIDATE_EVENT_COLUMNS, similarity_expr)
+        .where(Event.id.in_(unique_ids))
+        .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
+        .where(Event.merged_into_id.is_(None))
+    )
+    rows = (await session.execute(stmt)).all()
+    by_event_id = await _hydrate_candidates(session, rows)
+    return [
+        by_event_id[row.id].model_copy(
+            update={"embedding_similarity": float(row.embedding_similarity or 0.0)}
+        )
+        for row in rows
+        if row.id in by_event_id
+    ]
 
 
 async def create_event(
@@ -383,7 +454,6 @@ async def create_event(
     latest_published_at: datetime | None,
     now: datetime,
 ) -> Event:
-    """Create and flush a new Event seeded from a single article."""
     location = None
     if latitude is not None and longitude is not None:
         location = f"SRID=4326;POINT({longitude} {latitude})"
@@ -403,7 +473,13 @@ async def create_event(
         first_seen_at=now,
         last_updated_at=now,
         last_member_added_at=now,
-        embedding=list(article.embedding) if article.embedding else None,
+        embedding=(
+            select(Article.embedding)
+            .where(Article.id == article.id)
+            .scalar_subquery()
+            if article.embedding_model is not None
+            else None
+        ),
         embedding_model=article.embedding_model,
         # The describe stage owns this key; null means "describe me".
         member_hash=None,
