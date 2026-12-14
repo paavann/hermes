@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from geoalchemy2.functions import ST_X, ST_Y
-from sqlalchemy import func, select, update
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import and_, func, select, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,9 +19,10 @@ from hermes_db.enums import (
     ThreadStatus,
     VerificationStatus,
 )
+from hermes_db.models.article_label import ArticleLabel
 from hermes_db.models.event import Event
+from hermes_db.models.event_member import EventMember
 from hermes_db.models.thread import Thread
-from hermes_db.queries.events.membership import MemberRecord, current_members
 from hermes_db.utils.datetime import ensure_utc
 
 
@@ -33,19 +35,6 @@ def normalize_name(value: str) -> str:
     return " ".join(value.split()).casefold()[:255]
 
 
-def _cosine(left: Sequence[float], right: Sequence[float]) -> float:
-    dot = 0.0
-    left_norm = 0.0
-    right_norm = 0.0
-    for left_value, right_value in zip(left, right, strict=True):
-        dot += left_value * right_value
-        left_norm += left_value * left_value
-        right_norm += right_value * right_value
-    if left_norm <= 0.0 or right_norm <= 0.0:
-        return 0.0
-    return dot / math.sqrt(left_norm * right_norm)
-
-
 def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
     if not left or not right:
         return 0.0
@@ -55,38 +44,76 @@ def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
     return len(left & right) / len(union)
 
 
-@dataclass(frozen=True, slots=True)
-class ThreadEventSnapshot:
+def _extract_names(raw_items: object) -> list[str]:
+    if not isinstance(raw_items, (list, tuple)):
+        return []
+    names: list[str] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+    return names
+
+
+class ThreadEventSnapshot(BaseModel):
+    """Lean unthreaded event snapshot used for thread matching and creation."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
     id: uuid.UUID
     ai_headline: str
-    ai_summary: str | None
+    ai_summary: str | None = None
     category: str
-    event_time: datetime | None
-    latest_published_at: datetime | None
+    event_time: datetime | None = None
+    latest_published_at: datetime | None = None
     first_reported_at: datetime
     importance_score: float
-    latitude: float | None
-    longitude: float | None
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
-    facts: tuple[str, ...]
-    entities: frozenset[str]
-    locations: tuple[str, ...]
+    embedding_model: str | None = None
+    entities: frozenset[str] = frozenset()
+    locations: tuple[str, ...] = ()
+
+    @field_validator(
+        "event_time",
+        "latest_published_at",
+        "first_reported_at",
+        mode="after",
+    )
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
 
 
-@dataclass(frozen=True, slots=True)
-class ThreadCandidate:
+class ThreadCandidate(BaseModel):
+    """Candidate story thread metadata without heavy vector columns."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
     id: uuid.UUID
     name: str
-    description: str | None
+    description: str | None = None
     kind: ThreadKind
     status: ThreadStatus
-    last_event_at: datetime | None
+    last_event_at: datetime | None = None
     importance: float
     event_count: int
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
-    entities: frozenset[str]
+    embedding_model: str | None = None
+    entities: frozenset[str] = frozenset()
+
+    @field_validator("last_event_at", mode="after")
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
+
+    @field_validator("entities", mode="before")
+    @classmethod
+    def _coerce_entities(cls, value: object) -> object:
+        if isinstance(value, frozenset):
+            return value
+        if isinstance(value, (list, tuple)) and (not value or isinstance(value[0], dict)):
+            return frozenset(name.casefold() for name in _extract_names(value))
+        return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +248,7 @@ class ThreadService:
         thread_id: uuid.UUID,
         *,
         now: datetime | None = None,
+        recompute: bool = True,
     ) -> bool:
         moment = now or datetime.now(UTC)
         result = await self._session.execute(
@@ -239,8 +267,67 @@ class ThreadService:
             )
             .execution_options(synchronize_session=False)
         )
-        await self.recompute(thread_id, now=moment)
+        if recompute:
+            await self.recompute(thread_id, now=moment)
         return isinstance(result, CursorResult) and bool(result.rowcount)
+
+    async def assign_events(
+        self,
+        assignments: Sequence[tuple[uuid.UUID, uuid.UUID]],
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        """Assign multiple events to threads and recompute each touched thread once."""
+        if not assignments:
+            return
+        moment = now or datetime.now(UTC)
+        by_thread: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for event_id, thread_id in assignments:
+            by_thread.setdefault(thread_id, []).append(event_id)
+
+        for thread_id, event_ids in by_thread.items():
+            await self._session.execute(
+                update(Event)
+                .where(Event.id.in_(event_ids))
+                .values(thread_id=thread_id, last_updated_at=moment)
+                .execution_options(synchronize_session=False)
+            )
+        await self._session.execute(
+            update(Thread)
+            .where(Thread.id.in_(list(by_thread)))
+            .values(
+                status=ThreadStatus.ACTIVE,
+                last_event_at=moment,
+                ended_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        for thread_id in by_thread:
+            await self.recompute(thread_id, now=moment)
+
+    async def _thread_member_labels(
+        self,
+        event_ids: Sequence[uuid.UUID],
+    ) -> list[tuple[object, object]]:
+        if not event_ids:
+            return []
+        latest_label = (
+            select(ArticleLabel.entities, ArticleLabel.fact)
+            .where(ArticleLabel.article_id == EventMember.article_id)
+            .order_by(ArticleLabel.created_at.desc())
+            .limit(1)
+            .correlate(EventMember)
+            .lateral("latest_label")
+        )
+        stmt = (
+            select(latest_label.c.entities, latest_label.c.fact)
+            .select_from(EventMember)
+            .join(latest_label, true())
+            .where(EventMember.event_id.in_(event_ids))
+            .where(EventMember.is_current.is_(True))
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [(row.entities, row.fact) for row in rows]
 
     async def recompute(
         self,
@@ -260,7 +347,6 @@ class ThreadService:
                 Event.event_time,
                 Event.latest_published_at,
                 Event.first_reported_at,
-                Event.embedding,
             )
             .where(Event.thread_id == thread_id)
             .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
@@ -268,7 +354,7 @@ class ThreadService:
         )
         rows = (await self._session.execute(stmt)).all()
         event_ids = [row.id for row in rows]
-        members = await current_members(self._session, event_ids)
+        label_rows = await self._thread_member_labels(event_ids)
 
         timestamps = [
             ensure_utc(row.latest_published_at)
@@ -291,28 +377,22 @@ class ThreadService:
             -age_hours / THREAD_IMPORTANCE_HALF_LIFE_HOURS
         )
 
-        embeddings = [row.embedding for row in rows if row.embedding is not None]
-        centroid: tuple[float, ...] | None = None
-        if embeddings:
-            width = len(embeddings[0])
-            centroid = tuple(
-                sum(float(vector[index]) for vector in embeddings) / len(embeddings)
-                for index in range(width)
-            )
-
         entity_map: dict[str, str] = {}
         keyword_counts: dict[str, int] = {}
-        for member in members:
-            for entity in member.entities:
-                name = entity.get("name")
-                kind = entity.get("kind")
-                if isinstance(name, str) and name.strip():
-                    entity_map.setdefault(
-                        name.strip(),
-                        kind if isinstance(kind, str) else "OTHER",
-                    )
-            if member.fact:
-                for token in member.fact.casefold().split():
+        for raw_entities, fact in label_rows:
+            if isinstance(raw_entities, (list, tuple)):
+                for entity in raw_entities:
+                    if not isinstance(entity, dict):
+                        continue
+                    name = entity.get("name")
+                    kind = entity.get("kind")
+                    if isinstance(name, str) and name.strip():
+                        entity_map.setdefault(
+                            name.strip(),
+                            kind if isinstance(kind, str) else "OTHER",
+                        )
+            if isinstance(fact, str) and fact:
+                for token in fact.casefold().split():
                     cleaned = token.strip(".,;:!?()[]\"'")
                     if len(cleaned) >= 5:
                         keyword_counts[cleaned] = keyword_counts.get(cleaned, 0) + 1
@@ -328,10 +408,39 @@ class ThreadService:
         thread.event_count = len(rows)
         thread.last_event_at = last_event_at
         thread.importance = round(importance, 2)
-        thread.embedding = list(centroid) if centroid is not None else None
         thread.entities = [{"name": name, "kind": kind} for name, kind in top_entities]
         thread.keywords = keywords
         thread.name_norm = normalize_name(thread.name)
+
+        centroid_sq = (
+            select(func.avg(Event.embedding))
+            .where(
+                Event.thread_id == thread_id,
+                Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
+                Event.merged_into_id.is_(None),
+                Event.embedding.is_not(None),
+            )
+            .scalar_subquery()
+        )
+        embedding_model_sq = (
+            select(Event.embedding_model)
+            .where(
+                Event.thread_id == thread_id,
+                Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
+                Event.merged_into_id.is_(None),
+                Event.embedding_model.is_not(None),
+            )
+            .order_by(Event.first_reported_at, Event.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        await self._session.flush()
+        await self._session.execute(
+            update(Thread)
+            .where(Thread.id == thread_id)
+            .values(embedding=centroid_sq, embedding_model=embedding_model_sq)
+            .execution_options(synchronize_session=False)
+        )
         return thread
 
     async def unthreaded_events(
@@ -349,9 +458,6 @@ class ThreadService:
                 Event.latest_published_at,
                 Event.first_reported_at,
                 Event.importance_score,
-                ST_Y(Event.location).label("latitude"),
-                ST_X(Event.location).label("longitude"),
-                Event.embedding,
                 Event.embedding_model,
             )
             .where(Event.status == EventStatus.ACTIVE)
@@ -361,63 +467,64 @@ class ThreadService:
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).all()
-        members = await current_members(self._session, [row.id for row in rows])
-        by_event: dict[uuid.UUID, list[MemberRecord]] = {}
-        for member in members:
-            by_event.setdefault(member.event_id, []).append(member)
+        if not rows:
+            return []
+
+        event_ids = [row.id for row in rows]
+        latest_label = (
+            select(ArticleLabel.entities, ArticleLabel.locations)
+            .where(ArticleLabel.article_id == EventMember.article_id)
+            .order_by(ArticleLabel.created_at.desc())
+            .limit(1)
+            .correlate(EventMember)
+            .lateral("latest_label")
+        )
+        label_stmt = (
+            select(
+                EventMember.event_id,
+                latest_label.c.entities,
+                latest_label.c.locations,
+            )
+            .select_from(EventMember)
+            .join(latest_label, true())
+            .where(EventMember.event_id.in_(event_ids))
+            .where(EventMember.is_current.is_(True))
+        )
+        label_rows = (await self._session.execute(label_stmt)).all()
+        entities_by_event: dict[uuid.UUID, set[str]] = {}
+        locations_by_event: dict[uuid.UUID, list[str]] = {}
+        for lrow in label_rows:
+            names = _extract_names(lrow.entities)
+            if names:
+                entities_by_event.setdefault(lrow.event_id, set()).update(
+                    name.casefold() for name in names
+                )
+            locs = _extract_names(lrow.locations)
+            if locs:
+                locations_by_event.setdefault(lrow.event_id, []).extend(locs)
 
         snapshots: list[ThreadEventSnapshot] = []
         for row in rows:
-            event_members = by_event.get(row.id, [])
-            facts = tuple(member.fact for member in event_members if member.fact)
-            entities = frozenset(
-                name.strip().casefold()
-                for member in event_members
-                for entity in member.entities
-                if isinstance((name := entity.get("name")), str) and name.strip()
-            )
-            locations = tuple(
-                name
-                for member in event_members
-                for location in member.locations
-                if isinstance((name := location.get("name")), str) and name.strip()
-            )
-            embedding: tuple[float, ...] | None = None
-            if row.embedding is not None:
-                embedding = tuple(float(value) for value in row.embedding)
-            snapshots.append(
-                ThreadEventSnapshot(
-                    id=row.id,
-                    ai_headline=row.ai_headline,
-                    ai_summary=row.ai_summary,
-                    category=row.category,
-                    event_time=ensure_utc(row.event_time)
-                    if row.event_time is not None
-                    else None,
-                    latest_published_at=ensure_utc(row.latest_published_at)
-                    if row.latest_published_at is not None
-                    else None,
-                    first_reported_at=ensure_utc(row.first_reported_at),
-                    importance_score=row.importance_score,
-                    latitude=float(row.latitude) if row.latitude is not None else None,
-                    longitude=float(row.longitude)
-                    if row.longitude is not None
-                    else None,
-                    embedding=embedding,
-                    embedding_model=row.embedding_model,
-                    facts=facts,
-                    entities=entities,
-                    locations=locations,
+            base = ThreadEventSnapshot.model_validate(row)
+            entities = frozenset(entities_by_event.get(base.id, ()))
+            locations = tuple(locations_by_event.get(base.id, ()))
+            if entities or locations:
+                snapshots.append(
+                    base.model_copy(
+                        update={"entities": entities, "locations": locations}
+                    )
                 )
-            )
+            else:
+                snapshots.append(base)
         return snapshots
 
     async def candidates(
         self,
-        event: ThreadEventSnapshot,
+        event: ThreadEventSnapshot | None = None,
         *,
         limit: int = 40,
     ) -> list[ThreadCandidate]:
+        del event
         stmt = (
             select(
                 Thread.id,
@@ -428,7 +535,6 @@ class ThreadService:
                 Thread.last_event_at,
                 Thread.importance,
                 Thread.event_count,
-                Thread.embedding,
                 Thread.embedding_model,
                 Thread.entities,
             )
@@ -437,34 +543,81 @@ class ThreadService:
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).all()
-        candidates: list[ThreadCandidate] = []
-        for row in rows:
-            embedding: tuple[float, ...] | None = None
-            if row.embedding is not None:
-                embedding = tuple(float(value) for value in row.embedding)
-            entities = frozenset(
-                name.strip().casefold()
-                for entity in (row.entities or [])
-                if isinstance((name := entity.get("name")), str) and name.strip()
-            )
-            candidates.append(
-                ThreadCandidate(
-                    id=row.id,
-                    name=row.name,
-                    description=row.description,
-                    kind=row.kind,
-                    status=row.status,
-                    last_event_at=ensure_utc(row.last_event_at)
-                    if row.last_event_at is not None
-                    else None,
-                    importance=row.importance,
-                    event_count=row.event_count,
-                    embedding=embedding,
-                    embedding_model=row.embedding_model,
-                    entities=entities,
+        return [ThreadCandidate.model_validate(row) for row in rows]
+
+    async def batch_ranked_candidates(
+        self,
+        events: Sequence[ThreadEventSnapshot],
+        *,
+        limit: int = 40,
+    ) -> dict[uuid.UUID, list[ThreadMatch]]:
+        """Rank candidate threads for all unthreaded events with SQL cosine similarity."""
+        if not events:
+            return {}
+        pool = await self.candidates(limit=limit)
+        if not pool:
+            return {event.id: [] for event in events}
+
+        eligible_event_ids = [
+            event.id for event in events if event.embedding_model is not None
+        ]
+        eligible_thread_ids = [
+            candidate.id
+            for candidate in pool
+            if candidate.embedding_model is not None
+        ]
+        sims: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+        if eligible_event_ids and eligible_thread_ids:
+            distance = Thread.embedding.cosine_distance(Event.embedding)
+            similarity = (1.0 - distance).label("similarity")
+            sim_stmt = (
+                select(
+                    Event.id.label("event_id"),
+                    Thread.id.label("thread_id"),
+                    similarity,
                 )
+                .select_from(Event)
+                .join(
+                    Thread,
+                    and_(
+                        Thread.id.in_(eligible_thread_ids),
+                        Thread.embedding.is_not(None),
+                        Thread.embedding_model == Event.embedding_model,
+                    ),
+                )
+                .where(Event.id.in_(eligible_event_ids))
+                .where(Event.embedding.is_not(None))
             )
-        return candidates
+            for row in (await self._session.execute(sim_stmt)).all():
+                if row.similarity is not None:
+                    sims[(row.event_id, row.thread_id)] = float(row.similarity)
+
+        ranked: dict[uuid.UUID, list[ThreadMatch]] = {}
+        for event in events:
+            event_entities = event.entities
+            matches: list[ThreadMatch] = []
+            for candidate in pool:
+                embedding_similarity = (
+                    max(0.0, sims.get((event.id, candidate.id), 0.0))
+                    if (
+                        event.embedding_model is not None
+                        and event.embedding_model == candidate.embedding_model
+                    )
+                    else 0.0
+                )
+                entity_similarity = _jaccard(event_entities, candidate.entities)
+                score = 0.70 * embedding_similarity + 0.30 * entity_similarity
+                matches.append(
+                    ThreadMatch(
+                        candidate=candidate,
+                        score=round(score, 4),
+                        embedding_similarity=round(embedding_similarity, 4),
+                        entity_similarity=round(entity_similarity, 4),
+                    )
+                )
+            matches.sort(key=lambda match: match.score, reverse=True)
+            ranked[event.id] = matches
+        return ranked
 
     async def ranked_candidates(
         self,
@@ -472,38 +625,9 @@ class ThreadService:
         *,
         limit: int = 40,
     ) -> list[ThreadMatch]:
-        """Rank candidate threads by embedding cosine and entity overlap.
-
-        The SQL prefilter keeps the pool bounded; the final score is computed
-        in Python so entity blocking does not require a JSONB index.
-        """
-        candidates = await self.candidates(event, limit=limit)
-        event_entities = event.entities
-        matches: list[ThreadMatch] = []
-        for candidate in candidates:
-            embedding_similarity = 0.0
-            if (
-                event.embedding is not None
-                and candidate.embedding is not None
-                and event.embedding_model == candidate.embedding_model
-                and len(event.embedding) == len(candidate.embedding)
-            ):
-                embedding_similarity = max(
-                    0.0,
-                    _cosine(event.embedding, candidate.embedding),
-                )
-            entity_similarity = _jaccard(event_entities, candidate.entities)
-            score = 0.70 * embedding_similarity + 0.30 * entity_similarity
-            matches.append(
-                ThreadMatch(
-                    candidate=candidate,
-                    score=round(score, 4),
-                    embedding_similarity=round(embedding_similarity, 4),
-                    entity_similarity=round(entity_similarity, 4),
-                )
-            )
-        matches.sort(key=lambda match: match.score, reverse=True)
-        return matches
+        """Rank candidate threads for a single event."""
+        ranked = await self.batch_ranked_candidates([event], limit=limit)
+        return ranked.get(event.id, [])
 
     async def run_lifecycle(
         self,

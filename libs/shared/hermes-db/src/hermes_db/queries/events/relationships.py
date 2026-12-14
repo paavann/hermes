@@ -2,48 +2,75 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, Protocol, cast
+from typing import Literal
 
 from geoalchemy2.functions import ST_X, ST_Y
-from sqlalchemy import and_, func, or_, select
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from sqlalchemy import Uuid, and_, column, func, or_, select, true, values
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from hermes_db.enums import EventRelationshipType, EventStatus, SelectionTier
+from hermes_db.models.article_label import ArticleLabel
 from hermes_db.models.event import Event
+from hermes_db.models.event_member import EventMember
 from hermes_db.models.event_relationship import EventRelationship
-from hermes_db.queries.events.membership import MemberRecord, current_members
 from hermes_db.utils.datetime import ensure_utc
 
 
 RelationshipDirection = Literal["OUTGOING", "INCOMING"]
 
 
-@dataclass(frozen=True, slots=True)
-class RelationshipAnchorEvent:
+class RelationshipAnchorEvent(BaseModel):
     """Snapshot of an active event evaluated for pairwise relationships."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
 
     id: uuid.UUID
     ai_headline: str
-    ai_summary: str | None
+    ai_summary: str | None = None
     category: str
-    country_code: str | None
-    location_name: str | None
-    latitude: float | None
-    longitude: float | None
-    event_time: datetime | None
-    latest_published_at: datetime | None
+    country_code: str | None = None
+    location_name: str | None = None
+    event_time: datetime | None = None
+    latest_published_at: datetime | None = None
     first_reported_at: datetime
-    importance_score: float
-    member_hash: str | None
+    member_hash: str | None = None
     version: int
-    embedding: tuple[float, ...] | None
-    embedding_model: str | None
-    entities: frozenset[str]
-    actors: tuple[dict[str, object], ...] = field(default=(), compare=False)
+    embedding_model: str | None = None
+    entities: frozenset[str] = frozenset()
+    actors: tuple[dict[str, object], ...] = ()
     actor_keys: frozenset[str] = frozenset()
+
+    @field_validator(
+        "event_time",
+        "latest_published_at",
+        "first_reported_at",
+        mode="after",
+    )
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
+
+    @field_validator("actors", mode="before")
+    @classmethod
+    def _coerce_actors(cls, value: object) -> object:
+        if not isinstance(value, (list, tuple)):
+            return ()
+        return tuple(dict(item) for item in value if isinstance(item, dict))
+
+    @model_validator(mode="after")
+    def _derive_actor_keys(self) -> RelationshipAnchorEvent:
+        if not self.actor_keys and self.actors:
+            keys = frozenset(
+                " ".join(name.strip().casefold().split())
+                for item in self.actors
+                if isinstance((name := item.get("name")), str) and name.strip()
+            )
+            object.__setattr__(self, "actor_keys", keys)
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,25 +119,6 @@ class MapRelationshipView:
     rationale: str
 
 
-class _AnchorRow(Protocol):
-    id: uuid.UUID
-    ai_headline: str
-    ai_summary: str | None
-    category: str
-    country_code: str | None
-    location_name: str | None
-    latitude: float | None
-    longitude: float | None
-    event_time: datetime | None
-    latest_published_at: datetime | None
-    first_reported_at: datetime
-    importance_score: float
-    member_hash: str | None
-    version: int
-    embedding: Sequence[float] | None
-    embedding_model: str | None
-
-
 def canonical_pair_key(
     left_id: uuid.UUID, right_id: uuid.UUID
 ) -> tuple[uuid.UUID, uuid.UUID]:
@@ -118,31 +126,49 @@ def canonical_pair_key(
     return (left_id, right_id) if left_id <= right_id else (right_id, left_id)
 
 
-def _extract_entities(members: Sequence[MemberRecord]) -> frozenset[str]:
+def _extract_entity_names(raw_entities: object) -> set[str]:
+    if not isinstance(raw_entities, (list, tuple)):
+        return set()
     names: set[str] = set()
-    for member in members:
-        for entity in member.entities:
-            name = entity.get("name")
-            if isinstance(name, str) and name.strip():
-                names.add(" ".join(name.strip().casefold().split()))
-    return frozenset(names)
-
-
-def _extract_actors(
-    raw_actors: object,
-) -> tuple[tuple[dict[str, object], ...], frozenset[str]]:
-    if not isinstance(raw_actors, (list, tuple)):
-        return (), frozenset()
-    actors: list[dict[str, object]] = []
-    keys: set[str] = set()
-    for item in raw_actors:
-        if not isinstance(item, dict):
+    for entity in raw_entities:
+        if not isinstance(entity, dict):
             continue
-        actors.append(dict(item))
-        name = item.get("name")
+        name = entity.get("name")
         if isinstance(name, str) and name.strip():
-            keys.add(" ".join(name.strip().casefold().split()))
-    return tuple(actors), frozenset(keys)
+            names.add(" ".join(name.strip().casefold().split()))
+    return names
+
+
+async def _event_entities(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, frozenset[str]]:
+    if not event_ids:
+        return {}
+    latest_label = (
+        select(ArticleLabel.entities)
+        .where(ArticleLabel.article_id == EventMember.article_id)
+        .order_by(ArticleLabel.created_at.desc())
+        .limit(1)
+        .correlate(EventMember)
+        .lateral("latest_label")
+    )
+    stmt = (
+        select(
+            EventMember.event_id,
+            latest_label.c.entities,
+        )
+        .select_from(EventMember)
+        .join(latest_label, true())
+        .where(EventMember.event_id.in_(event_ids))
+    )
+    rows = (await session.execute(stmt)).all()
+    grouped: dict[uuid.UUID, set[str]] = {}
+    for row in rows:
+        names = _extract_entity_names(row.entities)
+        if names:
+            grouped.setdefault(row.event_id, set()).update(names)
+    return {event_id: frozenset(names) for event_id, names in grouped.items()}
 
 
 def _anchor_select():
@@ -153,15 +179,11 @@ def _anchor_select():
         Event.category,
         Event.country_code,
         Event.location_name,
-        ST_Y(Event.location).label("latitude"),
-        ST_X(Event.location).label("longitude"),
         Event.event_time,
         Event.latest_published_at,
         Event.first_reported_at,
-        Event.importance_score,
         Event.member_hash,
         Event.version,
-        Event.embedding,
         Event.embedding_model,
         Event.actors,
     )
@@ -169,58 +191,18 @@ def _anchor_select():
 
 async def _hydrate_anchors(
     session: AsyncSession,
-    rows: Sequence[_AnchorRow],
+    rows: Sequence[object],
 ) -> list[RelationshipAnchorEvent]:
     if not rows:
         return []
-    event_ids = [row.id for row in rows]
-    members = await current_members(session, event_ids)
-    by_event: dict[uuid.UUID, list[MemberRecord]] = {}
-    for member in members:
-        by_event.setdefault(member.event_id, []).append(member)
-
-    anchors: list[RelationshipAnchorEvent] = []
-    for row in rows:
-        event_id = row.id
-        raw_embedding = row.embedding
-        embedding: tuple[float, ...] | None = (
-            tuple(float(v) for v in raw_embedding)
-            if raw_embedding is not None
-            else None
-        )
-        raw_lat = row.latitude
-        raw_lng = row.longitude
-        raw_event_time = row.event_time
-        raw_latest = row.latest_published_at
-        actors, actor_keys = _extract_actors(getattr(row, "actors", None))
-        anchors.append(
-            RelationshipAnchorEvent(
-                id=event_id,
-                ai_headline=row.ai_headline,
-                ai_summary=row.ai_summary,
-                category=row.category,
-                country_code=row.country_code,
-                location_name=row.location_name,
-                latitude=float(raw_lat) if raw_lat is not None else None,
-                longitude=float(raw_lng) if raw_lng is not None else None,
-                event_time=(
-                    ensure_utc(raw_event_time) if raw_event_time is not None else None
-                ),
-                latest_published_at=(
-                    ensure_utc(raw_latest) if raw_latest is not None else None
-                ),
-                first_reported_at=ensure_utc(row.first_reported_at),
-                importance_score=float(row.importance_score),
-                member_hash=row.member_hash,
-                version=int(row.version),
-                embedding=embedding,
-                embedding_model=row.embedding_model,
-                entities=_extract_entities(by_event.get(event_id, ())),
-                actors=actors,
-                actor_keys=actor_keys,
-            )
-        )
-    return anchors
+    bases = [RelationshipAnchorEvent.model_validate(row) for row in rows]
+    entities_by_event = await _event_entities(session, [base.id for base in bases])
+    return [
+        base.model_copy(update={"entities": entities})
+        if (entities := entities_by_event.get(base.id))
+        else base
+        for base in bases
+    ]
 
 
 async def recent_anchor_events(
@@ -248,45 +230,136 @@ async def recent_anchor_events(
         .limit(limit)
     )
     rows = (await session.execute(stmt)).all()
-    return await _hydrate_anchors(session, cast(Sequence[_AnchorRow], rows))
+    return await _hydrate_anchors(session, rows)
 
 
-async def neighbor_candidates(
+async def batch_neighbor_candidates(
     session: AsyncSession,
-    anchor: RelationshipAnchorEvent,
+    anchors: Sequence[RelationshipAnchorEvent],
     *,
     since: datetime,
     min_embedding_sim: float = 0.62,
-    limit: int = 8,
-) -> list[RelationshipAnchorEvent]:
-    """Recall vector-similar neighbor events for an anchor event."""
-    if anchor.embedding is None or anchor.embedding_model is None:
-        return []
+    limit_per_event: int = 8,
+) -> tuple[
+    list[tuple[uuid.UUID, uuid.UUID, float]],
+    dict[uuid.UUID, RelationshipAnchorEvent],
+]:
+    """Recall vector-similar neighbor events for all anchors via a single LATERAL query."""
+    eligible_anchors = [a for a in anchors if a.embedding_model is not None]
+    if not eligible_anchors:
+        return [], {}
+
     moment = ensure_utc(since)
     max_distance = max(0.0, 1.0 - min_embedding_sim)
-    distance = Event.embedding.cosine_distance(list(anchor.embedding))
-    stmt = (
-        _anchor_select()
-        .where(Event.id != anchor.id)
-        .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
-        .where(Event.merged_into_id.is_(None))
-        .where(Event.selection_tier != SelectionTier.DROP)
-        .where(Event.embedding.is_not(None))
-        .where(Event.embedding_model == anchor.embedding_model)
+    anchor_ev = aliased(Event, name="anchor_ev")
+    cand_ev = aliased(Event, name="cand_ev")
+
+    distance = cand_ev.embedding.cosine_distance(anchor_ev.embedding)
+    similarity = (1.0 - distance).label("similarity")
+
+    lateral_neighbors = (
+        select(
+            cand_ev.id.label("neighbor_id"),
+            similarity,
+        )
+        .select_from(cand_ev)
+        .where(cand_ev.id != anchor_ev.id)
+        .where(cand_ev.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
+        .where(cand_ev.merged_into_id.is_(None))
+        .where(cand_ev.selection_tier != SelectionTier.DROP)
+        .where(cand_ev.embedding.is_not(None))
+        .where(cand_ev.embedding_model == anchor_ev.embedding_model)
         .where(
             func.coalesce(
-                Event.event_time,
-                Event.latest_published_at,
-                Event.first_reported_at,
+                cand_ev.event_time,
+                cand_ev.latest_published_at,
+                cand_ev.first_reported_at,
             )
             >= moment
         )
         .where(distance <= max_distance)
         .order_by(distance)
-        .limit(limit)
+        .limit(limit_per_event)
+        .correlate(anchor_ev)
+        .lateral("neighbors")
+    )
+
+    stmt = (
+        select(
+            anchor_ev.id.label("anchor_id"),
+            lateral_neighbors.c.neighbor_id,
+            lateral_neighbors.c.similarity,
+        )
+        .select_from(anchor_ev)
+        .join(lateral_neighbors, true())
+        .where(anchor_ev.id.in_([a.id for a in eligible_anchors]))
+        .where(anchor_ev.embedding.is_not(None))
+        .where(anchor_ev.embedding_model.is_not(None))
     )
     rows = (await session.execute(stmt)).all()
-    return await _hydrate_anchors(session, cast(Sequence[_AnchorRow], rows))
+    pairs: list[tuple[uuid.UUID, uuid.UUID, float]] = [
+        (row.anchor_id, row.neighbor_id, float(row.similarity))
+        for row in rows
+        if row.similarity is not None
+    ]
+
+    known_ids = {anchor.id for anchor in anchors}
+    missing_ids = sorted(
+        {neighbor_id for _, neighbor_id, _ in pairs if neighbor_id not in known_ids},
+        key=str,
+    )
+    extra_by_id: dict[uuid.UUID, RelationshipAnchorEvent] = {}
+    if missing_ids:
+        extra_stmt = _anchor_select().where(Event.id.in_(missing_ids))
+        extra_rows = (await session.execute(extra_stmt)).all()
+        for extra in await _hydrate_anchors(session, extra_rows):
+            extra_by_id[extra.id] = extra
+    return pairs, extra_by_id
+
+
+async def pair_cosine_similarities(
+    session: AsyncSession,
+    pair_keys: Sequence[tuple[uuid.UUID, uuid.UUID]],
+) -> dict[tuple[uuid.UUID, uuid.UUID], float]:
+    """Compute pgvector cosine similarities in SQL for explicit event pairs."""
+    if not pair_keys:
+        return {}
+    unique_pairs = list(dict.fromkeys(pair_keys))
+    pairs_tbl = (
+        values(
+            column("left_id", Uuid),
+            column("right_id", Uuid),
+            name="pair_keys",
+        )
+        .data(unique_pairs)
+        .alias("pair_keys")
+    )
+    left_ev = aliased(Event, name="left_ev")
+    right_ev = aliased(Event, name="right_ev")
+    similarity = (
+        1.0 - left_ev.embedding.cosine_distance(right_ev.embedding)
+    ).label("similarity")
+
+    stmt = (
+        select(
+            pairs_tbl.c.left_id,
+            pairs_tbl.c.right_id,
+            similarity,
+        )
+        .select_from(pairs_tbl)
+        .join(left_ev, left_ev.id == pairs_tbl.c.left_id)
+        .join(right_ev, right_ev.id == pairs_tbl.c.right_id)
+        .where(left_ev.embedding.is_not(None))
+        .where(right_ev.embedding.is_not(None))
+        .where(left_ev.embedding_model.is_not(None))
+        .where(left_ev.embedding_model == right_ev.embedding_model)
+    )
+    rows = (await session.execute(stmt)).all()
+    return {
+        (row.left_id, row.right_id): float(row.similarity)
+        for row in rows
+        if row.similarity is not None
+    }
 
 
 async def existing_pair_hashes(

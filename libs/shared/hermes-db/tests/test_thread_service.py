@@ -4,9 +4,11 @@ All tests use a mocked AsyncSession so no database is involved.
 """
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 from conftest import make_async_session, make_uuid, run
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import CursorResult
 
 from hermes_db.enums import ThreadKind, ThreadStatus
@@ -19,6 +21,12 @@ from hermes_db.services.thread import (
 
 
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+
+
+def _exec_result(rows: list[object]) -> MagicMock:
+    result = MagicMock()
+    result.all.return_value = rows
+    return result
 
 
 class TestCreateThread:
@@ -94,9 +102,22 @@ class TestAssignEvent:
         assert run(svc.assign_event(make_uuid(), make_uuid())) is False
 
 
+class TestAssignEvents:
+    def test_batches_updates_and_recomputes_each_thread_once(self):
+        session = make_async_session()
+        svc = ThreadService(session)
+        svc.recompute = AsyncMock(return_value=None)
+        e1, e2, e3 = make_uuid(), make_uuid(), make_uuid()
+        t1, t2 = make_uuid(), make_uuid()
+
+        run(svc.assign_events([(e1, t1), (e2, t1), (e3, t2)], now=NOW))
+
+        assert session.execute.await_count == 3
+        assert [c.args[0] for c in svc.recompute.await_args_list] == [t1, t2]
+
+
 def _snapshot(
     *,
-    embedding: tuple[float, ...] | None = None,
     entities: frozenset[str] = frozenset(),
     embedding_model: str | None = "test-embed",
 ) -> ThreadEventSnapshot:
@@ -109,11 +130,7 @@ def _snapshot(
         latest_published_at=NOW,
         first_reported_at=NOW,
         importance_score=70.0,
-        latitude=50.45,
-        longitude=30.52,
-        embedding=embedding,
         embedding_model=embedding_model,
-        facts=("An explosion struck the central market.",),
         entities=entities,
         locations=("Kyiv",),
     )
@@ -122,7 +139,6 @@ def _snapshot(
 def _candidate_row(
     *,
     thread_id: object,
-    embedding: tuple[float, ...] | None,
     entities: list[dict[str, object]],
     last_event_at: datetime | None = NOW,
     embedding_model: str | None = "test-embed",
@@ -136,7 +152,6 @@ def _candidate_row(
     row.last_event_at = last_event_at
     row.importance = 60.0
     row.event_count = 3
-    row.embedding = embedding
     row.embedding_model = embedding_model
     row.entities = entities
     return row
@@ -150,28 +165,74 @@ class TestNormalizeName:
         assert len(normalize_name("x" * 400)) == 255
 
 
+class TestUnthreadedEvents:
+    def test_hydrates_without_embedding_or_coordinates(self):
+        ev_id = make_uuid()
+        ev_row = SimpleNamespace(
+            id=ev_id,
+            ai_headline="Headline",
+            ai_summary="Summary",
+            category="CONFLICT",
+            event_time=NOW,
+            latest_published_at=NOW,
+            first_reported_at=NOW,
+            importance_score=75.0,
+            embedding_model="test-embed",
+        )
+        label_row = SimpleNamespace(
+            event_id=ev_id,
+            entities=[{"name": " Kyiv "}],
+            locations=[{"name": "Kyiv"}],
+        )
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[_exec_result([ev_row]), _exec_result([label_row])]
+        )
+        svc = ThreadService(session)
+
+        snapshots = run(svc.unthreaded_events(limit=50))
+
+        assert len(snapshots) == 1
+        assert snapshots[0].entities == frozenset({"kyiv"})
+        assert snapshots[0].locations == ("Kyiv",)
+
+        ev_sql = str(
+            session.execute.call_args_list[0]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "embedding " not in ev_sql.split("FROM")[0]
+        assert "ST_X" not in ev_sql
+        label_sql = str(
+            session.execute.call_args_list[1]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "JOIN LATERAL" in label_sql
+
+
 class TestRankedCandidates:
     def test_ranks_embedding_and_entity_overlap(self):
         thread_id = make_uuid()
-        session = make_async_session(
-            execute_all=[
-                _candidate_row(
-                    thread_id=thread_id,
-                    embedding=(1.0, 0.0, 0.0, 0.0),
-                    entities=[{"name": "Kyiv"}],
-                )
+        event = _snapshot(entities=frozenset({"kyiv"}))
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                _exec_result(
+                    [_candidate_row(thread_id=thread_id, entities=[{"name": "Kyiv"}])]
+                ),
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            event_id=event.id, thread_id=thread_id, similarity=1.0
+                        )
+                    ]
+                ),
             ]
         )
         svc = ThreadService(session)
 
-        matches = run(
-            svc.ranked_candidates(
-                _snapshot(
-                    embedding=(1.0, 0.0, 0.0, 0.0),
-                    entities=frozenset({"kyiv"}),
-                )
-            )
-        )
+        matches = run(svc.ranked_candidates(event))
 
         assert len(matches) == 1
         match = matches[0]
@@ -180,12 +241,26 @@ class TestRankedCandidates:
         assert match.entity_similarity == 1.0
         assert match.score == 1.0
 
+        pool_sql = str(
+            session.execute.call_args_list[0]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "threads.embedding " not in pool_sql.split("FROM")[0]
+        sim_sql = str(
+            session.execute.call_args_list[1]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "<=>" in sim_sql or "cosine_distance" in sim_sql
+
     def test_skips_embedding_from_other_model(self):
+        thread_id = make_uuid()
+        event = _snapshot(entities=frozenset({"kyiv"}))
         session = make_async_session(
             execute_all=[
                 _candidate_row(
-                    thread_id=make_uuid(),
-                    embedding=(1.0, 0.0),
+                    thread_id=thread_id,
                     entities=[{"name": "Kyiv"}],
                     embedding_model="other-model",
                 )
@@ -193,70 +268,51 @@ class TestRankedCandidates:
         )
         svc = ThreadService(session)
 
-        matches = run(
-            svc.ranked_candidates(
-                _snapshot(
-                    embedding=(1.0, 0.0),
-                    entities=frozenset({"kyiv"}),
-                )
-            )
-        )
+        matches = run(svc.ranked_candidates(event))
 
         assert matches[0].embedding_similarity == 0.0
         assert matches[0].score == 0.3
 
-    def test_skips_embedding_with_different_dimensions(self):
-        session = make_async_session(
-            execute_all=[
-                _candidate_row(
-                    thread_id=make_uuid(),
-                    embedding=(1.0, 0.0, 0.0),
-                    entities=[],
-                )
-            ]
-        )
-        svc = ThreadService(session)
-
-        matches = run(
-            svc.ranked_candidates(_snapshot(embedding=(1.0, 0.0)))
-        )
-
-        assert matches[0].embedding_similarity == 0.0
-        assert matches[0].entity_similarity == 0.0
-
-    def test_sorts_highest_score_first(self):
+    def test_batch_ranks_multiple_events_with_one_pool_load(self):
         low_id = make_uuid()
         high_id = make_uuid()
-        session = make_async_session(
-            execute_all=[
-                _candidate_row(
-                    thread_id=low_id,
-                    embedding=(0.0, 1.0),
-                    entities=[],
+        ev1 = _snapshot(entities=frozenset({"kyiv"}))
+        ev2 = _snapshot(entities=frozenset())
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                _exec_result(
+                    [
+                        _candidate_row(thread_id=low_id, entities=[]),
+                        _candidate_row(thread_id=high_id, entities=[{"name": "Kyiv"}]),
+                    ]
                 ),
-                _candidate_row(
-                    thread_id=high_id,
-                    embedding=(1.0, 0.0),
-                    entities=[{"name": "Kyiv"}],
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            event_id=ev1.id, thread_id=low_id, similarity=0.0
+                        ),
+                        SimpleNamespace(
+                            event_id=ev1.id, thread_id=high_id, similarity=1.0
+                        ),
+                        SimpleNamespace(
+                            event_id=ev2.id, thread_id=low_id, similarity=0.8
+                        ),
+                    ]
                 ),
             ]
         )
         svc = ThreadService(session)
 
-        matches = run(
-            svc.ranked_candidates(
-                _snapshot(
-                    embedding=(1.0, 0.0),
-                    entities=frozenset({"kyiv"}),
-                )
-            )
-        )
+        ranked = run(svc.batch_ranked_candidates([ev1, ev2]))
 
-        assert [match.candidate.id for match in matches] == [high_id, low_id]
+        assert session.execute.await_count == 2
+        assert [match.candidate.id for match in ranked[ev1.id]] == [high_id, low_id]
+        assert ranked[ev2.id][0].candidate.id == low_id
 
 
 class TestRecompute:
-    def test_updates_counts_entities_keywords_and_centroid(self):
+    def test_updates_counts_entities_keywords_and_sql_centroid(self):
         thread = MagicMock(spec=Thread)
         thread.name = "Kyiv strikes"
         thread.id = make_uuid()
@@ -267,31 +323,41 @@ class TestRecompute:
         row.event_time = NOW
         row.latest_published_at = NOW
         row.first_reported_at = NOW
-        row.embedding = (1.0, 0.0)
 
-        session = make_async_session(get_return=thread, execute_all=[row])
+        label_row = SimpleNamespace(
+            entities=[{"name": "Kyiv", "kind": "LOCATION"}],
+            fact="Explosion reported in the capital.",
+        )
 
-        member = MagicMock()
-        member.event_id = row.id
-        member.entities = ({"name": "Kyiv", "kind": "LOCATION"},)
-        member.fact = "Explosion reported in the capital."
+        session = AsyncMock()
+        session.get = AsyncMock(return_value=thread)
+        session.flush = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                _exec_result([row]),
+                _exec_result([label_row]),
+                MagicMock(),
+            ]
+        )
 
         svc = ThreadService(session)
-        with patch(
-            "hermes_db.services.thread.current_members",
-            new_callable=AsyncMock,
-            return_value=[member],
-        ):
-            result = run(svc.recompute(thread.id, now=NOW))
+        result = run(svc.recompute(thread.id, now=NOW))
 
         assert result is thread
         assert thread.event_count == 1
         assert thread.last_event_at == NOW
         assert thread.importance == 80.0
-        assert thread.embedding == [1.0, 0.0]
         assert thread.entities == [{"name": "Kyiv", "kind": "LOCATION"}]
         assert "explosion" in thread.keywords
         assert thread.name_norm == "kyiv strikes"
+        session.flush.assert_awaited_once()
+        update_sql = str(
+            session.execute.call_args_list[2]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "UPDATE threads" in update_sql
+        assert "avg(events.embedding)" in update_sql
 
     def test_returns_none_for_missing_thread(self):
         session = make_async_session(get_return=None)

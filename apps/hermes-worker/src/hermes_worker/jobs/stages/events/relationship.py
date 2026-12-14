@@ -19,21 +19,21 @@ from hermes_db.enums import (
     SelectionTier,
 )
 from hermes_db.models.event import Event
-from hermes_db.services import (
-    ClusterDecisionService,
-    EventMergeService,
-    EventRelationshipService,
-    EventScoringService,
+from hermes_db.queries.events import merge, relationships, scoring
+from hermes_db.queries.events.relationships import (
     RelationshipAnchorEvent,
-    ThreadService,
     canonical_pair_key,
+)
+from hermes_db.services import (
+    ClusterDecisionEntry,
+    ClusterDecisionService,
+    ThreadService,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.actors import format_actor_label
-from hermes_worker.services.fingerprints import cosine_similarity
 from hermes_worker.services.pair_score import _entities_compatible
 
 
@@ -75,12 +75,12 @@ class RelationshipStage:
         settings = ctx.settings
         now = datetime.now(UTC)
         state = _RunState(
-            since=now - timedelta(days=settings.RELATIONSHIP_WINDOW_DAYS)
+            since = now - timedelta(days=settings.RELATIONSHIP_WINDOW_DAYS)
         )
 
         async with ctx.session_factory() as session:
-            service = EventRelationshipService(session)
-            anchors = await service.recent_anchor_events(
+            anchors = await relationships.recent_anchor_events(
+                session,
                 since=state.since,
                 limit=settings.RELATIONSHIP_EVENT_LIMIT,
             )
@@ -90,7 +90,7 @@ class RelationshipStage:
 
             raw_pairs = await self._recall_pairs(
                 ctx,
-                service,
+                session,
                 anchors,
                 since=state.since,
             )
@@ -101,19 +101,28 @@ class RelationshipStage:
             classifier = ctx.require_ai().relationships
             prompt_version = classifier.prompt_version
             ordered_pairs = [
-                _build_candidate_pair(left, right, similarity, entity_matches, prompt_version)
-                for (left, right), (similarity, entity_matches) in raw_pairs.items()
+                _build_candidate_pair(
+                    left, right, similarity, entity_matches, prompt_version
+                )
+                for left, right, similarity, entity_matches in raw_pairs.values()
             ]
-            existing_hashes = await service.existing_pair_hashes(
-                [pair.key for pair in ordered_pairs]
+            existing_hashes = await relationships.existing_pair_hashes(
+                session,
+                [pair.key for pair in ordered_pairs],
             )
-            cache = ClusterDecisionService(session)
-            uncached: list[_CandidatePair] = []
+            remaining_pairs: list[_CandidatePair] = []
             for pair in ordered_pairs:
                 if existing_hashes.get(pair.key) == pair.pair_hash:
                     state.stats.add("skipped_existing")
                     continue
-                if await cache.get(pair.pair_hash) is not None:
+                remaining_pairs.append(pair)
+
+            cached_by_hash = await ClusterDecisionService(session).get_many(
+                [pair.pair_hash for pair in remaining_pairs]
+            )
+            uncached: list[_CandidatePair] = []
+            for pair in remaining_pairs:
+                if pair.pair_hash in cached_by_hash:
                     state.stats.add("skipped_cached")
                     continue
                 uncached.append(pair)
@@ -134,36 +143,54 @@ class RelationshipStage:
     async def _recall_pairs(
         self,
         ctx: JobContext,
-        service: EventRelationshipService,
+        session: AsyncSession,
         anchors: Sequence[RelationshipAnchorEvent],
         *,
         since: datetime,
-    ) -> dict[tuple[RelationshipAnchorEvent, RelationshipAnchorEvent], tuple[float, int]]:
+    ) -> dict[
+        tuple[uuid.UUID, uuid.UUID],
+        tuple[RelationshipAnchorEvent, RelationshipAnchorEvent, float, int],
+    ]:
         settings = ctx.settings
-        pair_scores: dict[tuple[uuid.UUID, uuid.UUID], tuple[RelationshipAnchorEvent, RelationshipAnchorEvent, float, int]] = {}
-
-        for anchor in anchors:
-            neighbors = await service.neighbor_candidates(
-                anchor,
-                since=since,
-                min_embedding_sim=settings.RELATIONSHIP_MIN_EMBEDDING_SIM,
-                limit=settings.RELATIONSHIP_NEIGHBORS_PER_EVENT,
-            )
-            for neighbor in neighbors:
-                if neighbor.id == anchor.id:
-                    continue
-                left, right = _ordered_pair(anchor, neighbor)
-                key = canonical_pair_key(left.id, right.id)
-                similarity = _pair_cosine(left, right)
-                entity_matches = _soft_match_count(left.entities, right.entities)
-                existing = pair_scores.get(key)
-                if existing is None or similarity > existing[2]:
-                    pair_scores[key] = (left, right, similarity, entity_matches)
-
-        actor_candidate_buckets: dict[
-            uuid.UUID,
-            list[tuple[RelationshipAnchorEvent, RelationshipAnchorEvent, float, int]],
+        pair_scores: dict[
+            tuple[uuid.UUID, uuid.UUID],
+            tuple[RelationshipAnchorEvent, RelationshipAnchorEvent, float, int],
         ] = {}
+        by_id: dict[uuid.UUID, RelationshipAnchorEvent] = {
+            anchor.id: anchor for anchor in anchors
+        }
+
+        neighbor_pairs, extra_neighbors = await relationships.batch_neighbor_candidates(
+            session,
+            anchors,
+            since=since,
+            min_embedding_sim=settings.RELATIONSHIP_MIN_EMBEDDING_SIM,
+            limit_per_event=settings.RELATIONSHIP_NEIGHBORS_PER_EVENT,
+        )
+        by_id.update(extra_neighbors)
+
+        for anchor_id, neighbor_id, similarity in neighbor_pairs:
+            anchor = by_id.get(anchor_id)
+            neighbor = by_id.get(neighbor_id)
+            if anchor is None or neighbor is None or anchor.id == neighbor.id:
+                continue
+            left, right = _ordered_pair(anchor, neighbor)
+            key = canonical_pair_key(left.id, right.id)
+            entity_matches = _soft_match_count(left.entities, right.entities)
+            existing = pair_scores.get(key)
+            if existing is None or similarity > existing[2]:
+                pair_scores[key] = (left, right, similarity, entity_matches)
+
+        overlap_candidates: list[
+            tuple[
+                tuple[uuid.UUID, uuid.UUID],
+                RelationshipAnchorEvent,
+                RelationshipAnchorEvent,
+                int,
+                int,
+            ]
+        ] = []
+        cosine_keys: list[tuple[uuid.UUID, uuid.UUID]] = []
 
         for idx, left_anchor in enumerate(anchors):
             has_entities = bool(left_anchor.entities)
@@ -183,34 +210,54 @@ class RelationshipStage:
                 )
                 if entity_matches == 0 and actor_matches == 0:
                     continue
-                similarity = _pair_cosine(left_anchor, right_anchor)
                 left, right = _ordered_pair(left_anchor, right_anchor)
                 key = canonical_pair_key(left.id, right.id)
                 if key in pair_scores:
                     continue
-
-                if actor_matches > 0:
-                    combined = max(entity_matches, actor_matches)
-                    actor_candidate_buckets.setdefault(left_anchor.id, []).append(
-                        (left, right, similarity, combined)
-                    )
-                    actor_candidate_buckets.setdefault(right_anchor.id, []).append(
-                        (left, right, similarity, combined)
-                    )
-                    continue
-
-                has_both_embeddings = (
-                    left_anchor.embedding is not None
-                    and right_anchor.embedding is not None
-                    and left_anchor.embedding_model == right_anchor.embedding_model
+                overlap_candidates.append(
+                    (key, left, right, entity_matches, actor_matches)
                 )
                 if (
-                    entity_matches < 2
-                    and has_both_embeddings
-                    and similarity < _ENTITY_RECALL_MIN_COSINE
+                    left.embedding_model is not None
+                    and right.embedding_model is not None
+                    and left.embedding_model == right.embedding_model
                 ):
-                    continue
-                pair_scores[key] = (left, right, similarity, entity_matches)
+                    cosine_keys.append(key)
+
+        cosines = (
+            await relationships.pair_cosine_similarities(session, cosine_keys)
+            if cosine_keys
+            else {}
+        )
+        actor_candidate_buckets: dict[
+            uuid.UUID,
+            list[tuple[RelationshipAnchorEvent, RelationshipAnchorEvent, float, int]],
+        ] = {}
+
+        for key, left, right, entity_matches, actor_matches in overlap_candidates:
+            similarity = cosines.get(key, 0.0)
+            if actor_matches > 0:
+                combined = max(entity_matches, actor_matches)
+                actor_candidate_buckets.setdefault(left.id, []).append(
+                    (left, right, similarity, combined)
+                )
+                actor_candidate_buckets.setdefault(right.id, []).append(
+                    (left, right, similarity, combined)
+                )
+                continue
+
+            has_both_embeddings = (
+                left.embedding_model is not None
+                and right.embedding_model is not None
+                and left.embedding_model == right.embedding_model
+            )
+            if (
+                entity_matches < 2
+                and has_both_embeddings
+                and similarity < _ENTITY_RECALL_MIN_COSINE
+            ):
+                continue
+            pair_scores[key] = (left, right, similarity, entity_matches)
 
         for candidates in actor_candidate_buckets.values():
             candidates.sort(key=lambda entry: (entry[3], entry[2]), reverse=True)
@@ -219,10 +266,7 @@ class RelationshipStage:
                 if key not in pair_scores:
                     pair_scores[key] = (left, right, similarity, match_count)
 
-        return {
-            (left, right): (similarity, entity_matches)
-            for left, right, similarity, entity_matches in pair_scores.values()
-        }
+        return pair_scores
 
     async def _classify_and_persist(
         self,
@@ -259,9 +303,7 @@ class RelationshipStage:
             by_index = {decision.index: decision for decision in response.decisions}
             try:
                 async with ctx.session_factory() as session:
-                    service = EventRelationshipService(session)
-                    cache = ClusterDecisionService(session)
-                    merge_service = EventMergeService(session)
+                    cache_entries: list[ClusterDecisionEntry] = []
                     for index, pair in enumerate(batch):
                         decision = by_index.get(index)
                         if decision is None:
@@ -277,18 +319,19 @@ class RelationshipStage:
                         if decision.relationship == RelationshipKind.SAME_INCIDENT:
                             merged = await _try_auto_merge_same_incident(
                                 session=session,
-                                merge_service=merge_service,
                                 pair=pair,
                                 confidence=decision.confidence,
                                 min_confidence=settings.RELATIONSHIP_MIN_CONFIDENCE,
                                 merged_ids=state.merged_ids,
                             )
-                            await cache.save(
-                                pair_hash=pair.pair_hash,
-                                decision=ClusterDecisionKind.SAME,
-                                confidence=decision.confidence,
-                                model=classifier.model_name,
-                                prompt_version=prompt_version,
+                            cache_entries.append(
+                                {
+                                    "pair_hash": pair.pair_hash,
+                                    "decision": ClusterDecisionKind.SAME,
+                                    "confidence": decision.confidence,
+                                    "model": classifier.model_name,
+                                    "prompt_version": prompt_version,
+                                }
                             )
                             state.stats.add(
                                 "merged_same_incident"
@@ -302,12 +345,14 @@ class RelationshipStage:
                             or decision.confidence < settings.RELATIONSHIP_MIN_CONFIDENCE
                             or not decision.rationale.strip()
                         ):
-                            await cache.save(
-                                pair_hash=pair.pair_hash,
-                                decision=ClusterDecisionKind.DIFFERENT,
-                                confidence=decision.confidence,
-                                model=classifier.model_name,
-                                prompt_version=prompt_version,
+                            cache_entries.append(
+                                {
+                                    "pair_hash": pair.pair_hash,
+                                    "decision": ClusterDecisionKind.DIFFERENT,
+                                    "confidence": decision.confidence,
+                                    "model": classifier.model_name,
+                                    "prompt_version": prompt_version,
+                                }
                             )
                             state.stats.add("rejected_unrelated")
                             continue
@@ -317,7 +362,8 @@ class RelationshipStage:
                             if decision.direction == RelationshipDirection.RIGHT_TO_LEFT
                             else (pair.left.id, pair.right.id)
                         )
-                        await service.upsert_relationship(
+                        await relationships.upsert_relationship(
+                            session,
                             source_event_id=source_id,
                             target_event_id=target_id,
                             relationship_type=EventRelationshipType(
@@ -328,6 +374,7 @@ class RelationshipStage:
                             pair_hash=pair.pair_hash,
                         )
                         state.stats.add("relationships_saved")
+                    await ClusterDecisionService(session).save_many(cache_entries)
                     await session.commit()
             except Exception as exc:
                 logger.error(
@@ -343,19 +390,6 @@ def _ordered_pair(
     right: RelationshipAnchorEvent,
 ) -> tuple[RelationshipAnchorEvent, RelationshipAnchorEvent]:
     return (left, right) if left.id <= right.id else (right, left)
-
-
-def _pair_cosine(
-    left: RelationshipAnchorEvent,
-    right: RelationshipAnchorEvent,
-) -> float:
-    if (
-        left.embedding is None
-        or right.embedding is None
-        or left.embedding_model != right.embedding_model
-    ):
-        return 0.0
-    return max(0.0, cosine_similarity(left.embedding, right.embedding))
 
 
 def _soft_match_count(left: frozenset[str], right: frozenset[str]) -> int:
@@ -425,7 +459,6 @@ def _event_side(event: RelationshipAnchorEvent) -> RelationshipEventSide:
 async def _try_auto_merge_same_incident(
     *,
     session: AsyncSession,
-    merge_service: EventMergeService,
     pair: _CandidatePair,
     confidence: float,
     min_confidence: float,
@@ -445,7 +478,8 @@ async def _try_auto_merge_same_incident(
     affected_threads = {
         tid for tid in (survivor.thread_id, loser.thread_id) if tid is not None
     }
-    merged = await merge_service.merge(
+    merged = await merge.merge(
+        session,
         survivor_id=survivor.id,
         loser_id=loser.id,
         reason="rel:same_incident",
@@ -454,7 +488,7 @@ async def _try_auto_merge_same_incident(
     if not merged:
         return False
 
-    await EventScoringService(session).rescore(survivor.id, now=moment)
+    await scoring.rescore(session, survivor.id, now=moment)
     if affected_threads:
         thread_service = ThreadService(session)
         for thread_id in affected_threads:

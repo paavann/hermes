@@ -3,10 +3,11 @@
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from conftest import make_async_session, make_uuid, run
+from sqlalchemy.dialects import postgresql
 
 from hermes_db.enums import EventRelationshipType
 from hermes_db.models.event_relationship import EventRelationship
@@ -20,10 +21,15 @@ from hermes_db.queries.events.relationships import (
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
 
 
+def _exec_result(rows: list[object]) -> MagicMock:
+    result = MagicMock()
+    result.all.return_value = rows
+    return result
+
+
 def _anchor(
     *,
     event_id: uuid.UUID | None = None,
-    embedding: tuple[float, ...] | None = (0.5, 0.5),
     embedding_model: str | None = "test-embed",
 ) -> RelationshipAnchorEvent:
     return RelationshipAnchorEvent(
@@ -33,15 +39,11 @@ def _anchor(
         category="TECHNOLOGY",
         country_code="CN",
         location_name="Beijing, China",
-        latitude=39.9,
-        longitude=116.4,
         event_time=NOW,
         latest_published_at=NOW,
         first_reported_at=NOW,
-        importance_score=70.0,
         member_hash="mhash",
         version=1,
-        embedding=embedding,
         embedding_model=embedding_model,
         entities=frozenset({"tiangong"}),
     )
@@ -51,7 +53,7 @@ def _event_row(
     *,
     event_id: uuid.UUID,
     headline: str = "Headline",
-    entities_list: list[str] | None = None,
+    actors: list[dict[str, object]] | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         id=event_id,
@@ -60,17 +62,13 @@ def _event_row(
         category="SCIENCE",
         country_code="PK",
         location_name="Islamabad, Pakistan",
-        latitude=33.69,
-        longitude=73.06,
         event_time=NOW,
         latest_published_at=NOW,
         first_reported_at=NOW,
-        importance_score=55.0,
         member_hash="mhash",
         version=2,
-        embedding=[0.4, 0.6],
         embedding_model="test-embed",
-        entities_list=entities_list or [],
+        actors=actors,
     )
 
 
@@ -83,32 +81,38 @@ class TestCanonicalPairKey:
 
 
 class TestRecallAndAnchors:
-    def test_recent_anchor_events_hydrates_entities(self):
+    def test_recent_anchor_events_hydrates_entities_without_heavy_columns(self):
         event_id = make_uuid()
-        row = _event_row(event_id=event_id)
-        row.actors = [
-            {
-                "name": "  Israel ",
-                "kind": "STATE",
-                "role": "ACTOR",
-                "location_name": "Israel",
-                "country_code": "IL",
-            }
-        ]
-        session = make_async_session(execute_all=[row])
+        row = _event_row(
+            event_id=event_id,
+            actors=[
+                {
+                    "name": "  Israel ",
+                    "kind": "STATE",
+                    "role": "ACTOR",
+                    "location_name": "Israel",
+                    "country_code": "IL",
+                }
+            ],
+        )
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                _exec_result([row]),
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            event_id=event_id,
+                            entities=[{"name": " Zeeshan   Ali "}, {"name": "SUPARCO"}],
+                        )
+                    ]
+                ),
+            ]
+        )
 
-        member = MagicMock()
-        member.event_id = event_id
-        member.entities = [{"name": " Zeeshan   Ali "}, {"name": "SUPARCO"}]
-
-        with patch(
-            "hermes_db.queries.events.relationships.current_members",
-            new_callable=AsyncMock,
-            return_value=[member],
-        ):
-            anchors = run(
-                relationships.recent_anchor_events(session, since=NOW, limit=10)
-            )
+        anchors = run(
+            relationships.recent_anchor_events(session, since=NOW, limit=10)
+        )
 
         assert len(anchors) == 1
         assert anchors[0].id == event_id
@@ -116,39 +120,110 @@ class TestRecallAndAnchors:
         assert anchors[0].actor_keys == frozenset({"israel"})
         assert anchors[0].actors[0]["country_code"] == "IL"
 
-    def test_neighbor_candidates_skips_when_anchor_has_no_embedding(self):
-        session = make_async_session()
-        anchor = _anchor(embedding=None)
+        anchor_sql = str(
+            session.execute.call_args_list[0]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        select_clause = anchor_sql.split("FROM")[0]
+        assert "embedding " not in select_clause
+        assert "importance_score" not in select_clause
+        assert "ST_X" not in select_clause
 
-        assert run(relationships.neighbor_candidates(session, anchor, since=NOW)) == []
+        entities_sql = str(
+            session.execute.call_args_list[1]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "JOIN LATERAL" in entities_sql
+        assert "article_labels" in entities_sql
+
+    def test_batch_neighbor_candidates_skips_when_no_embedding_model(self):
+        session = make_async_session()
+        anchor = _anchor(embedding_model=None)
+
+        assert run(
+            relationships.batch_neighbor_candidates(session, [], since=NOW)
+        ) == ([], {})
+        assert run(
+            relationships.batch_neighbor_candidates(session, [anchor], since=NOW)
+        ) == ([], {})
         session.execute.assert_not_awaited()
 
-    def test_neighbor_candidates_queries_without_country_veto(self):
-        anchor = _anchor()
-        neighbor_id = make_uuid()
-        row = _event_row(event_id=neighbor_id)
-        session = make_async_session(execute_all=[row])
+    def test_batch_neighbor_candidates_uses_lateral_and_hydrates_only_missing(self):
+        a1 = _anchor()
+        a2 = _anchor()
+        extra_id = make_uuid()
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            anchor_id=a1.id, neighbor_id=a2.id, similarity=0.88
+                        ),
+                        SimpleNamespace(
+                            anchor_id=a1.id, neighbor_id=extra_id, similarity=0.75
+                        ),
+                    ]
+                ),
+                _exec_result([_event_row(event_id=extra_id)]),
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            event_id=extra_id, entities=[{"name": "SpaceX"}]
+                        )
+                    ]
+                ),
+            ]
+        )
 
-        with patch(
-            "hermes_db.queries.events.relationships.current_members",
-            new_callable=AsyncMock,
-            return_value=[],
-        ):
-            neighbors = run(
-                relationships.neighbor_candidates(
-                    session,
-                    anchor,
-                    since=NOW,
-                    min_embedding_sim=0.62,
-                    limit=8,
-                )
+        pairs, extra_by_id = run(
+            relationships.batch_neighbor_candidates(
+                session,
+                [a1, a2],
+                since=NOW,
+                min_embedding_sim=0.62,
+                limit_per_event=8,
             )
+        )
 
-        assert len(neighbors) == 1
-        assert neighbors[0].id == neighbor_id
-        stmt = session.execute.call_args.args[0]
-        sql = str(stmt.compile())
-        assert "country_code" not in sql.split("WHERE")[1]
+        assert pairs == [(a1.id, a2.id, 0.88), (a1.id, extra_id, 0.75)]
+        assert set(extra_by_id) == {extra_id}
+        assert extra_by_id[extra_id].entities == frozenset({"spacex"})
+
+        lateral_sql = str(
+            session.execute.call_args_list[0]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "JOIN LATERAL" in lateral_sql
+        assert "country_code" not in lateral_sql
+        select_clause = lateral_sql.split("FROM")[0]
+        assert "ai_headline" not in select_clause
+
+    def test_pair_cosine_similarities_computes_in_sql(self):
+        empty_session = make_async_session()
+        assert (
+            run(relationships.pair_cosine_similarities(empty_session, [])) == {}
+        )
+        empty_session.execute.assert_not_awaited()
+
+        k1 = (make_uuid(), make_uuid())
+        k2 = (make_uuid(), make_uuid())
+        session = make_async_session(
+            execute_all=[
+                SimpleNamespace(left_id=k1[0], right_id=k1[1], similarity=0.74),
+                SimpleNamespace(left_id=k2[0], right_id=k2[1], similarity=None),
+            ]
+        )
+        sims = run(relationships.pair_cosine_similarities(session, [k1, k2, k1]))
+        assert sims == {k1: 0.74}
+        sql = str(
+            session.execute.call_args.args[0].compile(dialect=postgresql.dialect())
+        )
+        assert "VALUES" in sql
+        assert "cosine_distance" in sql or "<=>" in sql
 
 
 class TestUpsertAndRead:
