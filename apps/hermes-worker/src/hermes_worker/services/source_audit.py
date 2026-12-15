@@ -14,7 +14,7 @@ from typing import Final, Literal
 from urllib.parse import urljoin
 import feedparser
 import httpx
-from hermes_db.services.source import SourceConfigEntry
+from hermes_db.queries.sources import SourceConfigEntry
 
 
 logger = logging.getLogger(__name__)

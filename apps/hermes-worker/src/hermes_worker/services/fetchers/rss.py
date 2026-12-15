@@ -5,7 +5,7 @@ from urllib.parse import urljoin
 import feedparser
 import httpx
 from hermes_ai.utils.sanitization import strip_html_text
-from hermes_db.services.source import DueSource
+from hermes_db.queries.sources import DueSource
 from hermes_worker.services.fetchers.base import BaseFetcher, ParsedArticle
 
 

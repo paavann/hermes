@@ -532,7 +532,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 
 **Resolution**:
 1. Run `npx nx run hermes-worker:audit-sources` to identify which feeds are failing.
-2. If the primary feed is unavailable, check whether `fallback_feed_url` is configured in `sources.json`. If not, add one and re-seed via `SourceService.seed_sources`.
+2. If the primary feed is unavailable, check whether `fallback_feed_url` is configured in `sources.json`. If not, add one and re-seed via `sync_sources_from_config()`.
 3. Paywalled sources that block body fetching automatically fall back to `SUMMARY_ONLY`; no intervention needed.
 
 ### 9.3 LLM Budget Exhaustion

@@ -13,7 +13,7 @@ from hermes_ai import (
     GeocodingResult,
 )
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
-from hermes_db.models.event import Event
+from hermes_db.models.events.event import Event
 from hermes_db.queries.events.assignment import member_hash
 from hermes_db.queries.events.membership import MemberRecord, current_members
 from sqlalchemy import func, select

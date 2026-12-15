@@ -13,7 +13,7 @@ from hermes_db.enums import (
     RejectStage,
     SourceFetchPolicy,
 )
-from hermes_db.models.article_label import ArticleLabel
+from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.queries.articles import AnalysisArticle
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.services.fetch import FetchResult

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 from hermes_db.enums import IngestStatus
-from hermes_db.models.article import Article
+from hermes_db.models.articles.article import Article
 from hermes_db.queries.articles import queue
 from sqlalchemy import delete, select
 from sqlalchemy.dialects import postgresql

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from hermes_db.enums import CredibilityTier, SourceType
-from hermes_db.services.source import DueSource
+from hermes_db.queries.sources import DueSource
 from hermes_worker.services.fetchers.base import (
     ParsedArticle,
     _truncate_to_words,

@@ -4,13 +4,10 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from hermes_ai.utils.sanitization import strip_html_text
 from hermes_db.enums import SourceType
+from hermes_db.queries import sources as source_queries
 from hermes_db.queries.articles import ArticleLedgerRow
 from hermes_db.queries.articles import article as article_queries
-from hermes_db.services import (
-    DueSource,
-    SourceService,
-    sync_sources_from_config,
-)
+from hermes_db.queries.sources import DueSource
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext
@@ -77,12 +74,6 @@ def normalize_published_at(
     max_age: timedelta,
     future_skew: timedelta,
 ) -> tuple[datetime | None, bool]:
-    """Apply the freshness window.
-
-    Returns the value to store and whether the entry is too old to keep.
-    Future timestamps within the skew window are clamped to ``now`` so a
-    publisher clock error cannot pin an article above newer events.
-    """
     if published_at is None:
         return None, False
 
@@ -160,14 +151,14 @@ class IngestStage:
         stats = StageStats()
 
         async with ctx.session_factory() as session:
-            sync_stats = await sync_sources_from_config(session)
+            sync_stats = await source_queries.sync_sources_from_config(session)
             await session.commit()
         stats.add("sources_inserted", sync_stats["inserted"])
         stats.add("sources_updated", sync_stats["updated"])
         stats.add("sources_disabled", sync_stats["disabled"])
 
         async with ctx.session_factory() as session:
-            sources = await SourceService(session).get_due_sources(force=self._force)
+            sources = await source_queries.get_due_sources(session, force=self._force)
         stats.add("sources_due", len(sources))
         if not sources:
             return stats
@@ -279,8 +270,8 @@ class IngestStage:
     ) -> None:
         try:
             async with ctx.session_factory() as session:
-                await SourceService(session).record_fetch_result(
-                    source.id, error=error
+                await source_queries.record_fetch_result(
+                    session, source.id, error=error
                 )
                 await session.commit()
         except Exception as exc:

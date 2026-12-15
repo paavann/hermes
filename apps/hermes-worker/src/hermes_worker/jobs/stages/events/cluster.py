@@ -20,7 +20,7 @@ from hermes_db.enums import (
     ImpactLevel,
     IngestStatus,
 )
-from hermes_db.models.event import Event
+from hermes_db.models.events.event import Event
 from hermes_db.queries.events import assignment, membership
 from hermes_db.queries.events.assignment import AssignableArticle, EventCandidate
 from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService

@@ -4,7 +4,7 @@ from datetime import datetime
 from urllib.parse import urlparse
 import httpx
 from hermes_ai.utils.rate_limiter import TbRateLimiter
-from hermes_db.services.source import DueSource
+from hermes_db.queries.sources import DueSource
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.core.config import Settings, get_settings
 from hermes_worker.services.fetchers.base import BaseFetcher, ParsedArticle

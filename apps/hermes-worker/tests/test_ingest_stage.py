@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from hermes_db.enums import CredibilityTier, SourceType
-from hermes_db.services import DueSource
+from hermes_db.queries.sources import DueSource
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.ingest import (
@@ -98,9 +98,12 @@ async def _run_stage(
     sync_stats: dict[str, int] | None = None,
     fetch_result: AsyncMock | None = None,
 ) -> tuple[dict[str, int], MagicMock, MagicMock]:
-    service = MagicMock()
-    service.get_due_sources = AsyncMock(return_value=due)
-    service.record_fetch_result = fetch_result or AsyncMock()
+    source_mod = MagicMock()
+    source_mod.sync_sources_from_config = AsyncMock(
+        return_value=sync_stats or {"inserted": 0, "updated": 0, "disabled": 0},
+    )
+    source_mod.get_due_sources = AsyncMock(return_value=due)
+    source_mod.record_fetch_result = fetch_result or AsyncMock()
 
     article_mod = MagicMock()
     article_mod.insert_ledger_rows = AsyncMock(
@@ -110,14 +113,9 @@ async def _run_stage(
 
     with (
         patch(
-            "hermes_worker.jobs.stages.ingestion.ingest.sync_sources_from_config",
-            new_callable=AsyncMock,
-            return_value=sync_stats or {"inserted": 0, "updated": 0, "disabled": 0},
+            "hermes_worker.jobs.stages.ingestion.ingest.source_queries",
+            source_mod,
         ),
-        patch(
-            "hermes_worker.jobs.stages.ingestion.ingest.SourceService",
-            return_value=service,
-        ) as service_cls,
         patch(
             "hermes_worker.jobs.stages.ingestion.ingest.article_queries",
             article_mod,
@@ -125,7 +123,7 @@ async def _run_stage(
     ):
         stats = await stage.run(ctx)
 
-    return stats.counters, service_cls, article_mod
+    return stats.counters, source_mod, article_mod
 
 
 def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
@@ -162,7 +160,7 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         assert rows[0]["canonical_url"] == "https://example.com/world/flooding"
         assert rows[0]["canonical_url_hash"] is not None
         assert rows[0]["language"] == "en"
-        fetch_result.assert_awaited_once_with(source.id, error=None)
+        fetch_result.assert_awaited_once_with(sessions[-1], source.id, error=None)
         sessions[0].commit.assert_awaited_once()
 
     asyncio.run(_test())

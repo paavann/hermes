@@ -7,7 +7,7 @@ import httpx
 import pytest
 from hermes_ai.utils.rate_limiter import TbRateLimiter
 from hermes_db.enums import CredibilityTier, SourceType
-from hermes_db.services.source import DueSource
+from hermes_db.queries.sources import DueSource
 from hermes_worker.services.fetchers.gdelt import (
     GDELTFetcher,
     _extract_domain,

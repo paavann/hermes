@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 import httpx
 import trafilatura
-from hermes_db.services.source import DueSource
+from hermes_db.queries.sources import DueSource
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.core.config import Settings, get_settings
 from hermes_worker.services.fetchers.base import BaseFetcher, ParsedArticle

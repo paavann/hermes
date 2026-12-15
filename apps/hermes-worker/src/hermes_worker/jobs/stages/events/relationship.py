@@ -18,7 +18,7 @@ from hermes_db.enums import (
     EventStatus,
     SelectionTier,
 )
-from hermes_db.models.event import Event
+from hermes_db.models.events.event import Event
 from hermes_db.queries.events import merge, relationships, scoring
 from hermes_db.queries.events.relationships import (
     RelationshipAnchorEvent,

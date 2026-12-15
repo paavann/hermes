@@ -1,26 +1,27 @@
-from __future__ import annotations
 import logging
-from collections.abc import Sequence
 from datetime import datetime
+
+from collections.abc import Sequence
+
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import create_job_context
 from hermes_worker.jobs.locks import LockName
-from hermes_worker.jobs.stages import (
-    AnalyzeStage,
-    ClusterStage,
-    ConsolidateStage,
-    DescribeStage,
+from hermes_worker.jobs.stages.events.cluster import ClusterStage
+from hermes_worker.jobs.stages.events.consolidate import ConsolidateStage
+from hermes_worker.jobs.stages.events.describe import DescribeStage
+from hermes_worker.jobs.stages.events.reconcile import ReconcileStage
+from hermes_worker.jobs.stages.events.relationship import RelationshipStage
+from hermes_worker.jobs.stages.events.score import ScoreStage
+from hermes_worker.jobs.stages.events.thread import ThreadStage
+from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
+from hermes_worker.jobs.stages.ingestion.ingest import IngestStage
+from hermes_worker.jobs.stages.ops.healthcheck import HealthcheckStage
+from hermes_worker.jobs.stages.ops.maintenance import (
     EventLifecycleStage,
-    HealthcheckStage,
-    IngestStage,
     MaintenanceStage,
-    ReconcileStage,
-    RelationshipStage,
     RequeueArticlesStage,
     RequeueStaleClaimsStage,
-    ScoreStage,
     ThreadLifecycleStage,
-    ThreadStage,
 )
 from hermes_worker.jobs.stages.runner import StageResult, run_stages
 from hermes_worker.jobs.stages.types import Stage
@@ -35,7 +36,6 @@ def _summarize(results: Sequence[StageResult]) -> str:
     return ", ".join(
         f"{result.stage.value}={result.outcome.value}" for result in results
     )
-
 
 async def run_ingest_articles(settings: Settings, force: bool) -> None:
     async with create_job_context(settings, with_ai=True) as ctx:

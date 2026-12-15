@@ -1,7 +1,8 @@
 import argparse
 import enum
 import logging
-from hermes_db.services import load_sources_config, reset_local_schema
+from hermes_db.queries.sources import load_sources_config
+from hermes_db.services import reset_local_schema
 from hermes_db.session import AsyncSessionLocal
 from hermes_worker.core.config import Settings, get_settings
 from hermes_worker.jobs.commands import (

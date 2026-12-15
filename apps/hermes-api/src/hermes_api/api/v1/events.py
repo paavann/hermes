@@ -1,7 +1,7 @@
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from hermes_db.enums import EventScope, EventStatus
-from hermes_db.models.event import Event
+from hermes_db.models.events.event import Event
 from hermes_db.queries.events import read, relationships
 from hermes_db.queries.events.relationships import EventRelationshipView
 from hermes_db.session import get_db

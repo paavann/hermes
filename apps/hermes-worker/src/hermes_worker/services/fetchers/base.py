@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Protocol
-from hermes_db.services.source import DueSource
+from hermes_db.queries.sources import DueSource
 from pydantic import BaseModel, computed_field
 
 
