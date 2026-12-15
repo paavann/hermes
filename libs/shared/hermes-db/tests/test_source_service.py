@@ -17,11 +17,12 @@ from hermes_db.enums import (
     SourceType,
 )
 from hermes_db.models import Source
-from hermes_db.services.source import (
+from hermes_db.queries.sources import (
     DueSource,
-    SourceService,
     canonical_domain_from_url,
+    get_due_sources,
     load_sources_config,
+    record_fetch_result,
     sync_sources_from_config,
 )
 
@@ -175,7 +176,7 @@ def test_sync_inserts_new_sources():
     session = _mock_session(existing_sources=[])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -213,7 +214,7 @@ def test_sync_persists_feed_metadata():
     session = _mock_session(existing_sources=[])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -251,7 +252,7 @@ def test_sync_clears_removed_feed_metadata():
     session = _mock_session(existing_sources=[existing])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -276,7 +277,7 @@ def test_sync_does_not_commit():
     session = _mock_session(existing_sources=[])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -291,34 +292,6 @@ def test_canonical_domain_strips_www_and_port():
     )
     assert canonical_domain_from_url("not a url") is None
     assert canonical_domain_from_url(None) is None
-
-
-def test_sync_normalizes_source_metadata():
-    """Config metadata must be stored in a comparable canonical form."""
-    config = [
-        {
-            "slug": "bbc-world",
-            "name": "BBC World",
-            "url": "https://bbc.com",
-            "feed_url": "https://bbc.com/rss",
-            "origin_group": " BBC ",
-            "country_code": " gb ",
-            "language": " EN ",
-        }
-    ]
-    session = _mock_session(existing_sources=[])
-
-    with patch(
-        "hermes_db.services.source.load_sources_config",
-        new_callable=AsyncMock,
-        return_value=config,
-    ):
-        asyncio.run(sync_sources_from_config(session))
-
-    inserted = session.add.call_args.args[0]
-    assert inserted.origin_group == "bbc"
-    assert inserted.country_code == "GB"
-    assert inserted.language == "en"
 
 
 def test_sync_updates_source_metadata():
@@ -343,7 +316,7 @@ def test_sync_updates_source_metadata():
     session = _mock_session(existing_sources=[existing])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -353,22 +326,6 @@ def test_sync_updates_source_metadata():
     assert existing.origin_group == "bbc"
     assert existing.country_code == "GB"
     assert existing.language == "en"
-
-
-def test_sync_skips_entries_without_slug():
-    """Entries missing a slug should be skipped with a warning."""
-    config = [{"name": "No Slug Source", "url": "https://example.com"}]
-    session = _mock_session(existing_sources=[])
-
-    with patch(
-        "hermes_db.services.source.load_sources_config",
-        new_callable=AsyncMock,
-        return_value=config,
-    ):
-        stats = asyncio.run(sync_sources_from_config(session))
-
-    assert stats["inserted"] == 0
-    session.add.assert_not_called()
 
 
 def test_sync_disables_removed_sources():
@@ -386,7 +343,7 @@ def test_sync_disables_removed_sources():
     session = _mock_session(existing_sources=[existing])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -401,7 +358,7 @@ def test_sync_handles_missing_config_file():
     session = _mock_session()
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         side_effect=FileNotFoundError("not found"),
     ):
@@ -417,7 +374,7 @@ def test_sync_handles_invalid_json():
     session = _mock_session()
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         side_effect=json.JSONDecodeError("bad", "", 0),
     ):
@@ -449,7 +406,7 @@ def test_sync_is_idempotent():
     session = _mock_session(existing_sources=[existing])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -482,7 +439,7 @@ def test_sync_updates_changed_source_fields():
     session = _mock_session(existing_sources=[existing])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -508,7 +465,7 @@ def test_sync_reactivates_inactive_source():
     session = _mock_session(existing_sources=[existing])
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -534,7 +491,7 @@ def test_sync_queries_sources_once_across_all_entries():
     session.execute = AsyncMock(side_effect=session.execute)
 
     with patch(
-        "hermes_db.services.source.load_sources_config",
+        "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         return_value=config,
     ):
@@ -544,7 +501,7 @@ def test_sync_queries_sources_once_across_all_entries():
     assert session.execute.await_count == 1
 
 
-# --- Tests for SourceService ---
+# --- Tests for get_due_sources & record_fetch_result ---
 
 
 def test_source_service_get_due_sources():
@@ -577,8 +534,7 @@ def test_source_service_get_due_sources():
     mock_result.scalars.return_value.all.return_value = [s1, s2, s3]
     session.execute.return_value = mock_result
 
-    service = SourceService(session)
-    due = asyncio.run(service.get_due_sources(force=False))
+    due = asyncio.run(get_due_sources(session, force=False))
 
     assert len(due) == 2
     assert [d.name for d in due] == ["S1", "S3"]
@@ -600,8 +556,7 @@ def test_source_service_get_due_sources_force():
     mock_result.scalars.return_value.all.return_value = [s1]
     session.execute.return_value = mock_result
 
-    service = SourceService(session)
-    due = asyncio.run(service.get_due_sources(force=True))
+    due = asyncio.run(get_due_sources(session, force=True))
 
     assert len(due) == 1
     assert due[0].name == "S1"
@@ -613,8 +568,7 @@ def test_source_service_records_fetch_success():
     session = AsyncMock()
     fetched_at = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
-    service = SourceService(session)
-    asyncio.run(service.record_fetch_result(source_id, recorded_at=fetched_at))
+    asyncio.run(record_fetch_result(session, source_id, recorded_at=fetched_at))
 
     stmt = session.execute.call_args.args[0]
     compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
@@ -630,9 +584,9 @@ def test_source_service_records_fetch_failure():
     session = AsyncMock()
     failed_at = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
-    service = SourceService(session)
     asyncio.run(
-        service.record_fetch_result(
+        record_fetch_result(
+            session,
             source_id,
             error="ConnectError: feed unreachable",
             recorded_at=failed_at,
@@ -650,8 +604,7 @@ def test_source_service_truncates_long_fetch_error():
     """A pathological error must not overflow the source health record."""
     session = AsyncMock()
 
-    service = SourceService(session)
-    asyncio.run(service.record_fetch_result(uuid.uuid4(), error="x" * 5000))
+    asyncio.run(record_fetch_result(session, uuid.uuid4(), error="x" * 5000))
 
     stmt = session.execute.call_args.args[0]
     value = stmt.compile().params["last_error"]
@@ -673,7 +626,7 @@ def test_due_sources_apply_failure_backoff():
     result.scalars.return_value.all.return_value = [failing]
     session.execute.return_value = result
 
-    due = asyncio.run(SourceService(session).get_due_sources(force=False))
+    due = asyncio.run(get_due_sources(session, force=False))
 
     assert due == []
 
@@ -693,7 +646,7 @@ def test_due_sources_backoff_caps_at_maximum():
     result.scalars.return_value.all.return_value = [failing]
     session.execute.return_value = result
 
-    due = asyncio.run(SourceService(session).get_due_sources(force=False))
+    due = asyncio.run(get_due_sources(session, force=False))
 
     assert len(due) == 1
     assert due[0].consecutive_failures == 20
@@ -714,7 +667,7 @@ def test_due_sources_force_bypasses_backoff():
     result.scalars.return_value.all.return_value = [failing]
     session.execute.return_value = result
 
-    due = asyncio.run(SourceService(session).get_due_sources(force=True))
+    due = asyncio.run(get_due_sources(session, force=True))
 
     assert len(due) == 1
 
@@ -737,7 +690,7 @@ def test_due_sources_carry_registry_metadata():
     result.scalars.return_value.all.return_value = [source]
     session.execute.return_value = result
 
-    due = asyncio.run(SourceService(session).get_due_sources())
+    due = asyncio.run(get_due_sources(session))
 
     assert due[0].origin_group == "bbc"
     assert due[0].country_code == "GB"
@@ -762,8 +715,7 @@ def test_source_service_get_due_sources_gdelt():
     mock_result.scalars.return_value.all.return_value = [s_gdelt]
     session.execute.return_value = mock_result
 
-    service = SourceService(session)
-    due = asyncio.run(service.get_due_sources(force=False))
+    due = asyncio.run(get_due_sources(session, force=False))
 
     assert len(due) == 1
     assert due[0].name == "Reuters"

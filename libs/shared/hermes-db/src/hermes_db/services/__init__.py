@@ -24,13 +24,6 @@ from hermes_db.services.search import (
     SearchTimelineEdge,
     SearchTimelineNode,
 )
-from hermes_db.services.source import (
-    DueSource,
-    SourceService,
-    canonical_domain_from_url,
-    load_sources_config,
-    sync_sources_from_config,
-)
 from hermes_db.services.thread import (
     ThreadCandidate,
     ThreadEventSnapshot,
@@ -47,7 +40,6 @@ __all__ = [
     "ConsistencyReport",
     "Coverage",
     "CoverageLevel",
-    "DueSource",
     "GeocodeCacheEntry",
     "GeocodeCacheService",
     "MaintenanceService",
@@ -63,14 +55,10 @@ __all__ = [
     "SearchTimeline",
     "SearchTimelineEdge",
     "SearchTimelineNode",
-    "SourceService",
     "ThreadCandidate",
     "ThreadEventSnapshot",
     "ThreadEventView",
     "ThreadMatch",
     "ThreadService",
-    "canonical_domain_from_url",
-    "load_sources_config",
     "reset_local_schema",
-    "sync_sources_from_config",
 ]

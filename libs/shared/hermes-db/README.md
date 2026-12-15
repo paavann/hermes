@@ -48,7 +48,7 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | `GeocodeCacheService` (`geocode.py`) | First-write-wins geocode cache with negative-cache semantics (commits directly on upsert). |
 | `MaintenanceService` (`maintenance.py`) | Count reconciliation, consistency drift reporting, stale-claim requeuing helpers, and retention purges. |
 | `SearchService` (`search.py`) | Hybrid lexical + semantic retrieval with RRF, scope filters, coverage classification, and context hydration for chat. |
-| `SourceService` (`source.py`) | Due-source selection, fetch health tracking, and `sources.json` catalog sync. |
+| `sources.py` (`queries/sources.py`) | Due-source selection, fetch health tracking, and `sources.json` catalog sync. |
 | `ThreadService` (`thread.py`) | Story thread CRUD, candidate scoring (`0.70` cosine + `0.30` entity Jaccard), importance recomputation, and `ACTIVE`/`DORMANT`/`ENDED` lifecycle. |
 | `EventTlService` (`tl.py`) | Timeline creation, status transitions, generated-graph persistence, and deletion (commits directly per state transition). |
 | `verification.py` (`compute_verification`) | Independent origin-group derivation and `VerificationStatus` classification. |
@@ -65,7 +65,7 @@ await init_db("postgresql+asyncpg://user:pass@host/hermes")
 await close_db()
 ```
 
-`init_db()` creates an `AsyncEngine` with `pool_pre_ping=True` and `statement_cache_size=0` (required for PgBouncer transaction pooling), binds `AsyncSessionLocal`, and verifies connectivity with `SELECT 1` (`SourceService.seed_sources` syncs `sources.json` during worker ingest). `get_db()` yields an `AsyncSession` and rolls back on exceptions.
+`init_db()` creates an `AsyncEngine` with `pool_pre_ping=True` and `statement_cache_size=0` (required for PgBouncer transaction pooling), binds `AsyncSessionLocal`, and verifies connectivity with `SELECT 1` (`sync_sources_from_config()` syncs `sources.json` during worker ingest). `get_db()` yields an `AsyncSession` and rolls back on exceptions.
 
 ## Migrations
 
