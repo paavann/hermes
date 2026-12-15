@@ -9,7 +9,6 @@ from hermes_db.queries.articles import ArticleLedgerRow
 from hermes_db.queries.articles import article as article_queries
 from hermes_db.queries.sources import DueSource
 from hermes_db.utils.datetime import ensure_utc
-from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.fetchers import (
@@ -27,25 +26,14 @@ logger = logging.getLogger(__name__)
 MAX_SUMMARY_CHARS: int = 4000
 
 
-def build_fetchers(settings: Settings) -> dict[SourceType, BaseFetcher]:
-    return {
-        SourceType.RSS: RSSFetcher(user_agent=settings.article_fetch_user_agent),
-        SourceType.GDELT: GDELTFetcher(settings=settings),
-        SourceType.SCRAPE: SitemapFetcher(settings=settings),
-    }
-
-
 def _is_redundant_summary(title: str, summary: str) -> bool:
     norm_title = " ".join(title.lower().split())
     norm_summary = " ".join(summary.lower().split())
-    if not norm_summary:
-        return True
-    if norm_summary == norm_title:
+    if not norm_summary or norm_summary == norm_title:
         return True
     if norm_summary.startswith(norm_title):
         remainder = norm_summary.removeprefix(norm_title).lstrip(" -–—|·•")
-        if len(remainder) <= 45 and len(remainder.split()) <= 5:
-            return True
+        return len(remainder) <= 45 and len(remainder.split()) <= 5
     return False
 
 
@@ -153,20 +141,24 @@ class IngestStage:
         async with ctx.session_factory() as session:
             sync_stats = await source_queries.sync_sources_from_config(session)
             await session.commit()
+            sources = await source_queries.get_due_sources(session, force=self._force)
         stats.add("sources_inserted", sync_stats["inserted"])
         stats.add("sources_updated", sync_stats["updated"])
         stats.add("sources_disabled", sync_stats["disabled"])
-
-        async with ctx.session_factory() as session:
-            sources = await source_queries.get_due_sources(session, force=self._force)
         stats.add("sources_due", len(sources))
         if not sources:
             return stats
 
-        fetchers = (
+        fetchers: dict[SourceType, BaseFetcher] = (
             dict(self._fetchers)
             if self._fetchers is not None
-            else build_fetchers(ctx.settings)
+            else {
+                SourceType.RSS: RSSFetcher(
+                    user_agent=ctx.settings.article_fetch_user_agent
+                ),
+                SourceType.GDELT: GDELTFetcher(settings=ctx.settings),
+                SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
+            }
         )
         semaphore = asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY)
         now = datetime.now(UTC)
@@ -201,44 +193,38 @@ class IngestStage:
         max_age: timedelta,
         future_skew: timedelta,
     ) -> dict[str, int]:
-        counters = {
-            "fetched": 0,
-            "entries": 0,
-            "inserted": 0,
-            "duplicates": 0,
-            "stale": 0,
-            "invalid": 0,
-            "errors": 0,
-        }
-
-        fetcher = fetchers.get(source.source_type)
-        if fetcher is None:
-            message = f"no fetcher for source type {source.source_type.value}"
-            logger.warning("skipping source '%s': %s.", source.name, message)
-            counters["errors"] += 1
-            await self._record_health(ctx, source, error=message)
-            return counters
+        counters: dict[str, int] = dict.fromkeys(
+            (
+                "fetched",
+                "entries",
+                "inserted",
+                "duplicates",
+                "stale",
+                "invalid",
+                "errors",
+            ),
+            0,
+        )
 
         try:
+            fetcher = fetchers.get(source.source_type)
+            if fetcher is None:
+                raise LookupError(
+                    f"no fetcher for source type {source.source_type.value}"
+                )
             articles = await fetcher.fetch_articles(source)
         except Exception as exc:
-            message = f"{type(exc).__name__}: {exc}"
-            logger.warning("failed to fetch source '%s': %s.", source.name, message)
-            counters["errors"] += 1
-            await self._record_health(ctx, source, error=message)
-            return counters
+            return await self._fail_source(ctx, source, counters, exc)
 
         counters["fetched"] = 1
         counters["entries"] = len(articles)
-        rows, stale, invalid = prepare_rows(
+        rows, counters["stale"], counters["invalid"] = prepare_rows(
             source,
             articles,
             now=now,
             max_age=max_age,
             future_skew=future_skew,
         )
-        counters["stale"] = stale
-        counters["invalid"] = invalid
 
         inserted = 0
         if rows:
@@ -247,19 +233,24 @@ class IngestStage:
                     inserted = await article_queries.insert_ledger_rows(session, rows)
                     await session.commit()
             except Exception as exc:
-                message = f"{type(exc).__name__}: {exc}"
-                logger.warning(
-                    "failed to store articles for source '%s': %s.",
-                    source.name,
-                    message,
-                )
-                counters["errors"] += 1
-                await self._record_health(ctx, source, error=message)
-                return counters
+                return await self._fail_source(ctx, source, counters, exc)
 
         counters["inserted"] = inserted
         counters["duplicates"] = len(rows) - inserted
         await self._record_health(ctx, source, error=None)
+        return counters
+
+    async def _fail_source(
+        self,
+        ctx: JobContext,
+        source: DueSource,
+        counters: dict[str, int],
+        exc: Exception,
+    ) -> dict[str, int]:
+        message = f"{type(exc).__name__}: {exc}"
+        logger.warning("source '%s' failed: %s.", source.name, message)
+        counters["errors"] += 1
+        await self._record_health(ctx, source, error=message)
         return counters
 
     async def _record_health(
