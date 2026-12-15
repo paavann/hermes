@@ -93,7 +93,7 @@ class SitemapFetcher(BaseFetcher):
                 sitemap_url,
                 timeout=30.0,
                 follow_redirects=True,
-                headers={"User-Agent": self._settings.NOMINATIM_USER_AGENT},
+                headers={"User-Agent": self._settings.article_fetch_user_agent},
             )
             res.raise_for_status()
             xml_text = res.text
@@ -103,7 +103,7 @@ class SitemapFetcher(BaseFetcher):
                     sitemap_url,
                     timeout=30.0,
                     follow_redirects=True,
-                    headers={"User-Agent": self._settings.NOMINATIM_USER_AGENT},
+                    headers={"User-Agent": self._settings.article_fetch_user_agent},
                 )
                 res.raise_for_status()
                 xml_text = res.text
@@ -124,7 +124,7 @@ class SitemapFetcher(BaseFetcher):
                         url,
                         timeout=15.0,
                         follow_redirects=True,
-                        headers={"User-Agent": self._settings.NOMINATIM_USER_AGENT},
+                        headers={"User-Agent": self._settings.article_fetch_user_agent},
                     )
                 else:
                     async with httpx.AsyncClient() as client:
@@ -132,7 +132,7 @@ class SitemapFetcher(BaseFetcher):
                             url,
                             timeout=15.0,
                             follow_redirects=True,
-                            headers={"User-Agent": self._settings.NOMINATIM_USER_AGENT},
+                            headers={"User-Agent": self._settings.article_fetch_user_agent},
                         )
 
                 if html_res.status_code in (403, 429):

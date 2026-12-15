@@ -269,7 +269,7 @@ class AnalyzeStage:
             nullcontext(self._fetcher)
             if self._fetcher is not None
             else BodyFetcher(
-                user_agent=settings.ARTICLE_FETCH_USER_AGENT,
+                user_agent=settings.article_fetch_user_agent,
                 connect_timeout=settings.ARTICLE_FETCH_CONNECT_TIMEOUT_SECONDS,
                 read_timeout=settings.ARTICLE_FETCH_READ_TIMEOUT_SECONDS,
                 max_bytes=settings.ARTICLE_FETCH_MAX_BYTES,

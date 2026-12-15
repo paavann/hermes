@@ -1,16 +1,12 @@
 import os
-from functools import lru_cache
 from pathlib import Path
+from functools import lru_cache
+
 from typing import Literal, Self
-from pydantic import AliasChoices, Field, HttpUrl, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, HttpUrl, SecretStr, model_validator
+
 from sqlalchemy import URL
-
-
-# anchor paths relative to this file rather than the current working directory.
-# adjust `.parents[2]` depending on how deep this file sits inside your repo.
-SERVICE_DIR = Path(__file__).resolve().parents[3]
-REPO_ROOT = SERVICE_DIR.parents[1]
 
 
 class Settings(BaseSettings):
@@ -23,43 +19,47 @@ class Settings(BaseSettings):
     # worker metadata.
     APP: str = "hermes-worker"
     ENV: Literal["development", "staging", "production"] = "development"
-    VERSION: str = "1.0.0"
+    VERSION: str
 
     # db credentials.
-    DB_HOST: str = "localhost"
+    DB_HOST: str
     DB_PORT: int = Field(default=5432, gt=0, le=65535)
-    DB_USER: str = "postgres"
+    DB_USER: str
     DB_PASSWORD: SecretStr
-    DB_NAME: str = "hermes"
+    DB_NAME: str
     DB_SSL_MODE: Literal["disable", "allow", "prefer", "require"] | None = None
 
     # primary and fallback llm credentials.
-    LLM_API: SecretStr = SecretStr("")
-    LLM_API_1: SecretStr | None = None
     LLM_MODEL: str = ""
+    LLM_API: SecretStr = SecretStr("")
     LLM_MODEL_1: str | None = None
+    LLM_API_1: SecretStr | None = None
     LLM_MODEL_KWARGS: dict[str, object] = Field(default_factory=dict)
     LLM_REQUEST_TIMEOUT_SECONDS: float = Field(default=120.0, gt=0)
 
     # primary and fallback embedding credentials.
-    EMBED_API: SecretStr = SecretStr("")
-    EMBED_API_1: SecretStr | None = None
     EMBED_MODEL: str = ""
+    EMBED_API: SecretStr = SecretStr("")
     EMBED_MODEL_1: str | None = None
+    EMBED_API_1: SecretStr | None = None
 
     # optional per-task overrides; each falls back to the primary llm route.
     LABEL_MODEL: str | None = None
     LABEL_API: SecretStr | None = None
     LABEL_MODEL_KWARGS: dict[str, object] | None = None
+
     ADJUDICATE_MODEL: str | None = None
     ADJUDICATE_API: SecretStr | None = None
     ADJUDICATE_MODEL_KWARGS: dict[str, object] | None = None
+
     DESCRIBE_MODEL: str | None = None
     DESCRIBE_API: SecretStr | None = None
     DESCRIBE_MODEL_KWARGS: dict[str, object] | None = None
+
     THREAD_MODEL: str | None = None
     THREAD_API: SecretStr | None = None
     THREAD_MODEL_KWARGS: dict[str, object] | None = None
+
     RELATIONSHIP_MODEL: str | None = None
     RELATIONSHIP_API: SecretStr | None = None
     RELATIONSHIP_MODEL_KWARGS: dict[str, object] | None = None
@@ -68,14 +68,9 @@ class Settings(BaseSettings):
     RPM_LIMIT: int = Field(default=26, gt=0)
     EMBED_RPM_LIMIT: int = Field(default=90, gt=0)
 
-    # nominatim geocoding user agent.
-    NOMINATIM_USER_AGENT: str = (
-        "HermesGeospatialNews/1.0 (https://github.com/paavann/hermes)"
-    )
-
     # langfuse tracing.
-    LANGFUSE_PUBLIC_KEY: str = ""
-    LANGFUSE_SECRET_KEY: SecretStr = SecretStr("")
+    LANGFUSE_PUBLIC_KEY: str
+    LANGFUSE_SECRET_KEY: SecretStr
     LANGFUSE_HOST: HttpUrl = Field(
         default=HttpUrl("https://cloud.langfuse.com"),
         validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL"),
@@ -144,10 +139,6 @@ class Settings(BaseSettings):
     ARTICLE_ANALYZE_BATCH_SIZE: int = Field(default=50, gt=0)
     ARTICLE_LABEL_BATCH_SIZE: int = Field(default=5, gt=0, le=20)
     ARTICLE_BODY_MIN_CHARS: int = Field(default=300, ge=0)
-    ARTICLE_FETCH_USER_AGENT: str = (
-        "Mozilla/5.0 (compatible; HermesNewsBot/1.0; "
-        "+https://github.com/paavann/hermes)"
-    )
     ARTICLE_FETCH_CONNECT_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0)
     ARTICLE_FETCH_READ_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
     ARTICLE_FETCH_MAX_BYTES: int = Field(default=2_000_000, gt=0)
@@ -155,6 +146,18 @@ class Settings(BaseSettings):
     ARTICLE_FETCH_PER_HOST_CONCURRENCY: int = Field(default=2, gt=0)
     ARTICLE_FAMILY_WINDOW_DAYS: int = Field(default=7, gt=0)
     ARTICLE_FAMILY_MAX_CANDIDATES: int = Field(default=300, gt=0)
+    # article analysis user-agent.
+    @property
+    def article_fetch_user_agent(self) -> str:
+        return (
+            f"Mozilla/5.0 (compatible; HermesNewsBot/{self.VERSION}; "
+            "+https://github.com/paavann/hermes)"
+        )
+
+    # nominatim geocoding user agent.
+    @property
+    def nominatim_user_agent(self) -> str:
+        return f"hermes/{self.VERSION} (https://github.com/paavann/hermes)"
 
     @model_validator(mode="after")
     def validate_semantics(self) -> Self:
@@ -196,6 +199,11 @@ class Settings(BaseSettings):
             query=query,
         )
 
+
+# anchor paths relative to this file rather than the current working directory.
+# adjust `.parents[3]` depending on how deep this file sits inside your repo.
+SERVICE_DIR = Path(__file__).resolve().parents[3]
+REPO_ROOT = SERVICE_DIR.parents[1]
 
 def _resolve_env_files(env: str) -> tuple[Path, ...]:
     return (

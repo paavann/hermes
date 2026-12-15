@@ -85,7 +85,6 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_wo
 | `EMBED_API` / `EMBED_MODEL` | `""` | Primary embedding API key and model identifier (required in production). |
 | `EMBED_API_1` / `EMBED_MODEL_1` | `None` | Optional fallback embedding route. |
 | `RPM_LIMIT` / `EMBED_RPM_LIMIT` | `26` / `90` | Token-bucket rate limits (req/min) for LLM and embedding calls. |
-| `NOMINATIM_USER_AGENT` | `Hermes...` | Custom User-Agent header for OpenStreetMap Nominatim. |
 | `EVENT_STALE_HOURS` / `EVENT_ARCHIVE_HOURS` | `96` / `240` | Inactivity cutoffs for `ACTIVE -> STALE -> ARCHIVED` event transitions. |
 | `ARTICLE_CLAIM_BATCH_SIZE` / `ARTICLE_CLAIM_STALE_MINUTES` / `ARTICLE_MAX_ATTEMPTS` | `50` / `30` / `3` | Claim batch size, abandonment age, and retry cap before `FAILED`. |
 | `ARTICLE_MAX_AGE_HOURS` / `ARTICLE_FUTURE_SKEW_HOURS` | `72` / `2` | Ingest entry freshness window and future timestamp clamp. |

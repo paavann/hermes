@@ -32,7 +32,7 @@ MAX_SUMMARY_CHARS: int = 4000
 
 def build_fetchers(settings: Settings) -> dict[SourceType, BaseFetcher]:
     return {
-        SourceType.RSS: RSSFetcher(user_agent=settings.ARTICLE_FETCH_USER_AGENT),
+        SourceType.RSS: RSSFetcher(user_agent=settings.article_fetch_user_agent),
         SourceType.GDELT: GDELTFetcher(settings=settings),
         SourceType.SCRAPE: SitemapFetcher(settings=settings),
     }

@@ -82,7 +82,7 @@ class GDELTFetcher(BaseFetcher):
                 GDELT_DOC_API_URL,
                 params=params,
                 timeout=30.0,
-                headers={"User-Agent": self._settings.NOMINATIM_USER_AGENT},
+                headers={"User-Agent": self._settings.article_fetch_user_agent},
             )
         else:
             async with httpx.AsyncClient() as client:
@@ -90,7 +90,7 @@ class GDELTFetcher(BaseFetcher):
                     GDELT_DOC_API_URL,
                     params=params,
                     timeout=30.0,
-                    headers={"User-Agent": self._settings.NOMINATIM_USER_AGENT},
+                    headers={"User-Agent": self._settings.article_fetch_user_agent},
                 )
 
         if res.status_code in (429, 403):

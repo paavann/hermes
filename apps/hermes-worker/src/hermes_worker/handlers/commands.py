@@ -56,7 +56,7 @@ async def handle_audit_sources(_args: argparse.Namespace) -> None:
     entries = await load_sources_config()
     audits = await audit_sources(
         entries,
-        user_agent=settings.NOMINATIM_USER_AGENT,
+        user_agent=settings.article_fetch_user_agent,
         concurrency=settings.SOURCE_FETCH_CONCURRENCY,
     )
     for line in format_audit(audits):

@@ -111,7 +111,7 @@ async def create_job_context(
             ctx.geocode_session = session
             ctx.geocoder = GeocodingService(
                 cache_service=GeocodeCacheService(session),
-                user_agent=settings.NOMINATIM_USER_AGENT,
+                user_agent=settings.nominatim_user_agent,
             )
         yield ctx
     finally:
