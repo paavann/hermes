@@ -15,7 +15,7 @@ from hermes_db.enums import (
     EventForm,
     EventScope,
 )
-from hermes_db.models.article_label import ArticleLabel
+from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.queries.articles import label as label_queries
 
 

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 from conftest import make_async_session, make_uuid, run
 
-from hermes_db.models.article_family import ArticleFamily
+from hermes_db.models.articles.article_family import ArticleFamily
 from hermes_db.queries.articles import family as family_queries
 from hermes_db.queries.articles.family import FamilyEmbeddingMatch
 

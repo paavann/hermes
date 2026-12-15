@@ -19,10 +19,10 @@ from hermes_db.enums import (
     ThreadStatus,
     VerificationStatus,
 )
-from hermes_db.models.article_label import ArticleLabel
-from hermes_db.models.event import Event
-from hermes_db.models.event_member import EventMember
-from hermes_db.models.thread import Thread
+from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
+from hermes_db.models.events.thread import Thread
 from hermes_db.utils.datetime import ensure_utc
 
 

@@ -20,11 +20,11 @@ from hermes_db.enums import (
     IngestStatus,
     VerificationStatus,
 )
-from hermes_db.models.article import Article
-from hermes_db.models.article_family import ArticleFamily
-from hermes_db.models.article_label import ArticleLabel
-from hermes_db.models.event import Event
-from hermes_db.models.event_member import EventMember
+from hermes_db.models.articles.article import Article
+from hermes_db.models.articles.article_family import ArticleFamily
+from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
 from hermes_db.models.source import Source
 from hermes_db.queries.events.verification import (
     MemberEvidence,

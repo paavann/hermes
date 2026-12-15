@@ -7,7 +7,7 @@ from types import ModuleType
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex
 
-from hermes_db.models.event import Event
+from hermes_db.models.events.event import Event
 
 
 MIGRATION_PATH = (

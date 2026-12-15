@@ -17,7 +17,7 @@ from hermes_db.enums import (
     RejectStage,
     SourceFetchPolicy,
 )
-from hermes_db.models.article import Article
+from hermes_db.models.articles.article import Article
 from hermes_db.queries.articles import article as article_queries
 
 
@@ -182,7 +182,7 @@ class TestCreateArticle:
         """
         from sqlalchemy import inspect
 
-        from hermes_db.models.article import Article
+        from hermes_db.models.articles.article import Article
 
         col = inspect(Article).columns["id"]
         assert col.default is not None and col.default.is_callable

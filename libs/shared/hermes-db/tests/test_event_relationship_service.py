@@ -10,7 +10,7 @@ from conftest import make_async_session, make_uuid, run
 from sqlalchemy.dialects import postgresql
 
 from hermes_db.enums import EventRelationshipType
-from hermes_db.models.event_relationship import EventRelationship
+from hermes_db.models.events.event_relationship import EventRelationship
 from hermes_db.queries.events import relationships
 from hermes_db.queries.events.relationships import (
     RelationshipAnchorEvent,

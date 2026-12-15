@@ -10,12 +10,12 @@ from sqlalchemy import Select, and_, delete, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import EventScope, EventStatus, EventTlStatus
-from hermes_db.models.article import Article
-from hermes_db.models.article_label import ArticleLabel
-from hermes_db.models.event import Event
-from hermes_db.models.event_member import EventMember
-from hermes_db.models.event_relationship import EventRelationship
-from hermes_db.models.event_tl import EventTl
+from hermes_db.models.articles.article import Article
+from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
+from hermes_db.models.events.event_relationship import EventRelationship
+from hermes_db.models.events.event_tl import EventTl
 from hermes_db.queries.events.membership import recompute
 from hermes_db.utils.datetime import ensure_utc
 

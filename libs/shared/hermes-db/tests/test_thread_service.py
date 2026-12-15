@@ -12,7 +12,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import CursorResult
 
 from hermes_db.enums import ThreadKind, ThreadStatus
-from hermes_db.models.thread import Thread
+from hermes_db.models.events.thread import Thread
 from hermes_db.services.thread import (
     ThreadEventSnapshot,
     ThreadService,

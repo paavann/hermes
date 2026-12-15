@@ -13,10 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from hermes_db.enums import EventRelationshipType, EventStatus, SelectionTier
-from hermes_db.models.article_label import ArticleLabel
-from hermes_db.models.event import Event
-from hermes_db.models.event_member import EventMember
-from hermes_db.models.event_relationship import EventRelationship
+from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
+from hermes_db.models.events.event_relationship import EventRelationship
 from hermes_db.utils.datetime import ensure_utc
 
 

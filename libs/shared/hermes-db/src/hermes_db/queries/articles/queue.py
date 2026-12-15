@@ -9,7 +9,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import IngestStatus
-from hermes_db.models.article import Article
+from hermes_db.models.articles.article import Article
 
 
 def _claim_update_stmt(

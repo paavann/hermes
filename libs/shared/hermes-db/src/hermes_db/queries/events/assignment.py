@@ -32,10 +32,10 @@ from hermes_db.enums import (
     ImpactLevel,
     IngestStatus,
 )
-from hermes_db.models.article import Article
-from hermes_db.models.article_label import ArticleLabel
-from hermes_db.models.event import Event
-from hermes_db.models.event_member import EventMember
+from hermes_db.models.articles.article import Article
+from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
 from hermes_db.utils.datetime import ensure_utc
 
 

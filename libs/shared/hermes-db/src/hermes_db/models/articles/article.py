@@ -30,9 +30,9 @@ from hermes_db.enums import (
 
 
 if TYPE_CHECKING:
-    from hermes_db.models.article_label import ArticleLabel
-    from hermes_db.models.event import Event
-    from hermes_db.models.event_member import EventMember
+    from hermes_db.models.articles.article_label import ArticleLabel
+    from hermes_db.models.events.event import Event
+    from hermes_db.models.events.event_member import EventMember
     from hermes_db.models.source import Source
 
 

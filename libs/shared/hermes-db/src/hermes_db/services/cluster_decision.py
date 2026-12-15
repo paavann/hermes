@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import ClusterDecisionKind
-from hermes_db.models.cluster_decision import ClusterDecision
+from hermes_db.models.events.cluster_decision import ClusterDecision
 
 
 class ClusterDecisionEntry(TypedDict):

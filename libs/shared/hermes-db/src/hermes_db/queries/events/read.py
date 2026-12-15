@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from hermes_db.enums import EventScope, EventStatus, SelectionTier
-from hermes_db.models.article import Article
-from hermes_db.models.event import Event
-from hermes_db.models.thread import Thread
+from hermes_db.models.articles.article import Article
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.thread import Thread
 from hermes_db.queries.events.relationships import counts_for_events
 
 

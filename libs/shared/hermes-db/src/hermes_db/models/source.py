@@ -16,7 +16,7 @@ from hermes_db.enums import (
 
 
 if TYPE_CHECKING:
-    from hermes_db.models.article import Article
+    from hermes_db.models.articles.article import Article
 
 
 class Source(Base, UUIDPrimaryKeyMixin, TimestampMixin):

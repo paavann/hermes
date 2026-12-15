@@ -8,8 +8,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hermes_db.models.article import Article
-from hermes_db.models.article_family import ArticleFamily
+from hermes_db.models.articles.article import Article
+from hermes_db.models.articles.article_family import ArticleFamily
 
 
 @dataclass(frozen=True, slots=True)

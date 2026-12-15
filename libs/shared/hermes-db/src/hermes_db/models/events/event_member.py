@@ -21,8 +21,8 @@ from hermes_db.enums import AssignmentMethod
 
 
 if TYPE_CHECKING:
-    from hermes_db.models.article import Article
-    from hermes_db.models.event import Event
+    from hermes_db.models.articles.article import Article
+    from hermes_db.models.events.event import Event
 
 
 class EventMember(Base, UUIDPrimaryKeyMixin, TimestampMixin):

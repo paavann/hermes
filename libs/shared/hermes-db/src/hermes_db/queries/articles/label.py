@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hermes_db.models.article_label import ArticleLabel
+from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.protocols import ArticleLabelData
 from hermes_db.utils.datetime import ensure_utc
 

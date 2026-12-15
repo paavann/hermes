@@ -9,11 +9,11 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import EventStatus, IngestStatus
-from hermes_db.models.article import Article
-from hermes_db.models.article_label import ArticleLabel
-from hermes_db.models.cluster_decision import ClusterDecision
-from hermes_db.models.event import Event
-from hermes_db.models.event_member import EventMember
+from hermes_db.models.articles.article import Article
+from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.models.events.cluster_decision import ClusterDecision
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
 from hermes_db.queries.events.lifecycle import purge_archived_embeddings
 from hermes_db.queries.events.membership import recompute
 

@@ -19,7 +19,7 @@ from hermes_db.enums import (
     RejectStage,
     SourceFetchPolicy,
 )
-from hermes_db.models.article import Article
+from hermes_db.models.articles.article import Article
 from hermes_db.utils.datetime import ensure_utc
 
 

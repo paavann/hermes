@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from conftest import make_async_session, make_uuid, run
 
 from hermes_db.enums import EventRelationshipType, EventScope, EventStatus
-from hermes_db.models.event import Event
-from hermes_db.models.event_relationship import EventRelationship
+from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_relationship import EventRelationship
 from hermes_db.queries.events import merge
 
 

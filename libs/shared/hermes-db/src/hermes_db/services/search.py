@@ -33,9 +33,9 @@ from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 from sqlalchemy.sql.selectable import ExecutableReturnsRows
 
 from hermes_db.enums import EventStatus, EventTlStatus, ImpactLevel
-from hermes_db.models.article import Article
-from hermes_db.models.event import Event, event_fts_expression
-from hermes_db.models.event_tl import EventTl
+from hermes_db.models.articles.article import Article
+from hermes_db.models.events.event import Event, event_fts_expression
+from hermes_db.models.events.event_tl import EventTl
 from hermes_db.models.source import Source
 from hermes_db.utils.datetime import ensure_utc
 

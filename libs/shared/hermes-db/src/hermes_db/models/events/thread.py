@@ -13,7 +13,7 @@ from hermes_db.enums import ThreadKind, ThreadStatus
 
 
 if TYPE_CHECKING:
-    from hermes_db.models.event import Event
+    from hermes_db.models.events.event import Event
 
 
 class Thread(Base, UUIDPrimaryKeyMixin, TimestampMixin):

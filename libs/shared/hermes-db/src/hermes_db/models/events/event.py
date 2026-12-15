@@ -32,9 +32,9 @@ from hermes_db.enums import (
 
 
 if TYPE_CHECKING:
-    from hermes_db.models.article import Article
-    from hermes_db.models.event_member import EventMember
-    from hermes_db.models.thread import Thread
+    from hermes_db.models.articles.article import Article
+    from hermes_db.models.events.event_member import EventMember
+    from hermes_db.models.events.thread import Thread
 
 
 def event_fts_expression(

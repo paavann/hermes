@@ -9,7 +9,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import EventStatus
-from hermes_db.models.event import Event
+from hermes_db.models.events.event import Event
 
 
 DEFAULT_STALE_HOURS = 96
