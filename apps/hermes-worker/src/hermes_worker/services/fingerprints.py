@@ -13,7 +13,6 @@ def normalize_tokens(text: str) -> list[str]:
 
 
 def simhash_hex(text: str) -> str | None:
-    """Return a 64-bit SimHash as 16 hex characters, or None for empty text."""
     tokens = normalize_tokens(text)
     if not tokens:
         return None

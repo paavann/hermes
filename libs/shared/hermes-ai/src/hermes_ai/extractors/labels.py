@@ -41,7 +41,6 @@ def _compact(value: str | None, *, limit: int) -> str | None:
 
 
 def validate_evidence_quote(quote: str | None, source_text: str) -> str | None:
-    """Keep a quote only when it is a whitespace-normalized span of the input."""
     if not quote:
         return None
     normalized = " ".join(quote.split())

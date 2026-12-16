@@ -419,7 +419,6 @@ class AnalyzeStage:
     ) -> tuple[dict[uuid.UUID, GateDecision], list[tuple[AnalysisArticle, LabelPayload]]]:
         decisions: dict[uuid.UUID, GateDecision] = {}
         accepted: list[tuple[AnalysisArticle, LabelPayload]] = []
-
         for article in group:
             payload = payloads.get(article.id)
             if payload is None:
@@ -431,7 +430,6 @@ class AnalyzeStage:
                 stats.add(f"rejected_{stage_name}")
             else:
                 accepted.append((article, payload))
-
         return decisions, accepted
 
     @staticmethod

@@ -115,7 +115,6 @@ async def release(
     session: AsyncSession,
     article_ids: Sequence[uuid.UUID],
 ) -> int:
-    """Release in-flight ANALYZING claims back to NEW without counting an attempt."""
     ids = list(article_ids)
     if not ids:
         return 0

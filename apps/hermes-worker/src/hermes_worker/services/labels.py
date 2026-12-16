@@ -35,8 +35,6 @@ MAX_GATE_REASON_CHARS = 300
 
 @dataclass(frozen=True, slots=True)
 class LabelPayload:
-    """Database-ready label implementing ``hermes_db.protocols.ArticleLabelData``."""
-
     is_event: bool
     article_type: ArticleType
     event_time: datetime | None
@@ -74,7 +72,6 @@ class SelectedText:
 
 
 def build_label_input(
-    *,
     index: int,
     article: AnalysisArticle,
     body: str | None,
@@ -109,12 +106,6 @@ def label_input_hash(label_input: LabelArticleInput) -> str:
 
 
 def select_text(article: AnalysisArticle, fetched: FetchResult | None) -> SelectedText:
-    """Choose body text or fall back to the feed summary.
-
-    Source policy is authoritative: ``SUMMARY_ONLY`` and paywalled sources
-    never use a fetched body, even if one was requested by mistake.
-    """
-    http_status = fetched.http_status if fetched is not None else None
     if (
         article.fetch_policy == SourceFetchPolicy.FULL_TEXT
         and not article.paywall
@@ -122,34 +113,41 @@ def select_text(article: AnalysisArticle, fetched: FetchResult | None) -> Select
         and fetched.ok
         and fetched.text
     ):
+        body_source: ArticleBodySource | None = ArticleBodySource.FULL_TEXT
         text = fetched.text
         quality = min(1.0, 0.7 + min(len(text), 3000) / 10_000)
-        return SelectedText(
-            body_source=ArticleBodySource.FULL_TEXT,
-            text=text,
-            input_quality=quality,
-            word_count=len(text.split()),
-            http_status=http_status,
-        )
-
-    summary = " ".join((article.feed_summary or "").split())
-    if summary:
+    elif summary := " ".join((article.feed_summary or "").split()):
+        body_source = ArticleBodySource.FEED_SUMMARY
+        text = summary
         quality = min(0.6, 0.25 + len(summary) / 2000)
-        return SelectedText(
-            body_source=ArticleBodySource.FEED_SUMMARY,
-            text=summary,
-            input_quality=quality,
-            word_count=len(summary.split()),
-            http_status=http_status,
-        )
+    else:
+        body_source = None
+        text = ""
+        quality = 0.1
 
     return SelectedText(
-        body_source=None,
-        text="",
-        input_quality=0.1,
-        word_count=0,
-        http_status=http_status,
+        body_source=body_source,
+        text=text,
+        input_quality=quality,
+        word_count=len(text.split()),
+        http_status=fetched.http_status if fetched is not None else None,
     )
+
+
+def _resolve_fact(
+    fact: str | None,
+    *,
+    is_event: bool,
+    evidence_quote: str | None,
+) -> str | None:
+    if (
+        not fact
+        and is_event
+        and evidence_quote
+        and (cleaned := " ".join(evidence_quote.split()))
+    ):
+        return cleaned[:400]
+    return fact
 
 
 def to_label_payload(
@@ -157,10 +155,9 @@ def to_label_payload(
     *,
     input_hash: str,
 ) -> LabelPayload:
-    scale_facts: dict[str, object] = {}
-    for key, value in label.scale_facts.items():
-        scale_facts[key] = value
-
+    scale_facts: dict[str, object] = {
+        key: value for key, value in label.scale_facts.items()
+    }
     entities: list[dict[str, object]] = [
         {"name": entity.name, "kind": entity.kind.value} for entity in label.entities
     ]
@@ -168,12 +165,6 @@ def to_label_payload(
         {"name": location.name, "country_code": location.country_code}
         for location in label.locations
     ]
-    fact = label.fact
-    if not fact and label.is_event and label.evidence_quote:
-        cleaned = " ".join(label.evidence_quote.split())
-        if cleaned:
-            fact = cleaned[:400]
-
     return LabelPayload(
         is_event=label.is_event,
         article_type=ArticleType(label.article_type.value),
@@ -183,7 +174,11 @@ def to_label_payload(
         severity=label.severity,
         scope=EventScope(label.scope.value),
         confidence=label.confidence,
-        fact=fact,
+        fact=_resolve_fact(
+            label.fact,
+            is_event=label.is_event,
+            evidence_quote=label.evidence_quote,
+        ),
         scale_facts=scale_facts,
         entities=entities,
         locations=locations,
@@ -205,13 +200,6 @@ def to_label_payload(
 
 
 def payload_from_row(row: ArticleLabel) -> LabelPayload:
-    """Rebuild a payload from a persisted label for cost-free retries."""
-    fact = row.fact
-    if not fact and row.is_event and row.evidence_quote:
-        cleaned = " ".join(row.evidence_quote.split())
-        if cleaned:
-            fact = cleaned[:400]
-
     return LabelPayload(
         is_event=row.is_event,
         article_type=row.article_type,
@@ -219,7 +207,11 @@ def payload_from_row(row: ArticleLabel) -> LabelPayload:
         severity=row.severity,
         scope=row.scope,
         confidence=row.confidence,
-        fact=fact,
+        fact=_resolve_fact(
+            row.fact,
+            is_event=row.is_event,
+            evidence_quote=row.evidence_quote,
+        ),
         scale_facts=dict(row.scale_facts),
         entities=list(row.entities),
         locations=list(row.locations),
@@ -235,53 +227,34 @@ def payload_from_row(row: ArticleLabel) -> LabelPayload:
 
 
 def evaluate_gate(label: LabelPayload) -> GateDecision:
-    """Apply the deterministic reject policy.
-
-    Labels are still persisted for rejected articles so the decision can be
-    audited and scored later.
-    """
-    if not label.is_event:
-        reason = "not_event"
-        if label.reject_reason:
-            reason = f"{reason}: {label.reject_reason}"
-        return GateDecision(
-            rejected=True,
-            stage=RejectStage.LABEL,
-            reason=reason[:MAX_GATE_REASON_CHARS],
-        )
-
-    if not label.fact:
-        return GateDecision(
-            rejected=True,
-            stage=RejectStage.LABEL,
-            reason="missing_fact",
-        )
-
-    if label.article_type in REJECTED_ARTICLE_TYPES:
-        return GateDecision(
-            rejected=True,
-            stage=RejectStage.GATE,
-            reason=f"article_type_{label.article_type.value.lower()}",
-        )
-
     specificity = label.specificity or 0
-    if specificity < MIN_SPECIFICITY:
-        return GateDecision(
-            rejected=True,
-            stage=RejectStage.GATE,
-            reason=f"low_specificity_{specificity}",
+    rejection: tuple[RejectStage, str] | None = None
+    if not label.is_event:
+        reason = (
+            f"not_event: {label.reject_reason}"
+            if label.reject_reason
+            else "not_event"
         )
-
-    if (
+        rejection = (RejectStage.LABEL, reason[:MAX_GATE_REASON_CHARS])
+    elif not label.fact:
+        rejection = (RejectStage.LABEL, "missing_fact")
+    elif label.article_type in REJECTED_ARTICLE_TYPES:
+        rejection = (
+            RejectStage.GATE,
+            f"article_type_{label.article_type.value.lower()}",
+        )
+    elif specificity < MIN_SPECIFICITY:
+        rejection = (RejectStage.GATE, f"low_specificity_{specificity}")
+    elif (
         label.event_form == EventForm.POLICY_ACTION
         and specificity < MIN_POLICY_ACTION_SPECIFICITY
     ):
-        return GateDecision(
-            rejected=True,
-            stage=RejectStage.GATE,
-            reason=f"policy_action_low_specificity_{specificity}",
+        rejection = (
+            RejectStage.GATE,
+            f"policy_action_low_specificity_{specificity}",
         )
-
+    if rejection is not None:
+        return GateDecision(rejected=True, stage=rejection[0], reason=rejection[1])
     return GateDecision(rejected=False)
 
 

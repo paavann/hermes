@@ -286,8 +286,6 @@ class ArticleLabelBatchResponse(BaseModel):
 
 
 class LabelArticleInput(BaseModel):
-    """One article supplied to the labeler."""
-
     index: int = Field(ge=0)
     title: str
     source: str

@@ -105,7 +105,6 @@ async def list_labels(
     article_ids: Sequence[uuid.UUID],
     prompt_version: str,
 ) -> list[ArticleLabel]:
-    """Load existing labels for a batch of articles at a prompt version."""
     if not article_ids:
         return []
     stmt = (
