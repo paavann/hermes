@@ -115,7 +115,7 @@ Source feed metadata is config-owned:
 After the ledger insert commits, the same `ingest-articles` run executes the `ANALYZE` stage:
 
 1. Claim up to `ARTICLE_ANALYZE_BATCH_SIZE` `NEW` articles, capped by the remaining LLM budget and `ARTICLE_LABEL_BATCH_SIZE`.
-2. Fetch article bodies transiently with `BodyFetcher` when the source policy allows it.
+2. Fetch article bodies transiently with `ArticleScraper` when the source policy allows it.
 3. Select the labeler text: full body for `FULL_TEXT` sources, otherwise `feed_summary`.
 4. Label the batch through the `label` model route, reusing a persisted label when the input hash is unchanged.
 5. Apply the deterministic reject gate and persist every label, including rejected ones.
@@ -124,7 +124,7 @@ After the ledger insert commits, the same `ingest-articles` run executes the `AN
 
 **Transient fetch policy**
 
-- `BodyFetcher` validates every URL and redirect hop, rejecting non-HTTP schemes, credentials, unusual ports, loopback, private, link-local, and reserved addresses before the request.
+- `ArticleScraper` validates every URL and redirect hop, rejecting non-HTTP schemes, credentials, unusual ports, loopback, private, link-local, and reserved addresses before the request.
 - It obeys `robots.txt` per host, caps the response at `ARTICLE_FETCH_MAX_BYTES`, limits redirects, and applies per-host concurrency.
 - Paywall markers, short bodies, non-HTML content, and HTTP errors fall back to `feed_summary`. A fetched body is never written to the database; only labels, facts, fingerprints, and a bounded `evidence_quote` persist.
 - `SUMMARY_ONLY` and paywalled sources never trigger a body request.

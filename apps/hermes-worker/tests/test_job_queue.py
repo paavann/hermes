@@ -32,54 +32,8 @@ def _article(
     )
 
 
-class TestClaim:
-    def test_uses_skip_locked_limit_and_returning(self) -> None:
-        session = AsyncMock()
-        result = MagicMock()
-        result.scalars.return_value.all.return_value = []
-        session.execute.return_value = result
-
-        asyncio.run(
-            queue.claim(
-                session,
-                status=IngestStatus.NEW,
-                limit=10,
-                worker_id="worker-a",
-                max_attempts=3,
-            )
-        )
-        stmt = session.execute.call_args.args[0]
-        sql = str(
-            stmt.compile(
-                dialect=postgresql.dialect(),
-                compile_kwargs={"literal_binds": True},
-            )
-        )
-
-        assert "FOR UPDATE SKIP LOCKED" in sql
-        assert "LIMIT 10" in sql
-        assert "attempt_count < 3" in sql
-        assert "RETURNING" in sql
-        assert "worker-a" in sql
-        assert "ANALYZING" in sql
-
-    def test_rejects_non_positive_limit(self) -> None:
-        session = AsyncMock()
-        with pytest.raises(ValueError, match="claim limit"):
-            asyncio.run(
-                queue.claim(
-                    session,
-                    status=IngestStatus.NEW,
-                    limit=0,
-                    worker_id="worker-a",
-                    max_attempts=3,
-                )
-            )
-        session.execute.assert_not_awaited()
-
-
 class TestClaimIds:
-    def test_returns_only_article_ids(self) -> None:
+    def test_uses_skip_locked_limit_and_returns_only_article_ids(self) -> None:
         expected = [uuid.uuid4(), uuid.uuid4()]
         session = AsyncMock()
         result = MagicMock()
@@ -105,6 +59,10 @@ class TestClaimIds:
             )
         )
         assert "FOR UPDATE SKIP LOCKED" in sql
+        assert "LIMIT 10" in sql
+        assert "attempt_count < 3" in sql
+        assert "worker-a" in sql
+        assert "ANALYZING" in sql
         assert "RETURNING articles.id" in sql
         assert "articles.title" not in sql.split("RETURNING", 1)[1]
 
@@ -138,7 +96,7 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 ids = [article.id for article in articles]
 
             async with factory() as session:
-                first = await queue.claim(
+                first = await queue.claim_ids(
                     session,
                     status=IngestStatus.NEW,
                     limit=2,
@@ -148,7 +106,7 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 await session.commit()
 
             async with factory() as session:
-                second = await queue.claim(
+                second = await queue.claim_ids(
                     session,
                     status=IngestStatus.NEW,
                     limit=2,
@@ -159,15 +117,19 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
 
             assert len(first) == 2
             assert len(second) == 1
-            assert {article.id for article in first}.isdisjoint(
-                {article.id for article in second}
-            )
+            assert set(first).isdisjoint(set(second))
+
+            async with factory() as session:
+                claimed_rows = (
+                    await session.execute(select(Article).where(Article.id.in_(first)))
+                ).scalars().all()
             assert all(
-                article.ingest_status is IngestStatus.ANALYZING for article in first
+                article.ingest_status is IngestStatus.ANALYZING
+                for article in claimed_rows
             )
             assert all(
                 article.attempt_count == 1 and article.claimed_by == "worker-a"
-                for article in first
+                for article in claimed_rows
             )
 
             async with factory() as session:

@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
+from hermes_worker.services.article_scraper import ArticleScraper, FetchResult
 from hermes_worker.services.families import (
     MAX_DAY_DELTA,
     MIN_EMBEDDING_SIMILARITY,
@@ -36,7 +37,6 @@ from hermes_worker.services.families import (
     find_family,
     origin_group,
 )
-from hermes_worker.services.fetch import BodyFetcher, FetchResult
 from hermes_worker.services.labels import (
     GateDecision,
     LabelPayload,
@@ -100,7 +100,7 @@ def _needs_family_match(prepared: _PreparedGroup) -> bool:
 class AnalyzeStage:
     name = StageName.ANALYZE
 
-    def __init__(self, *, fetcher: BodyFetcher | None = None) -> None:
+    def __init__(self, *, fetcher: ArticleScraper | None = None) -> None:
         self._fetcher = fetcher
 
     async def run(self, ctx: JobContext) -> StageStats:
@@ -108,6 +108,7 @@ class AnalyzeStage:
         stats = StageStats()
         max_articles = min(
             settings.ARTICLE_ANALYZE_BATCH_SIZE,
+            # maximum articles that can be processed considering the available llm calls.
             ctx.budget.remaining_llm_calls * settings.ARTICLE_LABEL_BATCH_SIZE,
         )
         if max_articles <= 0:
@@ -115,20 +116,24 @@ class AnalyzeStage:
             return stats
 
         # 1. claim new articles and load their source fetch policies.
-        article_ids = await self._claim(ctx, max_articles)
-        stats.add("claimed", len(article_ids))
-        if not article_ids:
-            return stats
-
         async with ctx.session_factory() as session:
-            articles = await article_queries.load_for_analysis(
+            article_ids = await queue_queries.claim_articles(
                 session,
-                article_ids,
+                status=IngestStatus.NEW,
+                limit=max_articles,
+                worker_id=ctx.identity.id,
+                max_attempts=settings.ARTICLE_MAX_ATTEMPTS,
             )
-        stats.add("loaded", len(articles))
+            stats.add("claimed", len(article_ids))
+            if not article_ids:
+                return stats
+            articles = await article_queries.load_for_analysis(session, article_ids)
+            await session.commit()
+            stats.add("loaded", len(articles))
 
         # 2. split into prompt-sized groups and run http/llm work concurrently
         # with no DB connections held open.
+        ai = ctx.require_ai()
         groups = [
             list(group)
             for group in batched(
@@ -137,9 +142,37 @@ class AnalyzeStage:
                 strict=False,
             )
         ]
-        results = await self._prepare_groups(ctx, groups, stats)
+        semaphore = asyncio.Semaphore(ANALYZE_CONCURRENCY)
+        fetcher_ctx = (
+            nullcontext(self._fetcher)
+            if self._fetcher is not None
+            else ArticleScraper(
+                user_agent=settings.article_fetch_user_agent,
+                connect_timeout=settings.ARTICLE_FETCH_CONNECT_TIMEOUT_SECONDS,
+                read_timeout=settings.ARTICLE_FETCH_READ_TIMEOUT_SECONDS,
+                max_bytes=settings.ARTICLE_FETCH_MAX_BYTES,
+                max_redirects=settings.ARTICLE_FETCH_MAX_REDIRECTS,
+                per_host_concurrency=settings.ARTICLE_FETCH_PER_HOST_CONCURRENCY,
+                min_body_chars=settings.ARTICLE_BODY_MIN_CHARS,
+            )
+        )
+        async with fetcher_ctx as fetcher:
+            results = await asyncio.gather(
+                *(
+                    self._prepare_group(
+                        ctx,
+                        ai=ai,
+                        group=group,
+                        fetcher=fetcher,
+                        semaphore=semaphore,
+                        stats=stats,
+                    )
+                    for group in groups
+                ),
+                return_exceptions=True,
+            )
 
-        # 3. Persist each group sequentially so syndication families stay consistent.
+        # 3. persist each group sequentially so syndication families stay consistent.
         failures: list[tuple[AnalysisArticle, str]] = []
         budget_exhausted = False
         cached_candidates: list[FamilyCandidate] | None = None
@@ -148,19 +181,14 @@ class AnalyzeStage:
         )
 
         for group, result in zip(groups, results, strict=True):
+            if isinstance(result, BudgetExhaustedError):
+                await self._release_group(ctx, group)
+                budget_exhausted = True
+                continue
+            if isinstance(result, ConfigurationError):
+                raise result
             if isinstance(result, BaseException):
                 if not isinstance(result, Exception):
-                    raise result
-                if isinstance(result, BudgetExhaustedError):
-                    async with ctx.session_factory() as session:
-                        await queue_queries.release(
-                            session,
-                            [article.id for article in group],
-                        )
-                        await session.commit()
-                    budget_exhausted = True
-                    continue
-                if isinstance(result, ConfigurationError):
                     raise result
                 logger.error(
                     "analyze group failed: %s.",
@@ -168,8 +196,6 @@ class AnalyzeStage:
                     exc_info=True,
                 )
                 failures.extend((article, format_error(result)) for article in group)
-                continue
-            if result is None:
                 continue
 
             try:
@@ -188,8 +214,7 @@ class AnalyzeStage:
                     cached_candidates=cached_candidates,
                     stats=stats,
                 )
-                if result.failures:
-                    failures.extend(result.failures)
+                failures.extend(result.failures)
             except Exception as exc:
                 logger.error(
                     "analyze persistence failed: %s.",
@@ -198,7 +223,7 @@ class AnalyzeStage:
                 )
                 failures.extend((article, format_error(exc)) for article in group)
 
-        # 4. Requeue or fail any articles that errored in steps 2–3.
+        # 4. requeue or fail any articles that errored in steps 2–3.
         if failures:
             await self._fail_articles(ctx, failures, stats)
         if budget_exhausted:
@@ -207,100 +232,66 @@ class AnalyzeStage:
 
         return stats
 
-    async def _claim(
-        self,
+    @staticmethod
+    async def _release_group(
         ctx: JobContext,
-        limit: int,
-    ) -> list[uuid.UUID]:
+        group: Sequence[AnalysisArticle],
+    ) -> None:
         async with ctx.session_factory() as session:
-            claimed_ids = await queue_queries.claim_ids(
+            await queue_queries.release(
                 session,
-                status=IngestStatus.NEW,
-                limit=limit,
-                worker_id=ctx.identity.id,
-                max_attempts=ctx.settings.ARTICLE_MAX_ATTEMPTS,
+                [article.id for article in group],
             )
             await session.commit()
-        return claimed_ids
 
-    async def _prepare_groups(
+    async def _prepare_group(
         self,
         ctx: JobContext,
-        groups: list[list[AnalysisArticle]],
+        ai: HermesAi,
+        group: list[AnalysisArticle],
+        fetcher: ArticleScraper,
+        semaphore: asyncio.Semaphore,
         stats: StageStats,
-    ) -> list[_PreparedGroup | None | BaseException]:
-        """Fetch bodies, reuse or compute labels, gate, and embed groups concurrently."""
-        settings = ctx.settings
-        semaphore = asyncio.Semaphore(ANALYZE_CONCURRENCY)
-
-        async def prepare_one(
-            group: list[AnalysisArticle],
-            fetcher: BodyFetcher,
-        ) -> _PreparedGroup | None:
-            if not group:
-                return None
-            async with semaphore:
-                ai = ctx.require_ai()
-                selected_by_id = await self._fetch_and_save_text(
-                    ctx, group, fetcher, stats
-                )
-                payloads, group_failures = await self._label_group(
-                    ctx,
-                    ai=ai,
-                    group=group,
-                    selected_by_id=selected_by_id,
-                    stats=stats,
-                )
-                decisions, accepted = self._apply_gate(group, payloads, stats)
-                vectors, embedding_texts = await self._embed_accepted(
-                    ai, accepted, stats
-                )
-                return _PreparedGroup(
-                    articles=tuple(group),
-                    payloads=payloads,
-                    decisions=decisions,
-                    vectors=vectors,
-                    embedding_texts=embedding_texts,
-                    selected=selected_by_id,
-                    failures=tuple(group_failures),
-                )
-
-        fetcher_ctx = (
-            nullcontext(self._fetcher)
-            if self._fetcher is not None
-            else BodyFetcher(
-                user_agent=settings.article_fetch_user_agent,
-                connect_timeout=settings.ARTICLE_FETCH_CONNECT_TIMEOUT_SECONDS,
-                read_timeout=settings.ARTICLE_FETCH_READ_TIMEOUT_SECONDS,
-                max_bytes=settings.ARTICLE_FETCH_MAX_BYTES,
-                max_redirects=settings.ARTICLE_FETCH_MAX_REDIRECTS,
-                per_host_concurrency=settings.ARTICLE_FETCH_PER_HOST_CONCURRENCY,
-                min_body_chars=settings.ARTICLE_BODY_MIN_CHARS,
+    ) -> _PreparedGroup:
+        async with semaphore:
+            selected_by_id = await self._fetch_and_save_text(
+                ctx, group, fetcher, stats
             )
-        )
-        async with fetcher_ctx as fetcher:
-            return await asyncio.gather(
-                *(prepare_one(group, fetcher) for group in groups),
-                return_exceptions=True,
+            payloads, group_failures = await self._label_group(
+                ctx,
+                ai=ai,
+                group=group,
+                selected_by_id=selected_by_id,
+                stats=stats,
+            )
+            decisions, accepted = self._apply_gate(group, payloads, stats)
+            vectors, embedding_texts = await self._embed_accepted(ai, accepted, stats)
+            return _PreparedGroup(
+                articles=tuple(group),
+                payloads=payloads,
+                decisions=decisions,
+                vectors=vectors,
+                embedding_texts=embedding_texts,
+                selected=selected_by_id,
+                failures=tuple(group_failures),
             )
 
     async def _fetch_and_save_text(
         self,
         ctx: JobContext,
         group: list[AnalysisArticle],
-        fetcher: BodyFetcher,
+        fetcher: ArticleScraper,
         stats: StageStats,
     ) -> dict[uuid.UUID, SelectedText]:
         async def fetch_one(article: AnalysisArticle) -> FetchResult | None:
             if (
-                article.paywall
-                or article.fetch_policy != SourceFetchPolicy.FULL_TEXT
+                article.paywall or article.fetch_policy != SourceFetchPolicy.FULL_TEXT
             ):
                 stats.add("fetch_skipped")
                 return None
             result = await fetcher.fetch(article.url)
             stats.add("fetch_attempted")
-            stats.add(f"fetch_{result.reason.value}")
+            stats.add(f"fetch_{result.status.value}")
             return result
 
         fetched = await asyncio.gather(*(fetch_one(article) for article in group))

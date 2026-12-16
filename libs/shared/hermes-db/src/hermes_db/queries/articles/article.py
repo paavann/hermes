@@ -266,7 +266,6 @@ async def save_text(
     input_quality: float,
     fetch_http_status: int | None,
 ) -> None:
-    """Persist transient text selection metrics and simhashes on an article."""
     stmt = (
         update(Article)
         .where(Article.id == article_id)

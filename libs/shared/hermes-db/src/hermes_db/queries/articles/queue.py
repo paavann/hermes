@@ -12,13 +12,14 @@ from hermes_db.enums import IngestStatus
 from hermes_db.models.articles.article import Article
 
 
-def _claim_update_stmt(
+async def claim_articles(
+    session: AsyncSession,
     *,
     status: IngestStatus,
     limit: int,
     worker_id: str,
     max_attempts: int,
-):
+) -> list[uuid.UUID]:
     if limit <= 0:
         raise ValueError("claim limit must be positive.")
     candidates = (
@@ -32,7 +33,7 @@ def _claim_update_stmt(
         .with_for_update(skip_locked=True)
         .scalar_subquery()
     )
-    return (
+    stmt = (
         update(Article)
         .where(Article.id.in_(candidates))
         .values(
@@ -43,43 +44,8 @@ def _claim_update_stmt(
             last_error=None,
         )
         .execution_options(synchronize_session=False)
+        .returning(Article.id)
     )
-
-
-async def claim(
-    session: AsyncSession,
-    *,
-    status: IngestStatus,
-    limit: int,
-    worker_id: str,
-    max_attempts: int,
-) -> list[Article]:
-    """Claim a batch of articles for processing using SKIP LOCKED."""
-    stmt = _claim_update_stmt(
-        status=status,
-        limit=limit,
-        worker_id=worker_id,
-        max_attempts=max_attempts,
-    ).returning(Article)
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
-
-
-async def claim_ids(
-    session: AsyncSession,
-    *,
-    status: IngestStatus,
-    limit: int,
-    worker_id: str,
-    max_attempts: int,
-) -> list[uuid.UUID]:
-    """Claim a batch of article IDs for processing using SKIP LOCKED."""
-    stmt = _claim_update_stmt(
-        status=status,
-        limit=limit,
-        worker_id=worker_id,
-        max_attempts=max_attempts,
-    ).returning(Article.id)
     result = await session.execute(stmt)
     return list(result.scalars().all())
 

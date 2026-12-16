@@ -2,9 +2,9 @@ import asyncio
 import ipaddress
 from collections.abc import Sequence
 import httpx
-from hermes_worker.services.fetch import (
-    BodyFetcher,
-    FetchReason,
+from hermes_worker.services.article_scraper import (
+    ArticleScraper,
+    FetchStatus,
     IpAddress,
     decode_legacy_google_news_url,
     is_public_ip,
@@ -37,8 +37,8 @@ def _client(handler: httpx.MockTransport) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=handler, timeout=5.0)
 
 
-def _fetcher(client: httpx.AsyncClient, *, min_body_chars: int = 300) -> BodyFetcher:
-    return BodyFetcher(
+def _fetcher(client: httpx.AsyncClient, *, min_body_chars: int = 300) -> ArticleScraper:
+    return ArticleScraper(
         user_agent="hermes-test/1.0",
         client=client,
         resolver=public_resolver,
@@ -100,7 +100,7 @@ def test_fetch_detects_paywall_marker() -> None:
         async with _client(httpx.MockTransport(handler)) as client:
             result = await _fetcher(client).fetch("https://news.example.com/story")
 
-        assert result.reason == FetchReason.PAYWALL
+        assert result.status == FetchStatus.PAYWALL
         assert result.text is None
         assert result.http_status == 200
 
@@ -121,7 +121,7 @@ def test_fetch_reports_short_body() -> None:
         async with _client(httpx.MockTransport(handler)) as client:
             result = await _fetcher(client).fetch("https://news.example.com/story")
 
-        assert result.reason == FetchReason.SHORT
+        assert result.status == FetchStatus.SHORT
         assert result.text is None
 
     asyncio.run(_test())
@@ -137,7 +137,7 @@ def test_fetch_reports_http_error() -> None:
         async with _client(httpx.MockTransport(handler)) as client:
             result = await _fetcher(client).fetch("https://news.example.com/story")
 
-        assert result.reason == FetchReason.HTTP_ERROR
+        assert result.status == FetchStatus.HTTP_ERROR
         assert result.http_status == 403
 
     asyncio.run(_test())
@@ -155,14 +155,14 @@ def test_fetch_blocks_private_resolution_before_request() -> None:
             return httpx.Response(200, text=ARTICLE_HTML)
 
         async with _client(httpx.MockTransport(handler)) as client:
-            fetcher = BodyFetcher(
+            fetcher = ArticleScraper(
                 user_agent="hermes-test/1.0",
                 client=client,
                 resolver=private_resolver,
             )
             result = await fetcher.fetch("https://internal.example.com/story")
 
-        assert result.reason == FetchReason.BLOCKED_TARGET
+        assert result.status == FetchStatus.BLOCKED_TARGET
         assert paths == []
 
     asyncio.run(_test())
@@ -186,7 +186,7 @@ def test_fetch_respects_robots_disallow() -> None:
                 "https://news.example.com/private/story"
             )
 
-        assert result.reason == FetchReason.ROBOTS_DISALLOWED
+        assert result.status == FetchStatus.ROBOTS_DISALLOWED
         assert paths == ["/robots.txt"]
 
     asyncio.run(_test())
@@ -210,7 +210,7 @@ def test_fetch_blocks_redirect_to_private_host() -> None:
         async with _client(httpx.MockTransport(handler)) as client:
             result = await _fetcher(client).fetch("https://news.example.com/start")
 
-        assert result.reason == FetchReason.BLOCKED_TARGET
+        assert result.status == FetchStatus.BLOCKED_TARGET
         assert paths == ["/robots.txt", "/start"]
 
     asyncio.run(_test())
@@ -224,7 +224,7 @@ def test_fetch_rejects_non_http_scheme() -> None:
         async with _client(httpx.MockTransport(handler)) as client:
             result = await _fetcher(client).fetch("file:///etc/passwd")
 
-        assert result.reason == FetchReason.INVALID_URL
+        assert result.status == FetchStatus.INVALID_URL
 
     asyncio.run(_test())
 
@@ -240,8 +240,8 @@ def test_fetch_rejects_credentials_and_unusual_ports() -> None:
             )
             port = await _fetcher(client).fetch("https://news.example.com:8443/story")
 
-        assert credentials.reason == FetchReason.INVALID_URL
-        assert port.reason == FetchReason.INVALID_URL
+        assert credentials.status == FetchStatus.INVALID_URL
+        assert port.status == FetchStatus.INVALID_URL
 
     asyncio.run(_test())
 

@@ -198,7 +198,7 @@ async def _default_resolver(host: str, port: int) -> list[IpAddress]:
     return list(dict.fromkeys(ipaddress.ip_address(info[4][0]) for info in infos))
 
 
-class BodyFetcher:
+class ArticleScraper:
     def __init__(
         self,
         *,
@@ -233,7 +233,7 @@ class BodyFetcher:
             follow_redirects=False,
         )
 
-    async def __aenter__(self) -> BodyFetcher:
+    async def __aenter__(self) -> ArticleScraper:
         return self
 
     async def __aexit__(

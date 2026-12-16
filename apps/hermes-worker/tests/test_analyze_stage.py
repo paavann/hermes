@@ -27,7 +27,7 @@ from hermes_db.queries.articles import (
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
-from hermes_worker.services.fetch import FetchResult
+from hermes_worker.services.article_scraper import FetchResult
 from hermes_worker.services.fingerprints import simhash_hex
 from hermes_worker.services.labels import build_label_input, label_input_hash
 

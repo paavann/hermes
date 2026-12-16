@@ -16,7 +16,7 @@ from hermes_db.enums import (
 from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.queries.articles import AnalysisArticle
 from hermes_db.utils.datetime import ensure_utc
-from hermes_worker.services.fetch import FetchResult
+from hermes_worker.services.article_scraper import FetchResult
 from hermes_worker.services.fingerprints import sha256_hex, simhash_hex
 
 

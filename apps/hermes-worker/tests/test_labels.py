@@ -12,7 +12,7 @@ from hermes_db.enums import (
     SourceFetchPolicy,
 )
 from hermes_db.queries.articles import AnalysisArticle
-from hermes_worker.services.fetch import FetchReason, FetchResult
+from hermes_worker.services.article_scraper import FetchResult, FetchStatus
 from hermes_worker.services.labels import (
     GateDecision,
     LabelPayload,
@@ -163,7 +163,7 @@ def test_select_text_prefers_fetched_body_for_full_text_source() -> None:
     article = _article()
     fetched = FetchResult(
         url=article.url,
-        reason=FetchReason.OK,
+        status=FetchStatus.OK,
         text="Full article body " * 40,
         http_status=200,
     )
@@ -180,7 +180,7 @@ def test_select_text_uses_summary_for_paywalled_source() -> None:
     article = _article(paywall=True)
     fetched = FetchResult(
         url=article.url,
-        reason=FetchReason.OK,
+        status=FetchStatus.OK,
         text="Full article body " * 40,
         http_status=200,
     )
@@ -195,7 +195,7 @@ def test_select_text_ignores_fetched_body_for_summary_only_source() -> None:
     article = _article(fetch_policy=SourceFetchPolicy.SUMMARY_ONLY)
     fetched = FetchResult(
         url=article.url,
-        reason=FetchReason.OK,
+        status=FetchStatus.OK,
         text="Full article body " * 40,
         http_status=200,
     )
@@ -219,7 +219,7 @@ def test_select_text_falls_back_when_fetch_is_short() -> None:
     article = _article()
     fetched = FetchResult(
         url=article.url,
-        reason=FetchReason.SHORT,
+        status=FetchStatus.SHORT,
         text="Too short.",
         http_status=200,
     )
