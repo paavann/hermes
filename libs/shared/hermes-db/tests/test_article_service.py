@@ -15,7 +15,6 @@ from hermes_db.enums import (
     ArticleBodySource,
     IngestStatus,
     RejectStage,
-    SourceFetchPolicy,
 )
 from hermes_db.models.articles.article import Article
 from hermes_db.queries.articles import article as article_queries
@@ -439,62 +438,6 @@ class TestListArticles:
 # ---------------------------------------------------------------------------
 # Analysis
 # ---------------------------------------------------------------------------
-
-
-def _article_mock(
-    *,
-    source: MagicMock | None = None,
-    family_id=None,
-) -> MagicMock:
-    article = MagicMock(spec=Article)
-    article.id = make_uuid()
-    article.title = "Earthquake strikes coastal city"
-    article.url = "https://news.example.com/story"
-    article.feed_summary = "A summary."
-    article.published_at = NOW
-    article.language = "en"
-    article.attempt_count = 0
-    article.family_id = family_id
-    article.source = source
-    return article
-
-
-class TestLoadForAnalysis:
-    def test_maps_source_policy_and_fields(self):
-        source = MagicMock()
-        source.name = "Example News"
-        source.slug = "example-news"
-        source.origin_group = "example"
-        source.fetch_policy = SourceFetchPolicy.FULL_TEXT
-        source.paywall = False
-        article = _article_mock(source=source)
-        session = make_async_session(execute_scalars=[article])
-
-        snapshots = run(article_queries.load_for_analysis(session, [article.id]))
-
-        assert len(snapshots) == 1
-        snapshot = snapshots[0]
-        assert snapshot.id == article.id
-        assert snapshot.source_name == "Example News"
-        assert snapshot.source_slug == "example-news"
-        assert snapshot.source_origin_group == "example"
-        assert snapshot.fetch_policy == SourceFetchPolicy.FULL_TEXT
-        assert snapshot.paywall is False
-
-    def test_defaults_to_summary_only_when_source_missing(self):
-        article = _article_mock(source=None)
-        session = make_async_session(execute_scalars=[article])
-
-        snapshots = run(article_queries.load_for_analysis(session, [article.id]))
-
-        assert snapshots[0].fetch_policy == SourceFetchPolicy.SUMMARY_ONLY
-        assert snapshots[0].paywall is True
-
-    def test_empty_input_does_not_query(self):
-        session = make_async_session()
-
-        assert run(article_queries.load_for_analysis(session, [])) == []
-        session.execute.assert_not_awaited()
 
 
 class TestSaveText:

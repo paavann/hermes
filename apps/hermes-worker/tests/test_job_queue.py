@@ -3,11 +3,12 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 import pytest
-from hermes_db.enums import IngestStatus
+from hermes_db.enums import IngestStatus, SourceFetchPolicy
 from hermes_db.models.articles.article import Article
-from hermes_db.queries.articles import queue
+from hermes_db.queries.articles import AnalysisArticle, queue
 from sqlalchemy import delete, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -32,16 +33,49 @@ def _article(
     )
 
 
-class TestClaimIds:
-    def test_uses_skip_locked_limit_and_returns_only_article_ids(self) -> None:
-        expected = [uuid.uuid4(), uuid.uuid4()]
+class TestClaimForAnalysis:
+    def test_uses_skip_locked_cte_left_join_and_maps_snapshots(self) -> None:
+        id1, id2 = uuid.uuid4(), uuid.uuid4()
+        now = datetime.now(UTC)
+        rows = [
+            SimpleNamespace(
+                id=id1,
+                title="Story 1",
+                url="https://example.com/1",
+                feed_summary="Summary 1",
+                published_at=now,
+                language="en",
+                attempt_count=1,
+                family_id=None,
+                source_name="Example News",
+                source_slug="example-news",
+                source_origin_group="example",
+                fetch_policy=SourceFetchPolicy.FULL_TEXT,
+                paywall=False,
+            ),
+            SimpleNamespace(
+                id=id2,
+                title="Story 2",
+                url="https://example.com/2",
+                feed_summary=None,
+                published_at=now,
+                language=None,
+                attempt_count=1,
+                family_id=None,
+                source_name=None,
+                source_slug=None,
+                source_origin_group=None,
+                fetch_policy=None,
+                paywall=None,
+            ),
+        ]
         session = AsyncMock()
         result = MagicMock()
-        result.scalars.return_value.all.return_value = expected
+        result.all.return_value = rows
         session.execute.return_value = result
 
-        claimed_ids = asyncio.run(
-            queue.claim_ids(
+        claimed = asyncio.run(
+            queue.claim_for_analysis(
                 session,
                 status=IngestStatus.NEW,
                 limit=10,
@@ -50,7 +84,38 @@ class TestClaimIds:
             )
         )
 
-        assert claimed_ids == expected
+        assert claimed == [
+            AnalysisArticle(
+                id=id1,
+                title="Story 1",
+                url="https://example.com/1",
+                feed_summary="Summary 1",
+                published_at=now,
+                language="en",
+                attempt_count=1,
+                family_id=None,
+                source_name="Example News",
+                source_slug="example-news",
+                source_origin_group="example",
+                fetch_policy=SourceFetchPolicy.FULL_TEXT,
+                paywall=False,
+            ),
+            AnalysisArticle(
+                id=id2,
+                title="Story 2",
+                url="https://example.com/2",
+                feed_summary=None,
+                published_at=now,
+                language=None,
+                attempt_count=1,
+                family_id=None,
+                source_name=None,
+                source_slug=None,
+                source_origin_group=None,
+                fetch_policy=SourceFetchPolicy.SUMMARY_ONLY,
+                paywall=True,
+            ),
+        ]
         stmt = session.execute.call_args.args[0]
         sql = str(
             stmt.compile(
@@ -58,19 +123,19 @@ class TestClaimIds:
                 compile_kwargs={"literal_binds": True},
             )
         )
+        assert "WITH claimed AS" in sql
         assert "FOR UPDATE SKIP LOCKED" in sql
         assert "LIMIT 10" in sql
         assert "attempt_count < 3" in sql
         assert "worker-a" in sql
         assert "ANALYZING" in sql
-        assert "RETURNING articles.id" in sql
-        assert "articles.title" not in sql.split("RETURNING", 1)[1]
+        assert "LEFT OUTER JOIN sources" in sql
 
     def test_rejects_non_positive_limit(self) -> None:
         session = AsyncMock()
         with pytest.raises(ValueError, match="claim limit"):
             asyncio.run(
-                queue.claim_ids(
+                queue.claim_for_analysis(
                     session,
                     status=IngestStatus.NEW,
                     limit=0,
@@ -96,7 +161,7 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 ids = [article.id for article in articles]
 
             async with factory() as session:
-                first = await queue.claim_ids(
+                first = await queue.claim_for_analysis(
                     session,
                     status=IngestStatus.NEW,
                     limit=2,
@@ -106,7 +171,7 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 await session.commit()
 
             async with factory() as session:
-                second = await queue.claim_ids(
+                second = await queue.claim_for_analysis(
                     session,
                     status=IngestStatus.NEW,
                     limit=2,
@@ -115,13 +180,17 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
                 )
                 await session.commit()
 
-            assert len(first) == 2
-            assert len(second) == 1
-            assert set(first).isdisjoint(set(second))
+            first_ids = {article.id for article in first}
+            second_ids = {article.id for article in second}
+            assert len(first_ids) == 2
+            assert len(second_ids) == 1
+            assert first_ids.isdisjoint(second_ids)
 
             async with factory() as session:
                 claimed_rows = (
-                    await session.execute(select(Article).where(Article.id.in_(first)))
+                    await session.execute(
+                        select(Article).where(Article.id.in_(first_ids))
+                    )
                 ).scalars().all()
             assert all(
                 article.ingest_status is IngestStatus.ANALYZING

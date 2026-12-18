@@ -8,18 +8,20 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hermes_db.enums import IngestStatus
+from hermes_db.enums import IngestStatus, SourceFetchPolicy
 from hermes_db.models.articles.article import Article
+from hermes_db.models.source import Source
+from hermes_db.queries.articles.article import AnalysisArticle
 
 
-async def claim_articles(
+async def claim_for_analysis(
     session: AsyncSession,
     *,
     status: IngestStatus,
     limit: int,
     worker_id: str,
     max_attempts: int,
-) -> list[uuid.UUID]:
+) -> list[AnalysisArticle]:
     if limit <= 0:
         raise ValueError("claim limit must be positive.")
     candidates = (
@@ -33,7 +35,7 @@ async def claim_articles(
         .with_for_update(skip_locked=True)
         .scalar_subquery()
     )
-    stmt = (
+    claimed = (
         update(Article)
         .where(Article.id.in_(candidates))
         .values(
@@ -43,11 +45,65 @@ async def claim_articles(
             attempt_count=Article.attempt_count + 1,
             last_error=None,
         )
-        .execution_options(synchronize_session=False)
-        .returning(Article.id)
+        .returning(
+            Article.id,
+            Article.title,
+            Article.url,
+            Article.feed_summary,
+            Article.published_at,
+            Article.language,
+            Article.attempt_count,
+            Article.family_id,
+            Article.source_id,
+        )
+        .cte("claimed")
     )
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    stmt = (
+        select(
+            claimed.c.id,
+            claimed.c.title,
+            claimed.c.url,
+            claimed.c.feed_summary,
+            claimed.c.published_at,
+            claimed.c.language,
+            claimed.c.attempt_count,
+            claimed.c.family_id,
+            Source.name.label("source_name"),
+            Source.slug.label("source_slug"),
+            Source.origin_group.label("source_origin_group"),
+            Source.fetch_policy,
+            Source.paywall,
+        )
+        .select_from(claimed.outerjoin(Source, Source.id == claimed.c.source_id))
+        .order_by(
+            claimed.c.published_at.desc().nulls_last(),
+            claimed.c.id.asc(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        AnalysisArticle(
+            id=row.id,
+            title=row.title,
+            url=row.url,
+            feed_summary=row.feed_summary,
+            published_at=row.published_at,
+            language=row.language,
+            attempt_count=row.attempt_count,
+            family_id=row.family_id,
+            source_name=row.source_name,
+            source_slug=row.source_slug,
+            source_origin_group=row.source_origin_group,
+            fetch_policy=(
+                row.fetch_policy
+                if row.fetch_policy is not None
+                else SourceFetchPolicy.SUMMARY_ONLY
+            ),
+            paywall=row.paywall if row.paywall is not None else True,
+        )
+        for row in rows
+    ]
 
 
 async def mark(

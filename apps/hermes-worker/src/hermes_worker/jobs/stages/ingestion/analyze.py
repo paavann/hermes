@@ -117,19 +117,17 @@ class AnalyzeStage:
 
         # 1. claim new articles and load their source fetch policies.
         async with ctx.session_factory() as session:
-            article_ids = await queue_queries.claim_articles(
+            articles = await queue_queries.claim_for_analysis(
                 session,
                 status=IngestStatus.NEW,
                 limit=max_articles,
                 worker_id=ctx.identity.id,
                 max_attempts=settings.ARTICLE_MAX_ATTEMPTS,
             )
-            stats.add("claimed", len(article_ids))
-            if not article_ids:
+            stats.add("claimed", len(articles))
+            if not articles:
                 return stats
-            articles = await article_queries.load_for_analysis(session, article_ids)
             await session.commit()
-            stats.add("loaded", len(articles))
 
         # 2. split into prompt-sized groups and run http/llm work concurrently
         # with no DB connections held open.

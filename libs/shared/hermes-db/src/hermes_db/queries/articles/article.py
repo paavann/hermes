@@ -11,7 +11,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from hermes_db.enums import (
     ArticleBodySource,
@@ -213,46 +212,6 @@ async def list_by_ingest_status(
     )
     result = await session.execute(stmt)
     return list(result.scalars().all())
-
-
-async def load_for_analysis(
-    session: AsyncSession,
-    article_ids: Sequence[uuid.UUID],
-) -> list[AnalysisArticle]:
-    """Load article snapshots with source fetch policies for analysis."""
-    if not article_ids:
-        return []
-    stmt = (
-        select(Article)
-        .where(Article.id.in_(article_ids))
-        .options(selectinload(Article.source))
-    )
-    result = await session.execute(stmt)
-    snapshots: list[AnalysisArticle] = []
-    for article in result.scalars().all():
-        source = article.source
-        snapshots.append(
-            AnalysisArticle(
-                id=article.id,
-                title=article.title,
-                url=article.url,
-                feed_summary=article.feed_summary,
-                published_at=article.published_at,
-                language=article.language,
-                attempt_count=article.attempt_count,
-                family_id=article.family_id,
-                source_name=source.name if source else None,
-                source_slug=source.slug if source else None,
-                source_origin_group=source.origin_group if source else None,
-                fetch_policy=(
-                    source.fetch_policy
-                    if source
-                    else SourceFetchPolicy.SUMMARY_ONLY
-                ),
-                paywall=source.paywall if source else True,
-            )
-        )
-    return snapshots
 
 
 async def save_text(

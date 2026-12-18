@@ -190,7 +190,6 @@ def _patch_services(
     candidates: list[object] | None = None,
 ) -> tuple[MagicMock, MagicMock, MagicMock, MagicMock]:
     analysis = MagicMock()
-    analysis.load_for_analysis = AsyncMock(return_value=articles)
     analysis.save_text = AsyncMock()
     analysis.save_embedding = AsyncMock()
     analysis.finalize = AsyncMock()
@@ -206,9 +205,7 @@ def _patch_services(
     families.add_member = AsyncMock()
 
     queue = MagicMock()
-    queue.claim_ids = AsyncMock(
-        return_value=[article.id for article in articles]
-    )
+    queue.claim_for_analysis = AsyncMock(return_value=articles)
     queue.fail_id = AsyncMock(return_value=IngestStatus.NEW)
     queue.release = AsyncMock()
     return analysis, labels, families, queue
@@ -260,7 +257,6 @@ def test_analyze_accepts_event_and_creates_family() -> None:
     )
 
     assert stats["claimed"] == 1
-    assert stats["loaded"] == 1
     assert stats["fetch_skipped"] == 1
     assert stats["text_feed_summary"] == 1
     assert stats["labels_new"] == 1
@@ -440,7 +436,7 @@ def test_analyze_skips_when_budget_is_empty() -> None:
     )
 
     assert stats == {"budget_empty": 1}
-    queue.claim_ids.assert_not_awaited()
+    queue.claim_for_analysis.assert_not_awaited()
 
 
 def test_analyze_adds_member_to_existing_family() -> None:
@@ -536,12 +532,12 @@ def test_analyze_does_not_leak_uncommitted_families_on_rollback() -> None:
     ctx = _batch_context(ai, label_batch_size=1, sessions=sessions)
     analysis, labels, families, queue = _patch_services(articles=articles)
 
-    # Sessions opened in order: claim, load, group1 save_text, group1 list_labels,
+    # Sessions opened in order: claim, group1 save_text, group1 list_labels,
     # group2 save_text, group2 list_labels, read_candidates, group1 persist (fail),
     # group2 persist, failures persist.
     def _factory() -> AsyncMock:
         session = AsyncMock()
-        if len(sessions) == 7:
+        if len(sessions) == 6:
             session.commit.side_effect = RuntimeError("commit failed")
         cm = AsyncMock()
         cm.__aenter__ = AsyncMock(return_value=session)
