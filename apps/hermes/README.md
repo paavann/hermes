@@ -58,8 +58,8 @@ Mapbox GL JS requires browser globals (`window`, `document`, and WebGL contexts)
 ```mermaid
 flowchart LR
     subgraph ClientUI ["React 19 Frontend (apps/hermes)"]
-        MapView["MapView (WebGL Canvas)\nClusters • Relationships • StoryPanel"]
-        Zustand["useMapStore (Zustand)\nViewport • Selection • Links Toggle"]
+        MapView["MapView (WebGL Canvas)\nStory Pins • Density • Corridors • StoryPanel"]
+        Zustand["useMapStore (Zustand)\nViewport • Selection • Layers & Filters"]
         ReactQuery["TanStack Query Hooks\nuseMapSnapshot • useEventDetails\nuseThreadDetails"]
     end
 
@@ -82,9 +82,9 @@ flowchart LR
 ```
 
 - **Snapshot-First Data Flow**: `useMapSnapshot` loads the complete active event/relationship world snapshot on mount and refreshes it every 15 minutes; Mapbox culls/clusters locally, and panning updates viewport telemetry and chat scope only. The viewport-scoped bbox hooks remain as fallbacks.
-- **Single Source of Truth**: Viewport coordinates (`north`, `south`, `east`, `west`), event selection (`selectedEventId`), timeline mode (`isTlMode`), relationship layer visibility (`showRelationships`), and chat citation highlights (`citedEvents`) reside in [`useMapStore`](../../libs/map/src/lib/store/store.ts). Active story thread selection syncs with the URL `?thread=<id>` query parameter in [`app/routes/map.tsx`](app/routes/map.tsx).
+- **Single Source of Truth**: Viewport coordinates (`north`, `south`, `east`, `west`), event selection (`selectedEventId`), timeline mode (`isTlMode`), layer toggles (`showRelationships`, `showArcs`, `showDensity`, `showAllEdges`), relationship type filters (`enabledRelationshipTypes`, `hoveredRelationshipType`), and chat citation highlights (`citedEvents`) reside in [`useMapStore`](../../libs/map/src/lib/store/store.ts). Active story thread selection syncs with the URL `?thread=<id>` query parameter in [`app/routes/map.tsx`](app/routes/map.tsx).
 - **Decoupled Configuration**: Credentials and API base URLs are provided declaratively to domain hooks via [`MapConfigProvider`](../../libs/map/src/lib/config-context.tsx) and [`ChatConfigProvider`](../../libs/chat), preventing libraries from directly referencing `import.meta.env`.
-- **Conversational RAG**: [`ChatPanel`](../../libs/chat) is an overlay over the map, not a route. It attaches live map `context` (`selectedEventId`, `viewport`) so the planner resolves scope automatically, streams answers from `POST /api/v1/chat`, renders citations, and forwards cited event coordinates to `useMapStore.focusEvent`. While timeline mode or a story thread drawer is open, the chat overlay is hidden (not unmounted) to keep its conversation state intact.
+- **Conversational RAG**: [`ChatPanel`](../../libs/chat) is an overlay over the map, not a route. `EventPopup`'s `EXPLORE` action explicitly pins an event (`pinnedEvent` in `app/routes/map.tsx`) to `ChatContextBar` (`DETACH` clears it). `ChatPanel` attaches live map `context` (`pinnedEvent`, `viewport`) so the planner defaults to the visible viewport when bounds are present and routes follow-ups to the pinned event, streams answers from `POST /api/v1/chat`, renders `VIEWPORT` / `EVENT` / `GLOBAL` scope chips and citations, and forwards `[E#]` / `[T#]` citations to `useMapStore.focusEvent` and `setTlMode(true, source.event_id)`. While timeline mode or a story thread drawer is open, the chat overlay is hidden (not unmounted) to keep its conversation state intact.
 
 ---
 

@@ -18,11 +18,11 @@ The library is completely decoupled from database ORM models and persistence lay
 2. **Observability & Tracing via Langfuse**:
    Full trace observability powered by the **Langfuse Python SDK v3** (`langfuse>=3.0.0`). Extractor methods are decorated with `@observe(as_type="span", ...)` to record latencies, tokens, and execution states without collecting sensitive input/output text (`capture_input=False, capture_output=False`).
 3. **Grounded Geocoding Shield**:
-   Enforces OpenStreetMap's 1 req/s acceptable use policy via an asynchronous token-bucket rate limiter (`NominatimResilienceManager`). Features positive in-memory/database caching, in-flight coroutine deduplication (coalescing), circuit breaking (120s cooldown), and negative caching for unresolvable entities.
+   Enforces OpenStreetMap's 1 req/s acceptable use policy via an asynchronous token-bucket rate limiter (`NominatimResilienceManager`). Features `v2` cache keys preserving trailing region codes (e.g., `"Springfield, IL"`), positive in-memory/database caching, in-flight coroutine deduplication (coalescing), circuit breaking (120s cooldown), and negative caching for unresolvable entities.
 4. **Vector Embeddings Generation**:
    Generates 2048-dimensional dense vectors using `nvidia_nim/nvidia/nemotron-3-embed-1b` for approximate nearest-neighbor deduplication in PostGIS before LLM extraction passes.
 5. **Conversational RAG Engine**:
-   Builds a LangGraph `StateGraph` that plans retrieval, runs hybrid local search plus optional Tavily web search, streams grounded answers, and emits citation markers. `ChatEngine` is transport-agnostic and accepts a `ChatRetriever` implementation plus an optional `BaseCheckpointSaver` supplied by the host application.
+   Builds a LangGraph `StateGraph` that plans retrieval (defaulting to `viewport` when bounds are attached), runs hybrid local search plus optional Tavily web search, streams grounded answers, emits `marker`-tagged citation records, and normalizes bare citation markers (`normalize_bare_markers`). `ChatEngine` is transport-agnostic and accepts a `ChatRetriever` implementation plus an optional `BaseCheckpointSaver` supplied by the host application.
 
 ---
 
@@ -35,6 +35,7 @@ Langfuse tracing provides visibility into model routing, latencies, and token sp
   - `article-label` (`LabelExtractor.label_batch`): Batch article classification, fact extraction, entities, and location tagging.
   - `event-adjudicate` (`PairAdjudicator.adjudicate_articles`): Pairwise article-to-event clustering adjudication.
   - `event-merge-adjudicate` (`PairAdjudicator.adjudicate_events`): Pairwise duplicate-event merge adjudication.
+  - `event-consolidate` (`PairAdjudicator.consolidate`): Group-level same-occurrence consolidation within story threads.
   - `event-describe` (`DescribeExtractor.describe`): Event headline, summary, impact/scope, location, and actor extraction.
   - `event-relationship` (`RelationshipExtractor.classify`): Pairwise cross-event relationship classification (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, `NONE`).
   - `thread-assign` (`ThreadAssigner.assign`): Story thread assignment or new thread naming.

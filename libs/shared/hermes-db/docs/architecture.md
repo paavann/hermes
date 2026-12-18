@@ -34,8 +34,8 @@ The design goal is strict encapsulation of all database concerns: consumer appli
 
 | Consumer | Invocation Mechanism | Primary Services & Models |
 | :--- | :--- | :--- |
-| `apps/hermes-api` | FastAPI lifespan `init_db` / `close_db`, `Depends(get_db)` | `EventService` (map bbox, FTS, detail), `SearchService`, `EventRelationshipService`, `EventTlService`, `ThreadService`, `GeocodeCacheService` |
-| `apps/hermes-worker` | CLI batch jobs via `db_lifespan()` | `ArticleService`, `ArticleAnalysisService`, `ArticleFamilyService`, `EventAssignmentService`, `EventScoringService`, `EventMembershipService`, `EventMergeService`, `EventRelationshipService`, `EventLifecycleService`, `ThreadService`, `MaintenanceService` |
+| `apps/hermes-api` | FastAPI lifespan `init_db` / `close_db`, `Depends(get_db)` | `queries.events.read` (snapshot, bbox, FTS, detail), `queries.events.relationships`, `SearchService`, `EventTlService`, `ThreadService`, `GeocodeCacheService` |
+| `apps/hermes-worker` | CLI batch jobs via `db_lifespan()`, `advisory_lock` | `queries.articles.*`, `queries.events.*`, `queries.sources`, `ClusterDecisionService`, `ThreadService`, `MaintenanceService`, `reset_local_schema` |
 | Alembic CLI | `npx nx run hermes-db:migrate` / `makemigrations` | `migrations/env.py`, `Base.metadata` |
 | Unit Tests | Pure in-memory SQLite / mock session tests | Models, Enums, Math formulas, SQL expression compilation |
 
@@ -43,13 +43,13 @@ The design goal is strict encapsulation of all database concerns: consumer appli
 
 1. **Unidirectional Dependency**: `hermes-db` never imports application code.
 2. **Inversion of Control (IoC) for Configuration**: Domain code never inspects `os.environ` or `.env` files. Consumers load environment variables and pass validated connection strings to `init_db(db_url)`. Standalone Alembic CLI is the sole exception (`migrations/env.py`).
-3. **Transaction Boundaries Belong to Callers (With Explicit Cache Exceptions)**: Ingestion, clustering, scoring, merging, relationship, thread, and maintenance domain services (`EventScoringService`, `EventMergeService`, etc.) **never commit** transactions (`await session.commit()`), calling `await session.flush()` when generated IDs are required so the orchestrating worker stage owns commit/rollback. The two explicit exceptions are `GeocodeCacheService.save_geocode_result` (`geocode.py`) and `EventTlService` (`tl.py`), which commit directly to persist lookup cache entries and timeline state transitions independently.
-4. **Statement Caching Disabled**: Every engine instance configures `connect_args={"statement_cache_size": 0}` to support transaction-mode connection poolers (e.g. PgBouncer on Neon Serverless).
+3. **Transaction Boundaries Belong to Callers (With Explicit Cache Exceptions)**: Query modules and domain services (`queries.events.scoring`, `queries.events.merge`, `ThreadService`, etc.) **never commit** transactions (`await session.commit()`), calling `await session.flush()` when generated IDs are required so the orchestrating worker stage owns commit/rollback. The explicit exceptions are `GeocodeCacheService.save_geocode_result` (`geocode.py`), `EventTlService` (`tl.py`), and `reset_local_schema` (`reset.py`), which commit directly.
+4. **Statement Caching Disabled & Binary Vector Codecs**: Every engine instance configures `connect_args={"statement_cache_size": 0}` for transaction-mode connection poolers (PgBouncer on Neon Serverless) and registers binary `pgvector` encoders/decoders (`vector`, `halfvec`, `sparsevec`) via `register_pgvector_on_engine(engine)` (`pgvector_codecs.py`).
 5. **Direct SQL Coordinate Projection**: Longitude and latitude are projected via `ST_X` and `ST_Y` in SQL expressions rather than serializing/deserializing WKB geometry objects on the client.
 6. **Alembic-Only Schema Evolution**: Schema mutations are executed strictly via Alembic revisions. Raw SQL DDL and `Base.metadata.create_all()` are strictly prohibited.
 7. **Spatial Coordinate Standard**: All stored locations are `POINT` geometries in SRID 4326, ordered `(longitude, latitude)`.
 8. **No Redundant Tables or Columns**: Defer to minimum justified schema. Embeddings live directly on `articles.embedding`, `events.embedding`, and `threads.embedding` as deferred `HALFVEC(2048)` columns. Deferral keeps the ~4 KB vectors out of ordinary entity selects (map snapshot, bbox, and ledger reads) and out of the DB→API transfer; vector-consuming services select the column explicitly.
-9. **Typed Map Row Contract**: `EventService.get_events_by_bbox` and `get_map_events` return the `MapEventRow` protocol (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy's `Row` typing is positional, so the labeled attributes are asserted once at the query boundary and shared with `hermes-api` projections instead of being redeclared per consumer.
+9. **Typed Map Row Contract**: `queries.events.read.get_events_by_bbox` and `get_map_events` return the `MapEventRow` protocol (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy's `Row` typing is positional, so the labeled attributes are asserted once at the query boundary and shared with `hermes-api` projections instead of being redeclared per consumer.
 
 ---
 
@@ -298,7 +298,7 @@ NEW ──► ANALYZING ──► LABELED ──► CLUSTERED
           FAILED        REJECTED (with reject_stage and reject_reason)
 ```
 
-- **Concurrency Control**: Stages claim batches via `ArticleQueue` using atomic PostgreSQL row locks:
+- **Concurrency Control**: Stages claim batches via `queries.articles.queue.claim_for_analysis` using atomic PostgreSQL row locks:
   ```sql
   UPDATE articles
   SET ingest_status = 'ANALYZING',
@@ -314,7 +314,7 @@ NEW ──► ANALYZING ──► LABELED ──► CLUSTERED
   )
   RETURNING *;
   ```
-- **Abandonment & Requeuing**: `attempt_count` tracks retries. If an ephemeral worker dies, claims older than `ARTICLE_CLAIM_STALE_MINUTES` are cleared by `MaintenanceService.requeue_stale_claims()` or transitioned to `FAILED` once `attempt_count >= ARTICLE_MAX_ATTEMPTS (3)`.
+- **Abandonment & Requeuing**: `attempt_count` tracks retries. If an ephemeral worker dies, claims older than `ARTICLE_CLAIM_STALE_MINUTES` are cleared by `queries.articles.queue.requeue_stale` or transitioned to `FAILED` once `attempt_count >= ARTICLE_MAX_ATTEMPTS (3)`.
 - **Rejection Tracking**: Articles failing event criteria or factual quality checks are marked `REJECTED` with `reject_stage` (`LABEL` or `GATE`), `reject_reason`, and `rejected_at`.
 
 ### 3.3 Article Embeddings
@@ -352,7 +352,7 @@ Wire services (Reuters, AP, AFP) are syndicated across hundreds of regional publ
   2. Any one of the following holds:
      - Title SimHash Hamming distance $\le 3$; OR
      - Body SimHash Hamming distance $\le 6$; OR
-     - Text embedding cosine similarity $\ge 0.97$.
+     - Text embedding cosine similarity $\ge 0.97$ (matched in Postgres via `queries.articles.family.find_best_embedding_match` without downloading candidate vectors).
 - **Verification Impact**: When corroborating an event, multiple articles belonging to the same `family_id` count as a single piece of origin evidence.
 
 ---
@@ -388,7 +388,7 @@ The `Event.member_hash` column holds a SHA-256 fingerprint of the event's curren
 
 Each event maintains an integer `version` counter:
 - **Controlled Invalidation**: `version` is incremented only when material user-facing attributes change (`ai_headline`, `ai_summary`, `location`, `category`). Minor score adjustments or non-material member joins do not bump `version`.
-- **Causality Cache Alignment**: `EventMergeService.merge` clears `event_timelines.event_version = None` (and marks victim rows `FAILED`), while `event_timelines.event_version` exists as a provenance column for future staleness checks (`TlService` in `hermes-api` does not yet compare or populate `event_version` automatically; pass `?force_refresh=true` to bypass a `READY` cache entry).
+- **Causality Cache Alignment**: `queries.events.merge.merge` clears `event_timelines.event_version = None` (and marks victim rows `FAILED`), while `event_timelines.event_version` exists as a provenance column for future staleness checks (`TlService` in `hermes-api` does not yet compare or populate `event_version` automatically; pass `?force_refresh=true` to bypass a `READY` cache entry).
 
 ### 5.5 Non-Destructive Event Merging (`merged_into_id`)
 
@@ -396,13 +396,13 @@ When two existing events are determined to represent the same incident:
 - Merged events are **never deleted**.
 - The victim event has its status updated to `EventStatus.MERGED`, and its `merged_into_id` is set to the survivor's ID.
 - Active members are transferred to the survivor event.
-- `EventMergeService.resolve_event_id()` recursively follows redirect chains to guarantee that bookmarks, API clients, and timeline queries always resolve to the canonical active survivor.
+- `queries.events.merge.resolve_event_id()` recursively follows redirect chains to guarantee that bookmarks, API clients, and timeline queries always resolve to the canonical active survivor.
 
 ---
 
 ## 6. Verification Engine
 
-The verification engine (`libs/shared/hermes-db/src/hermes_db/services/verification.py`) computes an event's corroboration status purely from its current member articles and their source syndication families.
+The verification engine (`libs/shared/hermes-db/src/hermes_db/queries/events/verification.py`) computes an event's corroboration status purely from its current member articles and their source syndication families.
 
 ### 6.1 Status Taxonomy
 
@@ -427,7 +427,7 @@ Ten regional newspapers publishing the exact same AP wire story share one family
 
 ## 7. Unified Importance Scoring & Selection Tiers
 
-Hermes uses a single, authoritative, explainable `importance_score` (0–100) computed by `EventScoringService` (`SCORE_VERSION = "score-v2"`). Legacy metrics (`trending_score`, `popularity_score`, `velocity`, `confidence`) have been removed.
+Hermes uses a single, authoritative, explainable `importance_score` (0–100) computed by `queries/events/scoring.py` (`SCORE_VERSION = "score-v2"`). Legacy metrics (`trending_score`, `popularity_score`, `velocity`, `confidence`) have been removed.
 
 ### 7.1 The Scoring Formula
 
@@ -516,22 +516,22 @@ Managed by `ThreadService.run_lifecycle()`:
 
 ## 9. Non-Destructive Event Merge & Reconciliation
 
-During hourly build cycles, `hermes-worker` searches for duplicate events created in separate batches. `EventMergeService` handles reconciliation without data loss.
+During hourly build cycles, `hermes-worker` searches for duplicate events created in separate batches. `queries/events/merge.py` handles reconciliation without data loss.
 
 ### 9.1 Merge Execution Flow
 
 ```mermaid
 sequenceDiagram
     participant Worker as hermes-worker
-    participant MergeSvc as EventMergeService
+    participant Merge as queries.events.merge
     participant DB as Postgres (Session)
 
-    Worker->>MergeSvc: merge(survivor_id, victim_id)
-    MergeSvc->>DB: Reassign active EventMembers & Articles (victim -> survivor)
-    MergeSvc->>DB: Mark victim EventTl rows FAILED (clear nodes/edges)
-    MergeSvc->>DB: Delete direct edges & repoint third-party EventRelationships
-    MergeSvc->>DB: Set victim status = MERGED, merged_into_id = survivor_id
-    MergeSvc->>DB: Recompute survivor aggregates & clear member_hash
+    Worker->>Merge: merge(session, survivor_id, victim_id)
+    Merge->>DB: Reassign active EventMembers & Articles (victim -> survivor)
+    Merge->>DB: Mark victim EventTl rows FAILED (clear nodes/edges)
+    Merge->>DB: Delete direct edges & repoint third-party EventRelationships
+    Merge->>DB: Set victim status = MERGED, merged_into_id = survivor_id
+    Merge->>DB: Recompute survivor aggregates & clear member_hash
     Note over DB: Caller commits transaction
 ```
 
@@ -539,7 +539,7 @@ sequenceDiagram
 2. **Member & Article Reassignment**: Current `event_members` and `articles` belonging to the victim are updated with `event_id = survivor.id`.
 3. **Timeline Invalidation & Relationship Repointing**: Existing `EventTl` rows on the victim are marked `EventTlStatus.FAILED` with cleared graphs (`event_version=None`). Direct survivor↔victim `EventRelationship` rows are deleted, and third-party `event_relationships` referencing the victim are repointed to the survivor (deduplicating pair collisions via `_repoint_relationships`).
 4. **Status Update & Inheritance**: The victim is marked `EventStatus.MERGED` with `merged_into_id = survivor.id` (preserving coordinates/summary for auditability). If the survivor lacks a `thread_id`, it inherits the victim's `thread_id`.
-5. **Re-aggregation**: `EventMembershipService.recompute(survivor.id)` refreshes source counts, independent origin counts, verification status, centroid location, and clears `member_hash` for re-synthesis.
+5. **Re-aggregation**: `queries.events.membership.recompute(session, survivor_id)` refreshes source counts, independent origin counts, verification status, centroid location, and clears `member_hash` for re-synthesis.
 
 ---
 
@@ -646,40 +646,47 @@ All 28 migrations are maintained linearly in `libs/shared/hermes-db/migrations/v
 
 ---
 
-## 13. Service Layer Architecture & Boundaries
+## 13. Query Modules & Service Layer Architecture
 
-The service layer is structured to enforce single-responsibility boundaries and prevent transaction entanglement:
+Persistence logic is split between stateless async query modules (`queries/`) and stateful domain/orchestration services (`services/`), preventing transaction entanglement:
 
+```text
+src/hermes_db/
+├── locks.py                     # Session-level PostgreSQL advisory_lock helper
+├── pgvector_codecs.py           # Binary asyncpg vector/halfvec/sparsevec codec registration
+├── queries/
+│   ├── articles/
+│   │   ├── article.py           # Article CRUD, ledger insertion, embeddings, finalization
+│   │   ├── family.py            # Syndication family creation, candidate lookup, Postgres cosine match
+│   │   ├── label.py             # ArticleLabel persistence and idempotent upserts
+│   │   └── queue.py             # FOR UPDATE SKIP LOCKED claim acquisition and status counts
+│   ├── events/
+│   │   ├── assignment.py        # Batched ANN + country-blocked candidate recall and event creation
+│   │   ├── lifecycle.py         # Deterministic ACTIVE -> STALE -> ARCHIVED transitions
+│   │   ├── membership.py        # Member attachment/detachment, aggregate recalculation
+│   │   ├── merge.py             # Non-destructive event merge and redirect resolution
+│   │   ├── read.py              # Read-side event queries (snapshot, bbox, FTS, detail)
+│   │   ├── relationships.py     # Batched relationship recall, upsert, bbox & detail queries
+│   │   ├── scoring.py           # Deterministic importance score formula and tier assignment
+│   │   └── verification.py      # Independent origin derivation and status calculation
+│   └── sources.py               # Source feed synchronization and status tracking
+└── services/
+    ├── cluster_decision.py      # Single & batched pairwise cluster decision caching (pair_hash)
+    ├── geocode.py               # Read/write access to geocode_cache
+    ├── maintenance.py           # Count reconciliation, consistency reporting, retention sweeps
+    ├── reset.py                 # Local schema/extension reset helper
+    ├── search.py                # Hybrid reciprocal-rank fusion and text search
+    ├── thread.py                # Thread CRUD, batched candidate ranking, and lifecycle sweeps
+    └── tl.py                    # Event causality timeline persistence
 ```
-src/hermes_db/services/
-├── article.py             # Article CRUD, ledger queries, claim queue acquisition
-├── article_analysis.py    # Article analysis persistence and status updates
-├── article_family.py      # Syndication family creation, attachment, and lookup
-├── article_label.py       # Article label persistence
-├── cluster_decision.py    # Pairwise cluster decision caching (pair_hash)
-├── event.py               # Read-side event queries (bounding box, FTS, detail)
-├── event_assignment.py    # Event candidate loading for article assignment
-├── event_lifecycle.py     # Deterministic ACTIVE -> STALE -> ARCHIVED state machine
-├── event_membership.py    # Member attachment, detachment, aggregate recalculation
-├── event_merge.py         # Non-destructive event merge and redirect resolution
-├── event_relationship.py  # Relationship candidate recall, upsert, bbox & detail queries
-├── event_scoring.py       # Deterministic importance score formula and tier assignment
-├── geocode.py             # Read/write access to geocode_cache
-├── maintenance.py         # Count reconciliation, consistency reporting, retention sweeps
-├── search.py              # Hybrid reciprocal-rank fusion and text search
-├── source.py              # Source feed synchronization and status tracking
-├── thread.py              # Thread CRUD, candidate ranking, and lifecycle sweeps
-├── tl.py                  # Event causality timeline persistence
-└── verification.py        # Independent origin derivation and status calculation
-```
 
-### 13.1 Service Guidelines
+### 13.1 Guidelines
 
 1. **Pure Async Operations**: All database operations use `AsyncSession` methods (`execute`, `scalars`, `get`).
-2. **Explicit Dependency Injection**: Services accept `AsyncSession` in their constructor:
+2. **Explicit Session Passing**: Query functions accept `AsyncSession` directly, and services accept `AsyncSession` in their constructor:
    ```python
-   service = EventScoringService(session)
-   await service.rescore(event_id, now=datetime.now(UTC))
+   from hermes_db.queries.events import scoring
+   await scoring.rescore(session, event_id, now=datetime.now(UTC))
    ```
-3. **No Hidden Commits (With Explicit Cache Exceptions)**: Core ingestion, clustering, scoring, merge, relationship, thread, and maintenance services never invoke `session.commit()`, calling `await session.flush()` when a database-generated ID is needed. Only `GeocodeCacheService.save_geocode_result` (`geocode.py`) and `EventTlService` (`tl.py`) commit directly so cache entries and timeline status transitions persist independently.
-4. **Read vs. Write Separation**: `EventService` in `event.py` is reserved exclusively for read-side queries, spatial projections, and API responses. Event mutations belong exclusively to `EventMembershipService`, `EventScoringService`, `EventMergeService`, `EventRelationshipService`, or `EventLifecycleService`.
+3. **No Hidden Commits (With Explicit Cache/Reset Exceptions)**: Query modules and core domain services never invoke `session.commit()`, calling `await session.flush()` when a database-generated ID is needed. Only `GeocodeCacheService.save_geocode_result` (`geocode.py`), `EventTlService` (`tl.py`), and `reset_local_schema` (`reset.py`) commit directly.
+4. **Read vs. Write Separation**: `queries.events.read` is reserved exclusively for read-side queries, spatial projections, and API responses. Event mutations belong exclusively to `membership`, `scoring`, `merge`, `relationships`, and `lifecycle`.

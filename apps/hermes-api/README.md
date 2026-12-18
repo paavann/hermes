@@ -16,7 +16,7 @@
 `hermes-api` operates strictly as a **read and synthesis service**:
 
 - **No Background Work**: The API contains zero background schedulers, cron tasks, or ingestion loops. All RSS harvesting, vector embeddings generation, and score decay processes are isolated in [`apps/hermes-worker`](../hermes-worker).
-- **Externalized Data Layer**: All SQLAlchemy 2.0 ORM models (`Event`, `Article`, `ArticleLabel`, `ArticleFamily`, `EventMember`, `EventRelationship`, `Thread`, `EventTl`, `ClusterDecision`, `Source`, `GeocodeCache`) and Alembic migrations reside in [`libs/shared/hermes-db`](../../libs/shared/hermes-db). The API interacts through async sessions (`get_db`) and service facades (`EventService`, `EventRelationshipService`, `ThreadService`, `SearchService`, `EventTlService`, `GeocodeCacheService`).
+- **Externalized Data Layer**: All SQLAlchemy 2.0 ORM models (`Event`, `Article`, `ArticleLabel`, `ArticleFamily`, `EventMember`, `EventRelationship`, `Thread`, `EventTl`, `ClusterDecision`, `Source`, `GeocodeCache`) and Alembic migrations reside in [`libs/shared/hermes-db`](../../libs/shared/hermes-db). The API interacts through async sessions (`get_db`), `hermes_db.queries.events` (`read`, `relationships`), and service facades (`ThreadService`, `SearchService`, `EventTlService`, `GeocodeCacheService`).
 - **Grounded Geocoding**: The API never prompts LLMs for geographic coordinates. Historical and event locations are resolved strictly through [`GeocodingService`](../../libs/shared/hermes-ai/src/hermes_ai/services/geocoding.py) (OpenStreetMap Nominatim with negative caching).
 - **CORS Error Handling**: Custom exception handlers in [`core/errors.py`](src/hermes_api/core/errors.py) explicitly inject origin headers (`_cors_headers(request)`) to prevent Starlette's `ExceptionMiddleware` from masking internal errors behind opaque browser CORS failures.
 - **Graceful Degradation**: If LLM credentials are unconfigured, the server remains operational for spatial queries and gracefully returns `HTTP 503` from timeline synthesis and chat endpoints instead of crashing.
@@ -119,7 +119,7 @@ status(accepted) -> status(planning) -> status(retrieving)
   -> [status(searching)] -> status(generating) -> token* -> sources -> done
 ```
 
-Each `data:` payload includes a `type` field matching the SSE event name. Every `done` event reports provenance counts, coverage, token usage, whether web search was used, and degraded flags. An `error` event is terminal and may replace `done` after the stream opens; its `code` is one of `RETRIEVAL_FAILED`, `MODEL_TIMEOUT`, `STREAM_TIMEOUT`, `MODEL_FAILED`, `INTERNAL_ERROR`, or `CHAT_BUSY`, with a `retryable` hint. While a long stage is pending the server emits `: keepalive` comments at most every 10 seconds.
+Each `data:` payload includes a `type` field matching the SSE event name. Every `sources` event carries each cited source's registry `marker`, and every `done` event reports the resolved `scope`, provenance counts, coverage, token usage, whether web search was used, degraded flags, and the finalized `answer` (with normalized citation brackets). An `error` event is terminal and may replace `done` after the stream opens; its `code` is one of `RETRIEVAL_FAILED`, `MODEL_TIMEOUT`, `STREAM_TIMEOUT`, `MODEL_FAILED`, `INTERNAL_ERROR`, or `CHAT_BUSY`, with a `retryable` hint. While a long stage is pending the server emits `: keepalive` comments at most every 10 seconds.
 
 **Preflight errors** are returned as JSON before the stream opens: `422 VALIDATION_ERROR`, `429 CHAT_RATE_LIMIT_EXCEEDED` or `CHAT_BUDGET_EXHAUSTED` (with `Retry-After` and `X-RateLimit-*` headers), `503 CHAT_BUSY` (concurrency queue timeout), and `503 CHAT_UNAVAILABLE` (chat disabled or model credentials missing).
 
@@ -135,7 +135,7 @@ Returns every active, non-`DROP`, non-merged event with coordinates plus every r
 
 - **Limits**: 5,000 events and 10,000 edges; `truncated` is `true` when either cap is exceeded.
 - **Caching**: The API serializes and gzips the payload once, caches the bytes in-process for 60 s, and sends `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`. A matching `If-None-Match` returns `304 Not Modified`.
-- **Projection**: Events use the shared `MapEventRow` contract and deferred `Event.embedding`, so the ~4 KB vector never crosses the database-to-API boundary.
+- **Projection**: Events use the shared `MapEventRow` contract (`hermes_db.queries.events.read`) and deferred `Event.embedding`, so the ~4 KB vector never crosses the database-to-API boundary. `MapEventResponse` includes `country_code`, `MapRelationshipEdgeResponse` includes `source_country_code` / `target_country_code`, and `ArticleResponse` includes `family_id`.
 
 ```bash
 curl -H "Accept-Encoding: gzip" "http://localhost:8000/api/v1/events/snapshot"

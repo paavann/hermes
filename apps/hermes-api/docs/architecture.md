@@ -18,7 +18,7 @@ This document details the architectural decisions, design tradeoffs, execution p
   - *The Why*: Maintaining ORM models across multiple backend packages invites schema drift and disjoint migration trees.
   - *The Boundary*: All SQLAlchemy 2.0 ORM models (`Event`, `Article`, `ArticleLabel`, `ArticleFamily`, `EventMember`, `EventRelationship`, `ClusterDecision`, `Thread`, `EventTl`, `Source`, `GeocodeCache`) and Alembic migrations reside exclusively in [`libs/shared/hermes-db`](../../../libs/shared/hermes-db). `hermes-api` imports models and services directly and never declares local ORM schemas.
 - **Strict Dependency Injection**:
-  - Route handlers in [`api/v1/`](../src/hermes_api/api/v1) never instantiate database sessions or business services directly; they consume them via FastAPI `Depends()` (`get_db`, `get_event_service`, `get_relationship_service`, `get_tl_service`). This decouples request routing from persistence mechanics and allows test mocking via `dependency_overrides`.
+  - Route handlers in [`api/v1/`](../src/hermes_api/api/v1) never instantiate database sessions directly; they consume `AsyncSession` and service dependencies via FastAPI `Depends()` (`get_db`, `get_map_snapshot_service`, `get_tl_service`) and call query functions in `hermes_db.queries.events`. This decouples request routing from persistence mechanics and allows test mocking via `dependency_overrides`.
 
 ---
 
@@ -32,8 +32,8 @@ sequenceDiagram
     participant Client as WebGL Client (@hermes/map)
     participant API as FastAPI (hermes-api)
     participant Cache as MapSnapshotCache (in-process)
-    participant Svc as EventService (hermes-db)
-    participant Rel as EventRelationshipService
+    participant Read as queries.events.read (hermes-db)
+    participant Rel as queries.events.relationships
     participant PostGIS as PostGIS (Neon PostgreSQL)
 
     Client->>API: GET /api/v1/events/snapshot (If-None-Match: W/"...")
@@ -41,11 +41,11 @@ sequenceDiagram
     alt cached payload is fresh (< 60 s)
         Cache-->>API: pre-serialized body + gzip bytes + ETag
     else cache miss or expired
-        Cache->>Svc: get_map_events(limit=5001)
-        Svc->>PostGIS: Active, located, non-merged, non-DROP events
+        Cache->>Read: get_map_events(db, limit=5001)
+        Read->>PostGIS: Active, located, non-merged, non-DROP events
         Note over PostGIS: Direct projection: ST_X(location) as lon, ST_Y(location) as lat
-        PostGIS-->>Svc: Rows (Event fields + lon, lat + thread name)
-        Cache->>Rel: relationships_for_event_ids(ids, require_both=True)
+        PostGIS-->>Read: Rows (Event fields + lon, lat + thread name)
+        Cache->>Rel: relationships_for_event_ids(db, ids, require_both=True)
         Rel->>PostGIS: Edges whose endpoints are both in the snapshot
         PostGIS-->>Rel: MapRelationshipView rows
         Note over Cache: Derive relationship_count, serialize once, gzip
@@ -62,8 +62,8 @@ sequenceDiagram
 1. **Sub-10ms Spatial Index Scan (Fallback)**: When a client opts into viewport-scoped fetching, PostGIS executes an R-tree search over the spatial GiST index (`idx_events_location`), testing candidate geometries using `ST_Within(location, ST_MakeEnvelope(west, south, east, north, 4326))`.
 2. **Direct Coordinate Projection**: Rather than deserializing Well-Known Binary (WKB) geometry objects in Python, the query projects `ST_X(Event.location)` and `ST_Y(Event.location)` directly in SQL. This strips binary geometry deserialization overhead and transmits native floating-point coordinates directly to Pydantic serialization.
 3. **Filtered Read Set**: Viewport queries exclude merged events (`merged_into_id IS NULL`), `DROP`-tier events, and inactive statuses (`status = 'ACTIVE'`), keeping payloads bounded.
-4. **Viewport Actors & Relationship Links**: `GET /api/v1/events/bbox` and `GET /api/v1/events/` attach `relationship_count` per event via `EventService.relationship_counts` and extracted `actors` (`EventActorItem[]`). `GET /api/v1/events/relationships` (registered before `/{event_id}`) returns cross-event `MapRelationshipEdgeResponse` edges for events intersecting the bounding box (`limit` default `400`, max `1000`), and `GET /api/v1/events/{event_id}` follows `merged_into_id` redirect chains and includes `actors` and connected `EventRelationshipItem` links.
-5. **World Snapshot & HTTP Caching**: `GET /api/v1/events/snapshot` executes two SQL queries (active map events, then edges whose endpoints are both in that set), derives `relationship_count` from the edge list instead of a third query, and caps the payload at 5,000 events / 10,000 edges (`truncated` flags overflow). `MapSnapshotService` serializes and gzips the response once, caches the bytes in-process for 60 s, and serves it with `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`; matching `If-None-Match` requests return `304`. Global `GZipMiddleware` compresses the remaining JSON responses. Snapshot and bbox reads project through the shared `MapEventRow` contract in `hermes_db.services.event`, and because `Event.embedding` is deferred, the ~4 KB vector is never fetched from Postgres for these reads.
+4. **Viewport Actors & Relationship Links**: `GET /api/v1/events/bbox` and `GET /api/v1/events/` attach `relationship_count` per event via `read.relationship_counts` and extracted `actors` (`EventActorItem[]`). `GET /api/v1/events/relationships` (registered before `/{event_id}`) returns cross-event `MapRelationshipEdgeResponse` edges (with `source_country_code` / `target_country_code`) for events intersecting the bounding box (`limit` default `400`, max `1000`), and `GET /api/v1/events/{event_id}` follows `merged_into_id` redirect chains and includes `actors`, connected `EventRelationshipItem` links, and articles with `family_id`.
+5. **World Snapshot & HTTP Caching**: `GET /api/v1/events/snapshot` executes two SQL queries (active map events, then edges whose endpoints are both in that set), derives `relationship_count` from the edge list instead of a third query, and caps the payload at 5,000 events / 10,000 edges (`truncated` flags overflow). `MapSnapshotService` serializes and gzips the response once, caches the bytes in-process for 60 s, and serves it with `ETag`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`, and `Vary: Accept-Encoding`; matching `If-None-Match` requests return `304`. Global `GZipMiddleware` compresses the remaining JSON responses. Snapshot and bbox reads project through the shared `MapEventRow` contract in `hermes_db.queries.events.read` (including `country_code`), and because `Event.embedding` is deferred, the ~4 KB vector is never fetched from Postgres for these reads.
 
 ---
 

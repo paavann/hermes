@@ -90,7 +90,7 @@ flowchart TD
 - **Runtime**: Server-Side Rendering (SSR) running on the Vercel Node.js runtime via `@react-router/node`.
 - **Authentication**: **Clerk** integration via `@clerk/react-router`. Root middleware (`clerkMiddleware`) and `rootAuthLoader` evaluate Clerk session state server-side in [`app/root.tsx`](../apps/hermes/app/root.tsx), `/auth/*` redirects signed-in users to `/map`, and `/map` inspects `userId` via `getAuth` (`{ userId: userId ?? null }`) without forcing a server-side redirect.
 - **Client Rendering**: Mapbox GL JS WebGL canvas runs strictly in client contexts behind dynamic lazy-load boundaries (`React.lazy` + `Suspense`), shielding browser globals (`window`, WebGL context) from Node.js SSR evaluation.
-- **Client Data Synchronization**: Communicates directly with `hermes-api` using `@tanstack/react-query` and `axios` to synchronize viewport bounding boxes (`/api/v1/events/bbox`).
+- **Client Data Synchronization**: Communicates directly with `hermes-api` using `@tanstack/react-query` and `axios` to load the gzipped world snapshot (`GET /api/v1/events/snapshot`), falling back to `/api/v1/events/bbox` and `/api/v1/events/relationships` if needed.
 
 ### B. REST API Service (`apps/hermes-api`)
 - **Hosting Platform**: **Amazon Lightsail Container Services** (`hermes-api`, Nano tier in `ap-southeast-2` / Sydney).
@@ -109,7 +109,7 @@ flowchart TD
 - **Scheduling & Task Tuning**: Three **Amazon EventBridge Scheduler** rules trigger ECS `RunTask` executions with JSON `containerOverrides` for `ingest-articles` (hourly), `build-events` (hourly), and `maintain-events` (daily). Production Task Definition Revision 2 (`hermes-worker:2`) configures `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` for NVIDIA NIM stability.
 - **Ephemeral Run-and-Die Execution Model**:
   - The container entrypoint (`apps/hermes-worker/Dockerfile`) runs `alembic upgrade head` before executing the worker command under [`db_lifespan()`](../apps/hermes-worker/src/hermes_worker/core/lifespan.py).
-  - [`advisory_lock()`](../apps/hermes-worker/src/hermes_worker/jobs/locks.py) handles closed idle Neon connections gracefully on `pg_advisory_unlock` so successful jobs do not exit with status `1`.
+  - [`advisory_lock()`](../libs/shared/hermes-db/src/hermes_db/locks.py) handles closed idle Neon connections gracefully on `pg_advisory_unlock` so successful jobs do not exit with status `1` (lock keys live in [`jobs/locks.py`](../apps/hermes-worker/src/hermes_worker/jobs/locks.py)).
   - Upon completion, the container flushes Langfuse telemetry, disposes pools, and exits (`0` or `1`); stdout/stderr stream to **Amazon CloudWatch Logs** under `/ecs/hermes-worker`.
 
 ### D. Persistence Layer (`libs/shared/hermes-db`)
@@ -119,8 +119,8 @@ flowchart TD
   - `pgvector`: Enables dense vector storage using 16-bit half-precision floats (`halfvec(2048)`) and HNSW index traversal for sub-15ms approximate nearest-neighbor search.
 - **Deferred Embeddings**: `articles.embedding`, `events.embedding`, and `threads.embedding` use SQLAlchemy `deferred=True`, keeping the ~4 KB vectors out of ordinary entity reads (map snapshot, bbox, ledger) and reducing DB→API network transfer. Services that need vectors select the column explicitly.
 - **Connection Management**:
-  - Async driver: `asyncpg` via SQLAlchemy 2.0 AsyncEngine.
-  - Pooled through Neon's built-in **PgBouncer** proxy (transaction pooling).
+  - Async driver: `asyncpg` via SQLAlchemy 2.0 AsyncEngine, with binary `pgvector` codecs (`vector`, `halfvec`, `sparsevec`) registered on every connection via [`pgvector_codecs.py`](../libs/shared/hermes-db/src/hermes_db/pgvector_codecs.py).
+  - Pooled through Neon's built-in **PgBouncer** proxy (transaction pooling); `hermes-worker` narrows its pool to `pool_size=2`, `max_overflow=3`.
   - To prevent transaction-pooling errors with prepared statements, engines are instantiated with `connect_args={"statement_cache_size": 0}`.
   - Schema alterations are managed strictly through **Alembic** migrations.
 
@@ -134,7 +134,7 @@ The worker executes a staged pipeline across separately scheduled commands with 
 flowchart LR
     EventBridge["Amazon EventBridge\n(ingest / build / maintain)"] -->|"ecs:RunTask"| Fargate["Hermes Worker (Fargate)"]
     Fargate --> Lifespan["db_lifespan()\ninit_db -> close_db"]
-    Lifespan --> Jobs["jobs/ runner\nordered stages + advisory lock"]
+    Lifespan --> Jobs["jobs/stages/runner.py\nordered stages + advisory lock"]
     Jobs --> Neon[("Neon PostgreSQL\n(PostGIS + pgvector)")]
     Jobs --> AI["LiteLLM routes\nlabel / adjudicate / describe /\nrelationship / thread"]
     Jobs --> Nom["OSM Nominatim\n1 req/s"]
@@ -157,13 +157,13 @@ All four scheduled commands plus standalone utilities (`audit-sources`, `reset-d
 - Claims use `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED) … RETURNING`, bounded by `ARTICLE_CLAIM_BATCH_SIZE` (`50`).
 - An abandoned `ANALYZING` claim older than `ARTICLE_CLAIM_STALE_MINUTES` (`30`) is requeued by `maintain-events`; exhausted attempts (`ARTICLE_MAX_ATTEMPTS = 3`) become `FAILED`.
 - There is no run-telemetry table. The execution record is the exit code, structured stage logs, and article claim fields (`claimed_at`, `claimed_by`, `attempt_count`, `last_error`).
-- Stages own their transaction boundaries. Worker/event domain services flush without committing (with `GeocodeCacheService.save_geocode_result` on `ctx.geocode_session` and `EventTlService` in `hermes-api` as explicit commit exceptions); a stage crash before commit leaves the claim recoverable.
+- Stages own their transaction boundaries. DB query modules and worker/event domain services flush without committing (with `GeocodeCacheService.save_geocode_result` on `ctx.geocode_session` and `EventTlService` in `hermes-api` as explicit commit exceptions); a stage crash before commit leaves the claim recoverable.
 
 ### 3.3 Bounded Work and Memory
 
 - The Fargate task has 0.25 vCPU and 512 MB RAM. Feeds, articles, transient bodies, and LLM prompts are processed in bounded batches.
 - Network calls are rate-limited: Nominatim at 1 req/s, plus per-route LLM/embedding token buckets (`RPM_LIMIT`, `EMBED_RPM_LIMIT`).
-- LLM stages reserve calls against `MAX_LLM_CALLS_PER_RUN` (`120`). `ANALYZE` stops cleanly on exhaustion and releases remaining claims for the next run.
+- LLM stages reserve calls against `MAX_LLM_CALLS_PER_RUN` (`160`). `ANALYZE` stops cleanly on exhaustion and releases remaining claims for the next run.
 
 ### 3.4 Grounded Geocoding Shield
 
@@ -173,11 +173,11 @@ LLMs never generate coordinates. They return normalized location names, which [`
 
 ## 4. Verification, Unified Importance Scoring & Relationships
 
-Hermes computes one authoritative, deterministic `importance_score` (0–100, `SCORE_VERSION = "score-v2"`) in [`EventScoringService`](../libs/shared/hermes-db/src/hermes_db/services/event_scoring.py) from each event's active syndication-deduplicated members, impact, verification, and age.
+Hermes computes one authoritative, deterministic `importance_score` (0–100, `SCORE_VERSION = "score-v2"`) in [`queries/events/scoring.py`](../libs/shared/hermes-db/src/hermes_db/queries/events/scoring.py) from each event's active syndication-deduplicated members, impact, verification, and age.
 
 ### 4.1 Verification & Syndication Independence
 
-[`compute_verification`](../libs/shared/hermes-db/src/hermes_db/services/verification.py) groups articles by `ArticleFamily` (title/body SimHash or cosine `>= 0.97` within 36 hours) and publisher `origin_group` so wire reprints count as a single independent origin:
+[`compute_verification`](../libs/shared/hermes-db/src/hermes_db/queries/events/verification.py) groups articles by `ArticleFamily` (title/body SimHash or cosine `>= 0.97` within 36 hours) and publisher `origin_group` so wire reprints count as a single independent origin:
 - `CONFIRMED` (`1.00`): `>= 2` independent origins AND `>= 1` member has `certainty == CONFIRMED`.
 - `CORROBORATED` (`0.85`): `>= 2` independent origins without `CONFIRMED` certainty.
 - `SINGLE_SOURCE` (`0.75`): `1` independent origin.
@@ -200,7 +200,7 @@ $$\text{freshness} = e^{-\frac{\text{age\_hours}}{\text{half\_life}}}, \quad \te
 
 - **Pairwise Relationships**: `RelationshipStage` links active/stale events within `10` days using vector similarity, shared actors, and entity overlap, persisting `CAUSED`, `FOLLOW_UP`, `REACTION`, and `RELATED` edges in `event_relationships` (and triggering guarded `SAME_INCIDENT` auto-merges when warranted).
 - **Actors**: `DescribeStage` extracts structured `STATE`/`ORGANIZATION`/`PERSON`/`GROUP` actors (`Event.actors`), geocoding cross-border actor home coordinates via Nominatim.
-- **Story Threads**: `ThreadStage` groups developing and topical arcs into `threads` (`ACTIVE -> DORMANT` at 7 days, `-> ENDED` at 30 days).
+- **Story Threads & Occurrence Consolidation**: `ThreadStage` groups developing and topical arcs into `threads` (`ACTIVE -> DORMANT` at 7 days, `-> ENDED` at 30 days), and `ConsolidateStage` collapses same-occurrence coverage within threads (preserving cross-border distinctions) before pairwise relationship discovery.
 
 ---
 
@@ -302,7 +302,7 @@ sequenceDiagram
 - **Memory**: `ChatEngine` compiles a LangGraph `StateGraph` and checkpoints the `messages` channel per `thread_id`. At startup `hermes-api` opens a health-checked `psycopg_pool.AsyncConnectionPool` (`min_size=0`, `max_size=5`, `max_idle=120`, `prepare_threshold=0`, `check=check_connection`) for `AsyncPostgresSaver` (`CHECKPOINT_DB_URL` or `DB_*`) and runs `setup()`, falling back cleanly to process-local `InMemorySaver` if PostgreSQL checkpoint setup fails.
 - **Retrieval**: `DbChatRetriever` opens a short-lived session, runs hybrid full-text + pgvector retrieval, and closes the session before generation. Tavily is consulted when local coverage is thin or stale; failures degrade to local-only answers.
 - **Guards**: Per-client rate limiting, a daily token budget, and a concurrency semaphore live in `ChatGuards`. They are process-local and reset on restart, matching the single-worker deployment.
-- **Citations**: The `sources` SSE event feeds `@hermes/chat` citation rendering and `useMapStore.citedEvents`. Closing the panel aborts an active stream, marks it `cancelled`, and keeps the client transcript; clearing the conversation generates a new `thread_id`.
+- **Citations**: The `sources` SSE event carries registry `marker` values for `@hermes/chat` citation rendering and `useMapStore.citedEvents`, while `done` returns the resolved `scope` and finalized `answer` (with normalized citation brackets). Clicking `EXPLORE` in `EventPopup` pins an event to `ChatContextBar`; closing the panel aborts an active stream, marks it `cancelled`, and keeps the client transcript, while clearing the conversation generates a new `thread_id`.
 
 ---
 
@@ -328,6 +328,7 @@ Hermes instruments LLM operations using the **Langfuse Python SDK v3** (`langfus
 | `article-label` | `LabelExtractor.label_batch` | Captures batch article classification, claims, entities, and locations. |
 | `event-adjudicate` | `PairAdjudicator.adjudicate_articles` | Records gray-band article-to-event clustering adjudication. |
 | `event-merge-adjudicate` | `PairAdjudicator.adjudicate_events` | Records gray-band duplicate-event merge decisions. |
+| `event-consolidate` | `PairAdjudicator.consolidate` | Groups same-occurrence events inside story threads for consolidation. |
 | `event-describe` | `DescribeExtractor.describe` | Measures event headline, summary, and actor extraction. |
 | `event-relationship` | `RelationshipExtractor.classify` | Traces cross-event relationship classification and `SAME_INCIDENT` checks. |
 | `thread-assign` | `ThreadAssigner.assign` | Traces story thread matching and creation naming. |

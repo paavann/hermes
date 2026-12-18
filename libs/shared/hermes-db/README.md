@@ -1,12 +1,12 @@
 # `hermes-db`
 
-Shared asynchronous persistence library for Hermes. It defines the SQLAlchemy 2.0 models, PostGIS geometry, pgvector HNSW indexes, domain services, and Alembic migrations used by both `hermes-api` and `hermes-worker`.
+Shared asynchronous persistence library for Hermes. It defines the SQLAlchemy 2.0 models, PostGIS geometry, pgvector HNSW indexes and binary codecs, module-level query functions (`queries/`), domain services (`services/`), PostgreSQL advisory locks, and Alembic migrations used by both `hermes-api` and `hermes-worker`.
 
 ## Responsibilities
 
 - Own the database schema as the single source of truth across 11 ORM models: `Source`, `Article`, `ArticleLabel`, `ArticleFamily`, `Event`, `EventMember`, `EventRelationship`, `ClusterDecision`, `Thread`, `EventTl`, and `GeocodeCache`.
-- Provide async services for ingestion queues, article analysis, syndication families, event clustering, verification, deterministic importance scoring, story threads, non-destructive merges, pairwise event relationships, hybrid search, timelines, maintenance/retention, and geocode caching.
-- Initialize the engine and session factory from a URL supplied by the consumer.
+- Provide async query modules (`queries/articles/*`, `queries/events/*`, `queries/sources.py`) and services (`services/*`) for ingestion queues, article analysis, syndication families, event clustering, verification, deterministic importance scoring, story threads, non-destructive merges, pairwise event relationships, hybrid search, timelines, maintenance/retention, local schema resets, and geocode caching.
+- Initialize the engine and session factory from a URL supplied by the consumer, register binary `pgvector` codecs, and expose session-level PostgreSQL advisory locks (`advisory_lock`).
 - Apply every schema change through Alembic.
 
 The library never reads `.env` files or `os.environ`. Consumers validate configuration and call `init_db()` at startup. Alembic's `migrations/env.py` is the only standalone resolver.
@@ -29,43 +29,53 @@ The library never reads `.env` files or `os.environ`. Consumers validate configu
 
 All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware UTC. `Event.articles`, `Event.memberships`, and `EventRelationship` relations use `lazy="raise"`; read paths must eager-load explicitly.
 
-## Services
+## Query Modules & Services
+
+### Query Modules (`src/hermes_db/queries/`)
+
+| Module | Focus |
+| :--- | :--- |
+| `articles/article.py` | URL existence checks, ledger insertion, analysis projections (`AnalysisArticle`, `ArticleLedgerRow`), embeddings, and finalization. |
+| `articles/family.py` | Syndication family creation, candidate lookup, and Postgres-side cosine similarity matching (`find_best_embedding_match`). |
+| `articles/label.py` | `ArticleLabel` lookup and idempotent upsert per prompt version. |
+| `articles/queue.py` | `FOR UPDATE SKIP LOCKED` claim acquisition (`claim_for_analysis`), mark/fail/release, stale-claim requeuing, and status counts. |
+| `events/read.py` | Read-side queries (world snapshot, map bbox, FTS, redirect-aware event detail, relationship counts, `MapEventRow`). |
+| `events/assignment.py` | Unclustered article loading and batched ANN + country-blocked candidate recall (`get_event_candidates`), `member_hash`, and `create_event`. |
+| `events/lifecycle.py` | Deterministic `ACTIVE -> STALE -> ARCHIVED` transitions and stale embedding pruning (`purge_archived_embeddings`). |
+| `events/membership.py` | Member attachment/detachment, origin/count aggregation, centroid updates, and `member_hash` tracking. |
+| `events/merge.py` | Non-destructive duplicate event merging, relationship repointing, timeline invalidation, and redirect chain resolution. |
+| `events/relationships.py` | Batched relationship candidate recall (`batch_neighbor_candidates`), similarity/hash checks, upsert, bbox edge projection, and event detail links. |
+| `events/scoring.py` | Deterministic `score-v2` `importance_score` formula, exponential decay, single-source cap, and hysteresis `SelectionTier` classification. |
+| `events/verification.py` | Independent origin-group derivation (`compute_verification`) and `VerificationStatus` classification. |
+| `sources.py` | Prefetched `sources.json` catalog sync, due-source selection, and fetch health tracking. |
+
+### Services & Infrastructure (`src/hermes_db/services/`, `locks.py`, `pgvector_codecs.py`)
 
 | Module / Class | Focus |
 | :--- | :--- |
-| `ArticleService` (`article.py`) | URL existence checks, ledger queries, and idempotent article insertion. |
-| `ArticleAnalysisService` (`article_analysis.py`) | Analysis result persistence, embeddings, and rejection/labeling state updates. |
-| `ArticleFamilyService` (`article_family.py`) | Syndication family creation, candidate lookup, and attachment. |
-| `ArticleLabelService` (`article_label.py`) | `ArticleLabel` creation and uniqueness lookup per prompt version. |
-| `ClusterDecisionService` (`cluster_decision.py`) | `pair_hash` lookup and persistence for cached LLM adjudications. |
-| `EventService` (`event.py`) | Read-side queries (world snapshot, map bbox, FTS, hybrid search, redirect-aware event detail, relationship counts). |
-| `EventAssignmentService` (`event_assignment.py`) | ANN + country-blocked candidate loading for article clustering. |
-| `EventLifecycleService` (`event_lifecycle.py`) | Deterministic `ACTIVE -> STALE -> ARCHIVED` transitions and stale embedding pruning. |
-| `EventMembershipService` (`event_membership.py`) | Member attachment/detachment, origin/count aggregation, centroid updates, and `member_hash` tracking. |
-| `EventMergeService` (`event_merge.py`) | Non-destructive duplicate event merging, relationship repointing, timeline invalidation, and redirect chain resolution. |
-| `EventRelationshipService` (`event_relationship.py`) | Relationship candidate recall, upsert, unordered-pair cache checks, bbox edge projection, and event detail links. |
-| `EventScoringService` (`event_scoring.py`) | Deterministic `score-v2` `importance_score` formula, exponential decay, single-source cap, and hysteresis `SelectionTier` classification. |
+| `ClusterDecisionService` (`cluster_decision.py`) | Single and batched (`get_many` / `save_many`) `pair_hash` lookup and persistence for cached LLM adjudications. |
 | `GeocodeCacheService` (`geocode.py`) | First-write-wins geocode cache with negative-cache semantics (commits directly on upsert). |
-| `MaintenanceService` (`maintenance.py`) | Count reconciliation, consistency drift reporting, stale-claim requeuing helpers, and retention purges. |
+| `MaintenanceService` (`maintenance.py`) | Count reconciliation, consistency drift reporting, and retention purges. |
+| `reset_local_schema` (`reset.py`) | Guarded local database schema/extension reset helper (`DROP`/`CREATE` PostGIS + pgvector). |
 | `SearchService` (`search.py`) | Hybrid lexical + semantic retrieval with RRF, scope filters, coverage classification, and context hydration for chat. |
-| `sources.py` (`queries/sources.py`) | Due-source selection, fetch health tracking, and `sources.json` catalog sync. |
-| `ThreadService` (`thread.py`) | Story thread CRUD, candidate scoring (`0.70` cosine + `0.30` entity Jaccard), importance recomputation, and `ACTIVE`/`DORMANT`/`ENDED` lifecycle. |
+| `ThreadService` (`thread.py`) | Story thread CRUD, single and batched candidate scoring (`batch_ranked_candidates`), importance recomputation, and `ACTIVE`/`DORMANT`/`ENDED` lifecycle. |
 | `EventTlService` (`tl.py`) | Timeline creation, status transitions, generated-graph persistence, and deletion (commits directly per state transition). |
-| `verification.py` (`compute_verification`) | Independent origin-group derivation and `VerificationStatus` classification. |
+| `advisory_lock` (`locks.py`) | Session-level PostgreSQL advisory lock context manager (`pg_try_advisory_lock` / `pg_advisory_unlock`). |
+| `register_pgvector_on_engine` (`pgvector_codecs.py`) | Registers asyncpg binary encoders/decoders for `vector`, `halfvec`, and `sparsevec` on engine connection creation. |
 
-`EventService.get_events_by_bbox` and `get_map_events` return the `MapEventRow` protocol (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy types result rows positionally, so the labeled attributes are asserted once at the query boundary and shared with `hermes-api` projections instead of being redeclared per consumer.
+`queries.events.read.get_events_by_bbox` and `get_map_events` return the `MapEventRow` protocol (`Event`, `latitude`, `longitude`, `thread_name`). SQLAlchemy types result rows positionally, so the labeled attributes are asserted once at the query boundary and shared with `hermes-api` projections instead of being redeclared per consumer.
 
 ## Session Lifecycle
 
 ```python
-from hermes_db import close_db, get_db, init_db
+from hermes_db import advisory_lock, close_db, get_db, init_db
 
-await init_db("postgresql+asyncpg://user:pass@host/hermes")
+await init_db("postgresql+asyncpg://user:pass@host/hermes", pool_size=5, max_overflow=10)
 # FastAPI: session = Depends(get_db)
 await close_db()
 ```
 
-`init_db()` creates an `AsyncEngine` with `pool_pre_ping=True` and `statement_cache_size=0` (required for PgBouncer transaction pooling), binds `AsyncSessionLocal`, and verifies connectivity with `SELECT 1` (`sync_sources_from_config()` syncs `sources.json` during worker ingest). `get_db()` yields an `AsyncSession` and rolls back on exceptions.
+`init_db()` creates an `AsyncEngine` with `pool_pre_ping=True`, `statement_cache_size=0` (required for PgBouncer transaction pooling), and configurable `pool_size` / `max_overflow`, registers binary `pgvector` codecs via `register_pgvector_on_engine(engine)`, and binds `AsyncSessionLocal`. `get_db()` yields an `AsyncSession` and rolls back on exceptions.
 
 ## Migrations
 

@@ -24,12 +24,12 @@ flowchart TB
 - **ECS Cluster & Task Definition**: Runs on ECS cluster **`hermes-cluster`** using Fargate Task Definition **`hermes-worker`** (`0.25 vCPU`, `0.5 GB RAM`, `hermesWorkerExecutionRole` with `AmazonECSTaskExecutionRolePolicy` + `secretsmanager:GetSecretValue`, egress-only security group `hermesworker-sg` with Auto-assign public IP enabled). CloudWatch Logs stream to `/ecs/hermes-worker`.
 - **Secrets & Task Definition Tuning**: Sensitive credentials (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) live in **AWS Secrets Manager (`prod/hermes/worker`)**. Task Definition Revision 2 (`hermes-worker:2`) adds `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` to prevent NVIDIA NIM reasoning/timeout hangs.
 - **EventBridge Scheduler**: Three recurring EventBridge Scheduler rules target `hermes-cluster` / `hermes-worker` with JSON `containerOverrides`: `ingest-articles` (hourly), `build-events` (hourly), and `maintain-events` (daily).
-- **Resilient Postgres Advisory Locking**: In [`locks.py`](../src/hermes_worker/jobs/locks.py), `advisory_lock()` catches `SQLAlchemyError` around `pg_advisory_unlock(key)` in case an idle Neon connection closed cleanly mid-job, avoiding spurious exit code `1` failures (session locks release automatically when connections drop).
+- **Resilient Postgres Advisory Locking**: In [`locks.py`](../../../libs/shared/hermes-db/src/hermes_db/locks.py), `advisory_lock()` catches `SQLAlchemyError` around `pg_advisory_unlock(key)` in case an idle Neon connection closed cleanly mid-job, avoiding spurious exit code `1` failures (session locks release automatically when connections drop). Lock definitions (`LockName`, `lock_key`) live in [`jobs/locks.py`](../src/hermes_worker/jobs/locks.py).
 
 ### Lifecycle of an Ephemeral Execution
 
 1. EventBridge Scheduler invokes `ecs:RunTask` with one worker command override.
-2. The container entrypoint runs `alembic -c ../../libs/shared/hermes-db/alembic.ini upgrade head`, loads typed settings through `pydantic-settings`, and calls `init_db(settings.db_url)` inside `db_lifespan()`.
+2. The container entrypoint runs `alembic -c ../../libs/shared/hermes-db/alembic.ini upgrade head`, loads typed settings through `pydantic-settings`, and calls `init_db(db_url=settings.db_url, pool_size=2, max_overflow=3)` inside `db_lifespan()`.
 3. The command opens a `JobContext`, acquires a Postgres advisory lock (for mutating commands), runs its ordered stages, and commits per stage.
 4. `run_stages()` and `JobContext.aclose()` flush Langfuse telemetry (`flush_telemetry()`), dispose the SQLAlchemy pool, and the process exits with `0` on success or `1` on failure.
 
@@ -84,10 +84,10 @@ stateDiagram-v2
     ANALYZING --> FAILED: stale claim exhausted
 ```
 
-- Claims use `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)` and `RETURNING`.
+- Claims use `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)` and `RETURNING` (`hermes_db.queries.articles.queue`).
 - `attempt_count` is bounded by `ARTICLE_MAX_ATTEMPTS`.
 - `maintain-events` requeues `ANALYZING` rows older than `ARTICLE_CLAIM_STALE_MINUTES`.
-- A stage commits its own work; `ArticleQueue` never commits. A crash before commit leaves work claimable by the next run.
+- A stage commits its own work; `queries.articles.queue` never commits. A crash before commit leaves work claimable by the next run.
 
 ### 2.2.1 Phase 2 Ingestion Ledger
 
@@ -120,7 +120,7 @@ After the ledger insert commits, the same `ingest-articles` run executes the `AN
 4. Label the batch through the `label` model route, reusing a persisted label when the input hash is unchanged.
 5. Apply the deterministic reject gate and persist every label, including rejected ones.
 6. Embed accepted labels through the `embed` route.
-7. Assign a syndication family by title SimHash, body SimHash, or embedding similarity, then finalize the article as `LABELED`, `REJECTED`, `NEW` (retry), or `FAILED`.
+7. Assign a syndication family by title SimHash, body SimHash, or Postgres-side embedding similarity (`find_best_embedding_match`), then finalize the article as `LABELED`, `REJECTED`, `NEW` (retry), or `FAILED`.
 
 **Transient fetch policy**
 
@@ -214,12 +214,11 @@ if SINGLE_SOURCE: score = min(score, 65)
 ```
 jobs/
   context.py        JobContext, LlmBudget, WorkerId
-  types.py          Stage, StageName, StageOutcome, StageStats
   errors.py         job exceptions and error formatting helpers
-  locks.py          per-command Postgres advisory locks
-  queue.py          ArticleQueue claim/mark/fail/requeue
+  locks.py          LockName enum and lock_key mapping (advisory_lock lives in hermes_db.locks)
   commands.py       ingest-articles, build-events, maintain-events, healthcheck
   stages/
+    types.py        Stage, StageName, StageOutcome, StageStats
     runner.py       ordered stage execution and optional advisory lock
     ingestion/
       ingest.py     source sync, feed fetch, ledger insert, source health
@@ -255,7 +254,7 @@ services/
 | Command | Stages | Purpose | LLM | Lock |
 | :--- | :--- | :--- | :--- | :--- |
 | `ingest-articles` | `INGEST`, `ANALYZE` | Sync sources, write ledger, label, embed, assign families | yes | yes |
-| `build-events` | `CLUSTER`, `DESCRIBE`, `SCORE`, `RECONCILE`, `RELATIONSHIP`, `THREAD` | Cluster → synthesize → score → merge duplicate events → discover pairwise relationships → thread | yes | yes |
+| `build-events` | `CLUSTER`, `DESCRIBE`, `SCORE`, `RECONCILE`, `THREAD`, `CONSOLIDATE`, `RELATIONSHIP` | Cluster → synthesize → score → merge duplicate events → thread → consolidate same-occurrence coverage → discover pairwise relationships | yes | yes |
 | `maintain-events` | `REQUEUE_CLAIMS`, `EVENT_LIFECYCLE`, `THREAD_LIFECYCLE`, `MAINTENANCE` | Recover claims, lifecycle transitions, retention, consistency report | no | yes |
 | `healthcheck` | `HEALTHCHECK` | Read-only readiness probe | no | no |
 
@@ -347,7 +346,7 @@ The `DESCRIBE` stage synthesizes a unified description and structured actor list
 
 The `SCORE` stage recomputes `importance_score` for all active events in pages of `EVENT_SCORE_PAGE_SIZE` (default 500). Score is never incremented — always a full recomputation.
 
-Formula (from `event_scoring.py`):
+Formula (from `hermes_db/queries/events/scoring.py`):
 
 ```
 strength = min(1, Σ(max credibility per family) / 9)
@@ -387,7 +386,7 @@ breaking override: age ≤ 2h AND article_type=BREAKING AND impact ≥ MAJOR
 - A new member on a `STALE` event reactivates it to `ACTIVE`.
 - `ARCHIVED` events are not clustering candidates.
 
-Timeline cache: `events.version` increments when material fields change during `DESCRIBE` or `RECONCILE`, and `EventMergeService.merge` sets `event_timelines.event_version = None` on merged victims (`hermes-api` `TlService` does not yet compare or populate `event_version` on cache reads; use `?force_refresh=true` to regenerate).
+Timeline cache: `events.version` increments when material fields change during `DESCRIBE` or `RECONCILE`, and `hermes_db.queries.events.merge.merge` sets `event_timelines.event_version = None` on merged victims (`hermes-api` `TlService` does not yet compare or populate `event_version` on cache reads; use `?force_refresh=true` to regenerate).
 
 ### 6.4 Story Threads (Phase 6)
 
@@ -399,7 +398,7 @@ The `THREAD` stage assigns events to persistent topic groups.
 score = 0.70 * embedding_cosine + 0.30 * entity_jaccard
 ```
 
-`ThreadService.candidates` loads up to `THREAD_CANDIDATE_LIMIT` (default `100`) `ACTIVE` and `DORMANT` threads ordered by `last_event_at DESC`, and `ranked_candidates` scores and sorts them in Python so entity blocking does not require a dedicated JSONB index.
+`ThreadService.candidates` loads up to `THREAD_CANDIDATE_LIMIT` (default `100`) `ACTIVE` and `DORMANT` threads ordered by `last_event_at DESC`, and `batch_ranked_candidates` / `ranked_candidates` score and sort them cleanly without requiring a dedicated JSONB entity index.
 
 **Assignment bands**:
 
@@ -446,7 +445,7 @@ Hard vetoes: > 7 days, > 100 km + different country (bypassed to compatible for 
 
 Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `member_hash` values + prompt version.
 
-**Survivor selection**: more members wins; on a tie, the older event wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), and `EventMergeService` deletes direct survivor↔loser edges and repoints third-party `event_relationships` rows to the survivor. The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
+**Survivor selection**: more members wins; on a tie, the older event wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), and `hermes_db.queries.events.merge.merge` deletes direct survivor↔loser edges and repoints third-party `event_relationships` rows to the survivor. The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
 
 ### 6.6 Same-Occurrence Consolidation (`CONSOLIDATE` stage)
 
@@ -472,7 +471,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 `maintain-events` runs four stages daily:
 
 1. **`REQUEUE_CLAIMS`**: Returns `ANALYZING` articles older than `ARTICLE_CLAIM_STALE_MINUTES` to `NEW` (up to `ARTICLE_MAX_ATTEMPTS`; then `FAILED`).
-2. **`EVENT_LIFECYCLE`**: Applies `ACTIVE → STALE → ARCHIVED` transitions, purges `events.embedding` (`EventLifecycleService.purge_archived_embeddings`) for events archived > 30 days.
+2. **`EVENT_LIFECYCLE`**: Applies `ACTIVE → STALE → ARCHIVED` transitions, purges `events.embedding` (`hermes_db.queries.events.lifecycle.purge_archived_embeddings`) for events archived > 30 days.
 3. **`THREAD_LIFECYCLE`**: Applies `ACTIVE → DORMANT → ENDED` transitions for story threads.
 4. **`MAINTENANCE`**: Reconciles `article_count`, `source_count`, `family_count`, `independent_origin_count` from `event_members`; applies retention; produces consistency report.
 
@@ -532,7 +531,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 
 **Resolution**:
 1. Run `npx nx run hermes-worker:audit-sources` to identify which feeds are failing.
-2. If the primary feed is unavailable, check whether `fallback_feed_url` is configured in `sources.json`. If not, add one and re-seed via `sync_sources_from_config()`.
+2. If the primary feed is unavailable, check whether `fallback_feed_url` is configured in `sources.json`. If not, add one and re-seed via `hermes_db.queries.sources.sync_sources_from_config()`.
 3. Paywalled sources that block body fetching automatically fall back to `SUMMARY_ONLY`; no intervention needed.
 
 ### 9.3 LLM Budget Exhaustion

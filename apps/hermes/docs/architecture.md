@@ -42,8 +42,8 @@ In `apps/hermes/app/routes/map.tsx`, the map and chat containers are wrapped ins
 
 ## 4. Map Rendering & Interaction Boundaries
 
-- **GPU Canvas Rendering vs. DOM Markers**: Map pins, cluster counts, cross-event relationship arcs (`hermes-relationship-arcs`, `hermes-relationship-arcs-glow`), partner rings, and actor vectors/anchors render directly through WebGL layers on the GPU canvas. Avoid creating off-screen or per-pin DOM elements; mounting extensive collections of DOM nodes degrades frame rates and causes DOM bloat.
-- **Accessible Overlays**: Because WebGL canvas contents are opaque to screen readers, accessible interaction occurs through HTML overlay panels (`EventPopup`, `ClusterList`, `StoryPanel`, `TlPanel`, `ChatPanel`, and `MapHud` widgets). These overlays must maintain semantic markup, keyboard accessibility, and ARIA roles.
+- **GPU Canvas Rendering vs. DOM Markers**: Map pins, 50 km same-story pin collapse badges (`hermes-story-pin-count`), cluster counts, category density heatmaps (`hermes-density-*`), cross-event relationship arcs and low-zoom country corridors (`hermes-relationship-arcs`, `hermes-relationship-arcs-active`), partner rings, and actor vectors/anchors render directly through WebGL layers on the GPU canvas. Avoid creating off-screen or per-pin DOM elements; mounting extensive collections of DOM nodes degrades frame rates and causes DOM bloat.
+- **Accessible Overlays**: Because WebGL canvas contents are opaque to screen readers, accessible interaction occurs through HTML overlay panels (`EventPopup`, `ClusterList`, `ConnectionPanel`, `RelationshipTooltip`, `StoryPanel`, `TlPanel`, `ChatPanel`, and `MapHud` widgets). These overlays must maintain semantic markup, keyboard accessibility, and ARIA roles.
 
 ## 5. Design System Integration
 
@@ -70,9 +70,9 @@ Suspense (MapLoadingFallback)
 └── DynamicMapContainer (React.lazy)
     └── MapConfigProvider
         └── ChatConfigProvider
-            ├── MapView (threadId, onThreadChange, popupInsets)
+            ├── MapView (threadId, onThreadChange, onExploreEvent, popupInsets)
             └── div[hidden = isTlMode || threadId !== null]
-                └── ChatPanel (autoScope)
+                └── ChatPanel (autoScope, onSources, onCitationActivate, onDetachContext)
 ```
 
 ## 7. Conversational RAG UI & Map Integration
@@ -81,10 +81,10 @@ Suspense (MapLoadingFallback)
 `ChatPanel` is an overlay, not a route. It owns its `useChat` hook and renders a closed-state tab when `isOpen` is false. The map remains full-bleed, visible, and interactive; closing the panel aborts an in-flight stream, marks the partial answer `cancelled`, clears cited-event highlights, and flips `isOpen`. The module-level Zustand store preserves the conversation and map viewport across close/reopen. The panel is hidden (not unmounted) while timeline inspection mode (`isTlMode`) or a story thread drawer (`threadId !== null`) is active, so an in-flight stream and the conversation survive a mode switch without competing with `TlPanel` or `StoryPanel`. `popupInsets` offsets `EventPopup` horizontally to stay clear of the active left chat overlay and right story thread drawer.
 
 ### Context & Planner Scope Resolution
-The panel receives `autoScope` (`selectedEventId`, `viewport`) from `useMapStore` and attaches `context: { event_id, bbox }` (`ChatMapContext`) on every request. The backend planner infers `event` (selected-event follow-ups), `viewport` (spatial screen-view questions), or `global` scope dynamically; callers may still pass an explicit `scope` override programmatically via `useChat`.
+The panel receives `autoScope` (`event: pinnedEvent`, `viewport`) — where `pinnedEvent` is explicitly attached via `EventPopup`'s `EXPLORE` button (shown in `ChatContextBar` with `DETACH`), not whichever popup happens to be open — and attaches `context: { event_id, bbox }` (`ChatMapContext`) on every request. The backend planner defaults to `viewport` when bounds are present, selects `event` for follow-ups referencing the pinned event, and reserves `global` for explicit worldwide/out-of-view requests or missing map context; callers may still pass an explicit `scope` override programmatically via `useChat`.
 
 ### Citation Focus
-`ChatPanel.onCitationActivate` is wired to `useMapStore.focusEvent` for event, article, and timeline sources that have an `event_id` and coordinates. `focusEvent` records a monotonically increasing `FocusRequest.nonce`, sets `selectedEventId`/`selectedEventLngLat` (opening `EventPopup`), and `MapView` flies to the coordinates at a minimum zoom of 6 on every nonce. Web citations are opened in a new tab by `useChat` and never move the map; sources without coordinates render as inert text.
+`ChatPanel.onCitationActivate` is wired in `apps/hermes/app/routes/map.tsx`: `[T#]` timeline sources activate timeline mode (`setTlMode(true, source.event_id)`) and call `useMapStore.focusEvent` when coordinates exist, while `[E#]` event sources call `useMapStore.focusEvent` (`focusEvent` records a monotonically increasing `FocusRequest.nonce`, sets `selectedEventId`/`selectedEventLngLat`, and flies the camera at a minimum zoom of 6). `[W#]` web and `[A#]` article citations open their external URL in a new tab inside `useChat` and never move the map; sources without coordinates or URLs render as inert text.
 
 ### Highlight Lifecycle
 The `sources` event is converted by `citedEventsFromSources` into deduplicated plotted events and written to `useMapStore.citedEvents`. `MapView` keeps a separate unclustered GeoJSON source (`cited-events-source`) and ring layer (`hermes-cited-points`) above the pins, so cited events outside the viewport remain highlighted after the camera arrives. The ring layer is hidden in timeline mode. Closing or clearing the conversation invokes `onSources([])`, which empties `citedEvents` and removes every highlight.

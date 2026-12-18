@@ -23,7 +23,7 @@ Hermes is a real-time geospatial intelligence engine that transforms fragmented 
 Traditional news aggregators suffer from narrative duplication, click-driven recency bias, and a lack of physical geographic context. Hermes addresses this through an automated, multi-stage processing pipeline:
 
 1. **Autonomous Ingestion & Labeling**: Fetches articles across global RSS/Atom wire services, news sitemaps, Google News fallbacks, and GDELT (`ingest-articles`), then transiently fetches full text and extracts structured claims, entities, and locations.
-2. **Syndication Families & Incident Clustering**: Embeds claims (`halfvec(2048)`), groups wire reprints into syndication families so duplicate wires never inflate corroboration, and clusters articles into physical incident events (`CLUSTER` + `RECONCILE`).
+2. **Syndication Families & Incident Clustering**: Embeds claims (`halfvec(2048)`), groups wire reprints into syndication families in PostgreSQL so duplicate wires never inflate corroboration, and clusters articles into physical incident events (`CLUSTER`, `RECONCILE`, and thread-level `CONSOLIDATE`).
 3. **Verified Geocoding**: Extracts locations and key actor home cities via LLM and grounds coordinates strictly using OpenStreetMap Nominatim with token-bucket rate limiting and negative caching.
 4. **Objective Ranking**: Computes one explainable `importance_score` (0–100, `score-v2`) from independent-family strength, impact level, verification status, and reporting quality with impact-tiered exponential decay, single-source capping (`65`), and hysteresis visibility tiers (`PRIMARY` / `FILLER` / `DROP`).
 5. **Relationships, Story Threads & Causality Timelines**: Discovers typed cross-event relationships (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`), links developing story threads, and reconstructs historical antecedent DAGs via Wikipedia (`POST /api/v1/events/tl/{id}`).
@@ -36,10 +36,10 @@ Traditional news aggregators suffer from narrative duplication, click-driven rec
 
 ## Core Capabilities
 
-- **Interactive Tactical Map**: Full-screen WebGL map engine built on Mapbox GL JS with GPU layer clustering, cross-event relationship arcs and actor vectors (`/api/v1/events/relationships`), dynamic bounding-box synchronization (`/api/v1/events/bbox`), cluster drill-down, story thread drawers, and camera transitions.
+- **Interactive Tactical Map**: Full-screen WebGL map engine built on Mapbox GL JS with world-snapshot synchronization (`/api/v1/events/snapshot`, with `/api/v1/events/bbox` fallback), GPU layer clustering, 50 km same-story pin collapse, story-grouped cluster dossiers, category-weighted density heatmaps, cross-event relationship arcs and low-zoom country corridors, actor vectors, `ConnectionPanel` inspection, and syndication-collapsed article lists.
 - **Editorial Consensus & Reconciliation Engine**: Corroborates independent reporting families into single incident pins (`CONFIRMED`, `CORROBORATED`, `SINGLE_SOURCE`, `CONFLICTING`) and merges duplicate incidents non-destructively via redirect chains.
 - **Historical Causality DAGs & Threads**: On-demand timeline synthesis (`/api/v1/events/tl/{id}`) connecting breaking incidents to Wikipedia historical milestones alongside multi-event story thread narratives (`/api/v1/threads/{id}`).
-- **Grounded Chat**: Context-aware conversational answers (`POST /api/v1/chat`) streamed over SSE, with hybrid retrieval, optional Tavily web search, and citations that focus the map.
+- **Grounded Chat**: Context-aware conversational answers (`POST /api/v1/chat`) streamed over SSE, with explicit `EXPLORE` event pinning or live viewport scope, hybrid retrieval, optional Tavily web search, scope chips, and clickable citations (`[E#]`, `[A#]`, `[T#]`, `[W#]`) that focus the map, open timelines, or open sources.
 - **Traceability & Observability**: Integrated with [Langfuse](https://langfuse.com) for span tracking, content masking, token accounting, latency monitoring, and model fallback observability across batch ingestion and on-demand synthesis.
 - **Resilient Pipeline**: Token-bucket rate limiting, circuit breaking, SSRF-safe transient fetching, and schema-level LLM fallback extractors prevent failures during external API degradation.
 
@@ -138,7 +138,7 @@ hermes/
    # Ingest feeds and label/embed articles
    npx nx run hermes-worker:ingest-articles
 
-   # Cluster events, synthesize descriptions/actors, score, merge, link, and thread
+   # Cluster events, synthesize descriptions/actors, score, merge, thread, consolidate, and link
    npx nx run hermes-worker:build-events
 
    # Requeue abandoned article claims and apply event/thread lifecycle transitions
