@@ -1,11 +1,9 @@
 import os
-from pathlib import Path
 from functools import lru_cache
-
+from pathlib import Path
 from typing import Literal, Self
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import AliasChoices, Field, HttpUrl, SecretStr, model_validator
-
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 
@@ -19,14 +17,14 @@ class Settings(BaseSettings):
     # worker metadata.
     APP: str = "hermes-worker"
     ENV: Literal["development", "staging", "production"] = "development"
-    VERSION: str
+    VERSION: str = "1.0.0"
 
     # db credentials.
-    DB_HOST: str
+    DB_HOST: str = "localhost"
     DB_PORT: int = Field(default=5432, gt=0, le=65535)
-    DB_USER: str
+    DB_USER: str = "postgres"
     DB_PASSWORD: SecretStr
-    DB_NAME: str
+    DB_NAME: str = "hermes"
     DB_SSL_MODE: Literal["disable", "allow", "prefer", "require"] | None = None
 
     # primary and fallback llm credentials.
@@ -69,8 +67,8 @@ class Settings(BaseSettings):
     EMBED_RPM_LIMIT: int = Field(default=90, gt=0)
 
     # langfuse tracing.
-    LANGFUSE_PUBLIC_KEY: str
-    LANGFUSE_SECRET_KEY: SecretStr
+    LANGFUSE_PUBLIC_KEY: str = ""
+    LANGFUSE_SECRET_KEY: SecretStr = SecretStr("")
     LANGFUSE_HOST: HttpUrl = Field(
         default=HttpUrl("https://cloud.langfuse.com"),
         validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL"),

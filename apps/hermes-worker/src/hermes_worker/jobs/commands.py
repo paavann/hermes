@@ -1,8 +1,6 @@
 import logging
-from datetime import datetime
-
 from collections.abc import Sequence
-
+from datetime import datetime
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import create_job_context
 from hermes_worker.jobs.locks import LockName

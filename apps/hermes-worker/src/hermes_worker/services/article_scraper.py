@@ -1,21 +1,18 @@
-import re
-import enum
-import json
-import base64
 import asyncio
-import logging
-import trafilatura
+import base64
+import enum
 import html as html_lib
-from urllib.parse import SplitResult, urljoin, urlsplit
-from urllib.robotparser import RobotFileParser
-
-import httpx
-import socket
 import ipaddress
-
+import json
+import logging
+import re
+import socket
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-
+from urllib.parse import SplitResult, urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
+import httpx
+import trafilatura
 from hermes_worker.services.source_audit import detect_paywall
 from hermes_worker.services.urls import GOOGLE_NEWS_HOST
 
