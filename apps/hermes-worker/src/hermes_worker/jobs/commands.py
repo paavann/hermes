@@ -1,6 +1,7 @@
 import logging
-from collections.abc import Sequence
 from datetime import datetime
+from collections.abc import Sequence
+
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import create_job_context
 from hermes_worker.jobs.locks import LockName
@@ -90,7 +91,7 @@ async def run_maintain_events(
     logger.info("maintain-events finished: %s.", _summarize(results))
 
 
-async def run_healthcheck(*, settings: Settings) -> None:
+async def run_healthcheck(settings: Settings) -> None:
     async with create_job_context(settings) as ctx:
         results = await run_stages(ctx, (HealthcheckStage(),))
     logger.info("healthcheck finished: %s.", _summarize(results))

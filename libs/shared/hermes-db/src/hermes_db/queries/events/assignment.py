@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Protocol
+from typing import cast as typing_cast
 
 from geoalchemy2.functions import ST_X, ST_Y
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import (
     Float,
+    Label,
     String,
     Uuid,
     and_,
@@ -23,6 +27,7 @@ from sqlalchemy import (
     values,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from hermes_db.enums import (
     ArticleCategory,
@@ -211,25 +216,42 @@ async def _candidate_signals(
         .where(EventMember.event_id.in_(event_ids))
         .where(EventMember.is_current.is_(True))
     )
-    grouped: dict[uuid.UUID, set[str]] = {event_id: set() for event_id in event_ids}
-    form_counts: dict[uuid.UUID, dict[EventForm, int]] = {
-        event_id: {} for event_id in event_ids
-    }
-    rows = (await session.execute(stmt)).all() # returns '[(event_id, entities, event_form), ...]'.
+    grouped: dict[uuid.UUID, set[str]] = defaultdict(set)
+    form_counts: dict[uuid.UUID, Counter[EventForm]] = defaultdict(Counter)
+    rows = (await session.execute(stmt)).all()
     for event_id, raw_entities, raw_form in rows:
         for entity in raw_entities or []:
             name = entity.get("name")
             if isinstance(name, str) and name.strip():
                 grouped[event_id].add(name.strip().casefold())
         if raw_form is not None:
-            form = EventForm(raw_form)
-            counts = form_counts[event_id]
-            counts[form] = counts.get(form, 0) + 1
-    forms: dict[uuid.UUID, EventForm] = {}
-    for event_id, counts in form_counts.items():
-        if counts:
-            forms[event_id] = max(counts.items(), key=lambda item: item[1])[0]
+            form_counts[event_id][EventForm(raw_form)] += 1
+    forms = {
+        event_id: counts.most_common(1)[0][0]
+        for event_id, counts in form_counts.items()
+    }
     return {event_id: frozenset(names) for event_id, names in grouped.items()}, forms
+
+
+_ACTIVE_EVENT_FILTERS: tuple[ColumnElement[bool], ...] = (
+    Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
+    Event.merged_into_id.is_(None),
+)
+
+
+class _CandidateEventRow(Protocol):
+    id: uuid.UUID
+    ai_headline: str
+    ai_summary: str | None
+    category: str
+    scope: EventScope | str
+    event_time: datetime | None
+    latest_published_at: datetime | None
+    country_code: str | None
+    latitude: float | None
+    longitude: float | None
+    member_hash: str | None
+    locations: Sequence[dict[str, object]] | None
 
 
 _CANDIDATE_EVENT_COLUMNS = (
@@ -248,50 +270,77 @@ _CANDIDATE_EVENT_COLUMNS = (
 )
 
 
+def _cosine_similarity_expr(
+    article_embedding: SQLColumnExpression[list[float] | None],
+    article_embedding_model: SQLColumnExpression[str | None] | str,
+) -> Label[float]:
+    model_checks: list[ColumnElement[bool]] = [
+        Event.embedding.is_not(None),
+        Event.embedding_model == article_embedding_model,
+    ]
+    if not isinstance(article_embedding_model, str):
+        model_checks.insert(0, article_embedding_model.is_not(None))
+    distance = Event.embedding.cosine_distance(article_embedding)
+    return case(
+        (
+            and_(*model_checks),
+            func.greatest(
+                0.0,
+                func.coalesce(1.0 - cast(distance, Float), 0.0),
+            ),
+        ),
+        else_=0.0,
+    ).label("embedding_similarity")
+
+
 async def _hydrate_candidates(
     session: AsyncSession,
-    event_rows: Sequence[object],
+    event_rows: Sequence[_CandidateEventRow],
 ) -> dict[uuid.UUID, EventCandidate]:
     if not event_rows:
         return {}
-    event_ids = [row.id for row in event_rows]  # type: ignore[attr-defined]
+    event_ids = [row.id for row in event_rows]
     entities, forms = await _candidate_signals(session, event_ids)
     return {
-        row.id: EventCandidate.model_validate(row).model_copy(  # type: ignore[attr-defined]
-            update={
-                "entities": entities.get(row.id, frozenset()),  # type: ignore[attr-defined]
-                "event_form": forms.get(row.id),  # type: ignore[attr-defined]
-            }
+        row.id: EventCandidate(
+            id=row.id,
+            ai_headline=row.ai_headline,
+            ai_summary=row.ai_summary,
+            category=row.category,
+            scope=EventScope(row.scope),
+            event_time=row.event_time,
+            latest_published_at=row.latest_published_at,
+            country_code=row.country_code,
+            latitude=row.latitude,
+            longitude=row.longitude,
+            member_hash=row.member_hash,
+            embedding_similarity=float(getattr(row, "embedding_similarity", 0.0) or 0.0),
+            locations=tuple(row.locations or ()),
+            entities=entities.get(row.id, frozenset()),
+            event_form=forms.get(row.id),
         )
         for row in event_rows
     }
 
 
-async def get_event_candidates(
+async def _fetch_candidate_pairs(
     session: AsyncSession,
     articles: Sequence[AssignableArticle],
     *,
-    ann_limit: int = 20,
-    country_limit: int = 20,
-    cap: int = 40,
-) -> dict[uuid.UUID, list[EventCandidate]]:
-    if not articles:
-        return {}
-
+    ann_limit: int,
+    country_limit: int,
+    cap: int,
+) -> Sequence[tuple[uuid.UUID, uuid.UUID, float]]:
     batch = values(
         column("article_id", Uuid),
         column("country_code", String(2)),
         name="batch_articles",
     ).data([(article.id, article_country(article)) for article in articles])
 
-    base = [
-        Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
-        Event.merged_into_id.is_(None),
-    ]
     distance = Event.embedding.cosine_distance(Article.embedding)
     ann_stmt = (
         select(Event.id.label("event_id"))
-        .where(*base)
+        .where(*_ACTIVE_EVENT_FILTERS)
         .where(
             Article.embedding_model.is_not(None),
             Event.embedding.is_not(None),
@@ -303,7 +352,7 @@ async def get_event_candidates(
     )
     country_stmt = (
         select(Event.id.label("event_id"))
-        .where(*base)
+        .where(*_ACTIVE_EVENT_FILTERS)
         .where(
             batch.c.country_code.is_not(None),
             Event.country_code == batch.c.country_code,
@@ -314,7 +363,7 @@ async def get_event_candidates(
     )
     fallback_stmt = (
         select(Event.id.label("event_id"))
-        .where(*base)
+        .where(*_ACTIVE_EVENT_FILTERS)
         .where(
             Article.embedding_model.is_(None),
             batch.c.country_code.is_(None),
@@ -327,23 +376,15 @@ async def get_event_candidates(
     candidate_ids = union(ann_stmt, country_stmt, fallback_stmt).subquery(
         "candidate_ids"
     )
-    similarity_expr = case(
-        (
-            and_(
-                Article.embedding_model.is_not(None),
-                Event.embedding.is_not(None),
-                Event.embedding_model == Article.embedding_model,
-            ),
-            func.greatest(
-                0.0,
-                func.coalesce(1.0 - cast(distance, Float), 0.0),
-            ),
-        ),
-        else_=0.0,
-    ).label("embedding_similarity")
+    similarity_expr = _cosine_similarity_expr(
+        Article.embedding,
+        Article.embedding_model,
+    )
     lateral_candidates = (
         select(candidate_ids.c.event_id, similarity_expr)
         .select_from(candidate_ids.join(Event, Event.id == candidate_ids.c.event_id))
+        # deterministic ordering ensures cap drops lowest-ranked candidates if ann + country > cap.
+        .order_by(similarity_expr.desc(), Event.last_updated_at.desc())
         .limit(cap)
         .correlate(batch, Article)
         .lateral("cand")
@@ -358,8 +399,28 @@ async def get_event_candidates(
             lateral_candidates, true()
         )
     )
-    pair_rows = (await session.execute(pair_stmt)).all()
+    rows = (await session.execute(pair_stmt)).all()
+    return typing_cast(Sequence[tuple[uuid.UUID, uuid.UUID, float]], rows)
 
+
+async def get_event_candidates(
+    session: AsyncSession,
+    articles: Sequence[AssignableArticle],
+    *,
+    ann_limit: int = 20,
+    country_limit: int = 20,
+    cap: int = 40,
+) -> dict[uuid.UUID, list[EventCandidate]]:
+    if not articles:
+        return {}
+
+    pair_rows = await _fetch_candidate_pairs(
+        session,
+        articles,
+        ann_limit=ann_limit,
+        country_limit=country_limit,
+        cap=cap,
+    )
     grouped: dict[uuid.UUID, list[EventCandidate]] = {
         article.id: [] for article in articles
     }
@@ -370,7 +431,10 @@ async def get_event_candidates(
     event_stmt = select(*_CANDIDATE_EVENT_COLUMNS).where(
         Event.id.in_(unique_event_ids)
     )
-    event_rows = (await session.execute(event_stmt)).all()
+    event_rows = typing_cast(
+        Sequence[_CandidateEventRow],
+        (await session.execute(event_stmt)).all(),
+    )
     by_event_id = await _hydrate_candidates(session, event_rows)
     for article_id, event_id, similarity in pair_rows:
         candidate = by_event_id.get(event_id)
@@ -389,7 +453,6 @@ async def get_event_candidates_by_ids(
     article: AssignableArticle,
     event_ids: Sequence[uuid.UUID],
 ) -> list[EventCandidate]:
-    """Load specific candidate events (e.g. created earlier in the same wave)."""
     unique_ids = list(dict.fromkeys(event_ids))
     if not unique_ids:
         return []
@@ -400,40 +463,24 @@ async def get_event_candidates_by_ids(
             .where(Article.id == article.id)
             .scalar_subquery()
         )
-        similarity_expr = case(
-            (
-                and_(
-                    Event.embedding.is_not(None),
-                    Event.embedding_model == article.embedding_model,
-                ),
-                func.greatest(
-                    0.0,
-                    func.coalesce(
-                        1.0 - cast(Event.embedding.cosine_distance(article_emb), Float),
-                        0.0,
-                    ),
-                ),
-            ),
-            else_=0.0,
-        ).label("embedding_similarity")
+        similarity_expr = _cosine_similarity_expr(
+            article_emb,
+            article.embedding_model,
+        )
     else:
         similarity_expr = literal(0.0, Float).label("embedding_similarity")
 
     stmt = (
         select(*_CANDIDATE_EVENT_COLUMNS, similarity_expr)
         .where(Event.id.in_(unique_ids))
-        .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
-        .where(Event.merged_into_id.is_(None))
+        .where(*_ACTIVE_EVENT_FILTERS)
     )
-    rows = (await session.execute(stmt)).all()
+    rows = typing_cast(
+        Sequence[_CandidateEventRow],
+        (await session.execute(stmt)).all(),
+    )
     by_event_id = await _hydrate_candidates(session, rows)
-    return [
-        by_event_id[row.id].model_copy(
-            update={"embedding_similarity": float(row.embedding_similarity or 0.0)}
-        )
-        for row in rows
-        if row.id in by_event_id
-    ]
+    return [by_event_id[row.id] for row in rows if row.id in by_event_id]
 
 
 async def create_event(
@@ -481,7 +528,7 @@ async def create_event(
             else None
         ),
         embedding_model=article.embedding_model,
-        # The describe stage owns this key; null means "describe me".
+        # the describe stage owns this key; null means "describe me".
         member_hash=None,
         article_count=0,
         source_count=0,

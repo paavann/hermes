@@ -172,6 +172,9 @@ def test_get_event_candidates_batches_and_deduplicates_events() -> None:
     assert "FROM events, articles" not in pair_sql
     assert "events.embedding_model =" in pair_sql
     assert "events.country_code =" in pair_sql
+    lateral_sql = pair_sql.split("JOIN LATERAL", 1)[1]
+    assert "ORDER BY embedding_similarity DESC, events.last_updated_at DESC" in lateral_sql
+    assert lateral_sql.rfind("ORDER BY") < lateral_sql.rfind("LIMIT")
     assert "events.embedding," not in event_sql
     assert "LATERAL" in sig_sql
 
@@ -239,3 +242,59 @@ def test_get_event_candidates_by_ids_scores_subset_in_sql() -> None:
     )
     assert "events.id IN" in sql
     assert "AS embedding_similarity" in sql
+
+
+def test_get_event_candidates_aggregates_member_signals_and_empty_defaults() -> None:
+    article = AssignableArticle(
+        id=uuid.uuid4(),
+        title="Market blast",
+        fact="Explosion reported.",
+        embedding_model=None,
+        locations=(),
+    )
+    event_with_members = uuid.uuid4()
+    event_without_members = uuid.uuid4()
+
+    pair_result = MagicMock()
+    pair_result.all.return_value = [
+        (article.id, event_with_members, 0.0),
+        (article.id, event_without_members, 0.0),
+    ]
+
+    def _row(eid: uuid.UUID) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=eid,
+            ai_headline="Blast",
+            ai_summary=None,
+            category="CONFLICT",
+            scope=EventScope.CITY,
+            event_time=None,
+            latest_published_at=None,
+            country_code=None,
+            latitude=None,
+            longitude=None,
+            member_hash=None,
+            locations=[],
+        )
+
+    event_result = MagicMock()
+    event_result.all.return_value = [
+        _row(event_with_members),
+        _row(event_without_members),
+    ]
+    sig_result = MagicMock()
+    sig_result.all.return_value = [
+        (event_with_members, [{"name": " Kyiv "}, {"name": ""}], "INCIDENT"),
+        (event_with_members, [{"name": "kyiv"}, {"name": "Market"}], "STATEMENT"),
+        (event_with_members, None, "INCIDENT"),
+    ]
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=[pair_result, event_result, sig_result])
+
+    result = run(get_event_candidates(session, [article]))
+
+    cands = {c.id: c for c in result[article.id]}
+    assert cands[event_with_members].entities == frozenset({"kyiv", "market"})
+    assert cands[event_with_members].event_form is EventForm.INCIDENT
+    assert cands[event_without_members].entities == frozenset()
+    assert cands[event_without_members].event_form is None

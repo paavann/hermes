@@ -168,7 +168,6 @@ async def add_member(
     assigned_at: datetime | None = None,
     ingest_status: IngestStatus | None = None,
 ) -> EventMember:
-    """Attach an article to an event as a current member."""
     now = assigned_at or datetime.now(UTC)
     member = EventMember(
         event_id=event_id,
