@@ -1,38 +1,27 @@
 {
+  "$schema": "https://opencode.ai/config.json",
   "instructions": [
-    ".agents/rules/*.md"
+    ".agents/rules/*.md",
+    ".agents/workflows/*.md"
   ],
-  "skills": {
-    "paths": ["./.agents/skills"]
-  },
-  "references": {
-    "workflows": {
-      "path": "./.agents/workflows",
-      "description": "Shared multi-tool development workflows and execution checklists"
-    }
-  },
+  "skills": [
+    "./.agents/skills"
+  ],
   "mcp": {
-    "timeout": {
-      "startup": 10000,
-      "catalog": 10000,
-      "execution": 30000
+    "docs-langchain": {
+      "type": "remote",
+      "url": "https://docs.langchain.com/mcp",
+      "enabled": false
     },
-    "servers": {
-      "docs-langchain": {
-        "type": "remote",
-        "url": "https://docs.langchain.com/mcp",
-        "disabled": true
-      },
-      "reference-langchain": {
-        "type": "remote",
-        "url": "https://reference.langchain.com/mcp",
-        "disabled": true
-      },
-      "langfuse-docs": {
-        "type": "remote",
-        "url": "https://langfuse.com/api/mcp",
-        "disabled": true
-      }
+    "reference-langchain": {
+      "type": "remote",
+      "url": "https://reference.langchain.com/mcp",
+      "enabled": false
+    },
+    "langfuse-docs": {
+      "type": "remote",
+      "url": "https://langfuse.com/api/mcp",
+      "enabled": false
     }
   },
   "watcher": {

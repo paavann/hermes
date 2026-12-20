@@ -22,7 +22,7 @@ schema: spec-driven
 #       - Break tasks into chunks of max 2 hours
 rules:
   tasks:
-    - Include a header comment at the top of tasks.md: <!-- apply-mode: step-by-step --> (default) or <!-- apply-mode: one-shot -->
+    - "Include a header comment at the top of tasks.md: <!-- apply-mode: step-by-step --> (default) or <!-- apply-mode: one-shot -->"
 
 # Per-operation guidance (optional)
 # Add advisory guidance for how apply and archive work should be conducted.
