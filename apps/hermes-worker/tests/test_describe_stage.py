@@ -15,7 +15,7 @@ from hermes_ai import (
 from hermes_ai.models.describe import DescribeImpact
 from hermes_ai.models.labels import LabelLocation, LabelScope
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
-from hermes_db.queries.events import DescribeEvent, DescribeMember
+from hermes_db.queries.events import DescribeBatchItem, DescribeEvent, DescribeMember
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.describe import (
@@ -381,7 +381,7 @@ class TestActorsSeparationAndGeocoding:
 
 
 class TestDescribeStageFlow:
-    def test_idle_run_uses_get_event_ids_without_counting_pending(self) -> None:
+    def test_idle_run_uses_load_describe_batch_without_counting_pending(self) -> None:
         async def _test() -> None:
             session = AsyncMock()
             session_cm = AsyncMock()
@@ -397,9 +397,9 @@ class TestDescribeStageFlow:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.describe.read.get_event_ids",
+                    "hermes_worker.jobs.stages.events.describe.membership.load_describe_batch",
                     new=AsyncMock(return_value=[]),
-                ) as get_ids,
+                ) as load_batch,
                 patch(
                     "hermes_worker.jobs.stages.events.describe.read.count_events",
                     new=AsyncMock(),
@@ -407,7 +407,7 @@ class TestDescribeStageFlow:
             ):
                 stats = await DescribeStage().run(ctx)
 
-            get_ids.assert_awaited_once_with(
+            load_batch.assert_awaited_once_with(
                 session,
                 statuses=(EventStatus.ACTIVE, EventStatus.STALE),
                 unhashed_only=True,
@@ -435,7 +435,7 @@ class TestDescribeStageFlow:
                 actors=[],
                 has_location=False,
             )
-            members = [
+            members = tuple(
                 _member(
                     event_id=event_id,
                     family_id=uuid.uuid4(),
@@ -443,7 +443,7 @@ class TestDescribeStageFlow:
                     published_at=NOW.replace(hour=idx + 1),
                 )
                 for idx in range(3)
-            ]
+            )
 
             describer = MagicMock()
             describer.describe = AsyncMock(
@@ -490,17 +490,11 @@ class TestDescribeStageFlow:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.describe.read.get_event_ids",
-                    new=AsyncMock(return_value=[event_id]),
-                ),
-                patch(
-                    "hermes_worker.jobs.stages.events.describe.membership.describe_events",
-                    new=AsyncMock(return_value=[event]),
-                ),
-                patch(
-                    "hermes_worker.jobs.stages.events.describe.membership.member_facts",
-                    new=AsyncMock(return_value=members),
-                ),
+                    "hermes_worker.jobs.stages.events.describe.membership.load_describe_batch",
+                    new=AsyncMock(
+                        return_value=[DescribeBatchItem(event=event, members=members)]
+                    ),
+                ) as load_batch,
                 patch(
                     "hermes_worker.jobs.stages.events.describe.membership.save_descriptions",
                     new=AsyncMock(),
@@ -508,6 +502,7 @@ class TestDescribeStageFlow:
             ):
                 stats = await DescribeStage().run(ctx)
 
+            load_batch.assert_awaited_once()
             describer.describe.assert_awaited_once()
             sent_inputs = describer.describe.await_args.args[0]
             assert len(sent_inputs[0].facts) == 2
@@ -518,7 +513,7 @@ class TestDescribeStageFlow:
             assert updates[0].event_id == event_id
             assert updates[0].location == "SRID=4326;POINT(30.52 50.45)"
             assert updates[0].bump_version is True
-            assert len(sessions) == 3
+            assert len(sessions) == 2
             assert sessions[-1].commit.await_count == 1
             assert stats.counters["described_llm"] == 1
             assert stats.counters["geocoded"] == 1

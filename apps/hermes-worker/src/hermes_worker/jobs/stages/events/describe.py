@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 from hermes_ai import (
     DescribeEventInput,
     DescribeExtractor,
@@ -18,6 +18,7 @@ from hermes_db.enums import EventScope, EventStatus, ImpactLevel
 from hermes_db.queries.events import membership, read
 from hermes_db.queries.events.assignment import member_hash
 from hermes_db.queries.events.membership import (
+    DescribeBatchItem,
     DescribeEvent,
     DescribeMember,
     EventDescriptionUpdate,
@@ -27,16 +28,10 @@ from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 
 
-if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
-
 logger = logging.getLogger(__name__)
 
 
 class _DescribeTarget(Protocol):
-    """Structural contract for mutable event card synthesis and geocoding."""
-
     ai_headline: str
     ai_summary: str | None
     impact_level: ImpactLevel
@@ -56,15 +51,12 @@ class _EventFacts:
 
 
 class DescribeStage:
-    """Synthesize one description per event from its independent family facts."""
-
     name = StageName.DESCRIBE
 
     async def run(self, ctx: JobContext) -> StageStats:
         stats = StageStats()
         settings = ctx.settings
         processed: set[uuid.UUID] = set()
-        rounds = 0
         batch_size = settings.EVENT_DESCRIBE_BATCH_SIZE
         selection_limit = (
             batch_size
@@ -75,6 +67,7 @@ class DescribeStage:
         geocode_lock = asyncio.Lock()
         exhausted_ids = False
 
+        rounds = 0
         while rounds < settings.EVENT_DESCRIBE_MAX_ROUNDS:
             if ctx.budget.remaining_llm_calls <= 0:
                 stats.add("budget_exhausted")
@@ -85,26 +78,25 @@ class DescribeStage:
                 ctx.budget.remaining_llm_calls * batch_size,
             )
             async with ctx.session_factory() as session:
-                event_ids = await read.get_event_ids(
+                batch_items = await membership.load_describe_batch(
                     session,
                     statuses=(EventStatus.ACTIVE, EventStatus.STALE),
                     unhashed_only=True,
                     exclude=processed,
                     limit=current_limit,
                 )
-            stats.add("candidates", len(event_ids))
-            if not event_ids:
+            stats.add("candidates", len(batch_items))
+            if not batch_items:
                 exhausted_ids = True
                 break
 
-            processed.update(event_ids)
+            processed.update(item.event.id for item in batch_items)
             rounds += 1
 
-            async with ctx.session_factory() as session:
-                facts = await _load_facts(session, event_ids)
+            facts = _build_facts(batch_items)
             stats.add("loaded", len(facts))
             if not facts:
-                if len(event_ids) < current_limit:
+                if len(batch_items) < current_limit:
                     exhausted_ids = True
                     break
                 continue
@@ -136,7 +128,7 @@ class DescribeStage:
                     for batch in batches
                 )
             )
-            if len(event_ids) < current_limit and available == len(batches):
+            if len(batch_items) < current_limit and available == len(batches):
                 exhausted_ids = True
                 break
 
@@ -286,33 +278,19 @@ def _material_state(event: DescribeEvent) -> tuple[object, ...]:
     )
 
 
-async def _load_facts(
-    session: AsyncSession,
-    event_ids: Sequence[uuid.UUID],
-) -> list[_EventFacts]:
-    events = await membership.describe_events(session, event_ids)
-    if not events:
-        return []
-    members = await membership.member_facts(
-        session,
-        [event.id for event in events],
-    )
-    by_event: dict[uuid.UUID, list[DescribeMember]] = {}
-    for member in members:
-        by_event.setdefault(member.event_id, []).append(member)
-
+def _build_facts(items: Sequence[DescribeBatchItem]) -> list[_EventFacts]:
     facts: list[_EventFacts] = []
-    for event in events:
+    for item in items:
         event_members = [
             member
-            for member in _one_per_family(by_event.get(event.id, []))
+            for member in _one_per_family(item.members)
             if member.fact
         ]
         if not event_members:
             continue
         facts.append(
             _EventFacts(
-                event=event,
+                event=item.event,
                 members=tuple(event_members),
                 hash=member_hash([member.article_id for member in event_members]),
             )
