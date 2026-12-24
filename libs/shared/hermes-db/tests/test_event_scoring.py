@@ -15,13 +15,13 @@ from hermes_db.enums import (
     SelectionTier,
     VerificationStatus,
 )
-from hermes_db.queries.events.membership import MemberRecord
 from hermes_db.queries.events.scoring import (
     BREAKING_MIN_SCORE,
     FILLER_THRESHOLD,
     PRIMARY_THRESHOLD,
     SINGLE_SOURCE_CAP,
     EventScoreState,
+    ScoreMember,
     compute_score,
     rescore_page,
     select_tier,
@@ -38,26 +38,15 @@ def _member(
     article_type: ArticleType = ArticleType.DEVELOPMENT,
     specificity: int = 5,
     consequence: int = 5,
-    published_at: datetime | None = None,
-) -> MemberRecord:
-    return MemberRecord(
+) -> ScoreMember:
+    return ScoreMember(
         event_id=uuid.uuid4(),
         article_id=uuid.uuid4(),
         family_id=family_id or uuid.uuid4(),
-        source_id=uuid.uuid4(),
-        source_name="Example",
-        source_origin_group="example",
-        source_slug="example",
         source_credibility=credibility,
-        published_at=published_at or NOW,
         article_type=article_type,
-        fact="A fact.",
-        certainty=None,
         consequence=consequence,
         specificity=specificity,
-        scale_facts=(),
-        entities=(),
-        locations=(),
     )
 
 

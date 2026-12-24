@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 from conftest import make_async_session, make_uuid, run
+from sqlalchemy.dialects import postgresql
 
 from hermes_db.enums import EventScope, EventStatus
 from hermes_db.models.events.event import Event
@@ -182,3 +183,67 @@ def test_relationship_counts_delegates_to_relationships_queries() -> None:
 
     assert counts == {first: 1, second: 1}
     session.execute.assert_awaited_once()
+
+
+def test_get_event_ids_supports_all_status_filter_modes() -> None:
+    first = make_uuid()
+    second = make_uuid()
+
+    for statuses in (
+        None,
+        (EventStatus.ACTIVE,),
+        (EventStatus.STALE,),
+        (EventStatus.ACTIVE, EventStatus.STALE),
+    ):
+        session = make_async_session(execute_scalars=[first])
+        result = run(
+            read.get_event_ids(
+                session,
+                statuses=statuses,
+                unhashed_only=True,
+                exclude={second},
+                limit=25,
+            )
+        )
+        assert result == [first]
+        stmt = session.execute.call_args.args[0]
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        sql = str(compiled)
+        assert "events.merged_into_id IS NULL" in sql
+        assert "events.member_hash IS NULL" in sql
+        assert "events.id NOT IN" in sql
+        assert "LIMIT" in sql
+        if statuses is None:
+            assert "events.status IN" not in sql
+        else:
+            assert "events.status IN" in sql
+            assert tuple(compiled.params["status_1"]) == statuses
+
+    empty_session = make_async_session()
+    assert run(read.get_event_ids(empty_session, statuses=())) == []
+    empty_session.execute.assert_not_awaited()
+
+
+def test_count_events_applies_filters_and_empty_statuses() -> None:
+    session = make_async_session()
+    session.scalar = AsyncMock(return_value=7)
+
+    total = run(
+        read.count_events(
+            session,
+            statuses=(EventStatus.ACTIVE, EventStatus.STALE),
+            unhashed_only=True,
+        )
+    )
+
+    assert total == 7
+    sql = str(session.scalar.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "count(*)" in sql.lower()
+    assert "events.status IN" in sql
+    assert "events.merged_into_id IS NULL" in sql
+    assert "events.member_hash IS NULL" in sql
+
+    empty_session = make_async_session()
+    empty_session.scalar = AsyncMock()
+    assert run(read.count_events(empty_session, statuses=())) == 0
+    empty_session.scalar.assert_not_awaited()

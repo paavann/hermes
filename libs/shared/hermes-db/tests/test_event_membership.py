@@ -31,17 +31,23 @@ from hermes_db.models.events.event import Event
 from hermes_db.models.events.event_member import EventMember
 from hermes_db.models.source import Source
 from hermes_db.queries.events.membership import (
+    DescribeEvent,
+    DescribeMember,
     EventAggregate,
+    EventDescriptionUpdate,
     MemberAssignment,
-    MemberRecord,
+    VerificationMember,
     assign_members,
-    current_members,
+    describe_events,
+    member_facts,
     recompute,
     recompute_many,
+    save_descriptions,
+    verification_members,
 )
 
 
-def test_current_members_maps_rows_without_embeddings() -> None:
+def test_verification_members_fetches_only_verification_columns() -> None:
     event_id = uuid.uuid4()
     article_id = uuid.uuid4()
     family_id = uuid.uuid4()
@@ -51,41 +57,172 @@ def test_current_members_maps_rows_without_embeddings() -> None:
         article_id=article_id,
         family_id=family_id,
         source_id=source_id,
-        source_name="Example Wire",
         source_origin_group="wire",
         source_slug="example-wire",
-        source_credibility="TIER_1",
+        published_at=datetime(2026, 5, 1, 10, 0),
+        certainty="CONFIRMED",
+    )
+    session = make_async_session(execute_all=[row])
+
+    members = run(verification_members(session, [event_id]))
+
+    assert len(members) == 1
+    member = members[0]
+    assert isinstance(member, VerificationMember)
+    assert member.event_id == event_id
+    assert member.article_id == article_id
+    assert member.certainty is ArticleCertainty.CONFIRMED
+    assert member.published_at == datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
+
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "LATERAL" in sql
+    for excluded in (
+        "credibility",
+        "article_type",
+        "consequence",
+        "specificity",
+        "fact",
+        "scale_facts",
+        "entities",
+        "locations",
+        "sources.name",
+        "articles.embedding",
+    ):
+        assert excluded not in sql
+
+
+def test_member_facts_fetches_only_synthesis_columns() -> None:
+    event_id = uuid.uuid4()
+    article_id = uuid.uuid4()
+    family_id = uuid.uuid4()
+    row = SimpleNamespace(
+        event_id=event_id,
+        article_id=article_id,
+        family_id=family_id,
+        source_name="Example Wire",
         published_at=datetime(2026, 5, 1, 10, 0),
         fact="Talks opened.",
-        certainty="CONFIRMED",
-        consequence=4,
-        specificity=5,
-        article_type="BREAKING",
         scale_facts={"count": 3},
         entities=[{"name": "Geneva"}],
         locations=[{"name": "Geneva", "country_code": "CH"}],
     )
     session = make_async_session(execute_all=[row])
 
-    members = run(current_members(session, [event_id]))
+    members = run(member_facts(session, [event_id]))
 
     assert len(members) == 1
     member = members[0]
-    assert isinstance(member, MemberRecord)
+    assert isinstance(member, DescribeMember)
     assert member.event_id == event_id
     assert member.article_id == article_id
-    assert member.source_credibility is CredibilityTier.TIER_1
-    assert member.certainty is ArticleCertainty.CONFIRMED
-    assert member.article_type is ArticleType.BREAKING
+    assert member.source_name == "Example Wire"
     assert member.published_at == datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
     assert member.scale_facts == (("count", 3),)
     assert member.entities == ({"name": "Geneva"},)
     assert member.locations == ({"name": "Geneva", "country_code": "CH"},)
 
     sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    select_clause = sql.split("\nFROM ", 1)[0]
     assert "LATERAL" in sql
-    assert "articles.embedding" not in sql
-    assert "input_quality" not in sql
+    assert "source_id" not in select_clause
+    for excluded in (
+        "credibility",
+        "article_type",
+        "consequence",
+        "specificity",
+        "certainty",
+        "origin_group",
+        "slug",
+        "articles.embedding",
+        "input_quality",
+    ):
+        assert excluded not in sql
+
+
+def test_describe_events_loads_snapshots_without_embeddings() -> None:
+    event_id = uuid.uuid4()
+    row = SimpleNamespace(
+        id=event_id,
+        category="CONFLICT",
+        ai_headline="Headline",
+        ai_summary="Summary",
+        impact_level=ImpactLevel.MAJOR,
+        scope=EventScope.CITY,
+        has_location=True,
+        location_name="Kyiv",
+        country_code="UA",
+        locations=[{"name": "Kyiv", "country_code": "UA"}],
+        actors=[],
+    )
+    session = make_async_session(execute_all=[row])
+
+    loaded = run(describe_events(session, [event_id]))
+
+    assert len(loaded) == 1
+    assert isinstance(loaded[0], DescribeEvent)
+    assert loaded[0].has_location is True
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "events.embedding" not in sql
+    assert "score_breakdown" not in sql
+    assert "ORDER BY events.importance_score DESC" in sql
+
+
+def test_save_descriptions_updates_point_clears_location_and_bumps_version() -> None:
+    now = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+    first_id = uuid.uuid4()
+    second_id = uuid.uuid4()
+    session = make_async_session()
+
+    run(
+        save_descriptions(
+            session,
+            [
+                EventDescriptionUpdate(
+                    event_id=first_id,
+                    ai_headline="Updated",
+                    ai_summary="Updated summary.",
+                    impact_level=ImpactLevel.MAJOR,
+                    scope=EventScope.CITY,
+                    locations=[{"name": "Kyiv", "country_code": "UA"}],
+                    location_name="Kyiv",
+                    country_code="UA",
+                    actors=[],
+                    member_hash="h1",
+                    location="SRID=4326;POINT(30.52 50.45)",
+                    bump_version=True,
+                ),
+                EventDescriptionUpdate(
+                    event_id=second_id,
+                    ai_headline="Unchanged",
+                    ai_summary=None,
+                    impact_level=ImpactLevel.MODERATE,
+                    scope=EventScope.COUNTRY,
+                    locations=[],
+                    location_name=None,
+                    country_code=None,
+                    actors=[],
+                    member_hash="h2",
+                    clear_location=True,
+                    bump_version=False,
+                ),
+            ],
+            now=now,
+        )
+    )
+
+    assert session.execute.await_count == 2
+    first_sql = str(
+        session.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "ST_GeomFromEWKT" in first_sql
+    assert "events.version + " in first_sql
+    second_compiled = session.execute.call_args_list[1].args[0].compile(
+        dialect=postgresql.dialect()
+    )
+    second_sql = str(second_compiled)
+    assert "location=" in second_sql
+    assert second_compiled.params["location"] is None
+    assert "events.version" not in second_sql
 
 
 def test_recompute_averages_embeddings_in_sql() -> None:
@@ -96,19 +233,10 @@ def test_recompute_averages_embeddings_in_sql() -> None:
         article_id=uuid.uuid4(),
         family_id=family_id,
         source_id=uuid.uuid4(),
-        source_name="Example Wire",
         source_origin_group="wire",
         source_slug="example-wire",
-        source_credibility=CredibilityTier.TIER_1,
         published_at=datetime(2026, 5, 1, 10, 0, tzinfo=UTC),
-        fact="Talks opened.",
         certainty=ArticleCertainty.CONFIRMED,
-        consequence=4,
-        specificity=5,
-        article_type=ArticleType.BREAKING,
-        scale_facts={},
-        entities=[],
-        locations=[],
     )
     members_res = MagicMock()
     members_res.all.return_value = [member_row]
@@ -145,19 +273,10 @@ def test_recompute_many_finalize_clears_member_hash_and_reactivates_stale() -> N
         article_id=uuid.uuid4(),
         family_id=family_id,
         source_id=uuid.uuid4(),
-        source_name="Example Wire",
         source_origin_group="wire",
         source_slug="example-wire",
-        source_credibility=CredibilityTier.TIER_1,
         published_at=datetime(2026, 5, 1, 10, 0, tzinfo=UTC),
-        fact="Talks opened.",
         certainty=ArticleCertainty.CONFIRMED,
-        consequence=4,
-        specificity=5,
-        article_type=ArticleType.BREAKING,
-        scale_facts={},
-        entities=[],
-        locations=[],
     )
     members_res = MagicMock()
     members_res.all.return_value = [member_row]

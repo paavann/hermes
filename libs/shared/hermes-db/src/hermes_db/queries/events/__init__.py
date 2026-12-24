@@ -14,9 +14,15 @@ from hermes_db.queries.events.assignment import (
     member_hash,
 )
 from hermes_db.queries.events.lifecycle import LifecycleResult
-from hermes_db.queries.events.membership import EventAggregate, MemberRecord
+from hermes_db.queries.events.membership import (
+    DescribeEvent,
+    DescribeMember,
+    EventAggregate,
+    EventDescriptionUpdate,
+    VerificationMember,
+)
 from hermes_db.queries.events.merge import EventPairState
-from hermes_db.queries.events.read import MapEventRow
+from hermes_db.queries.events.read import MapEventRow, count_events, get_event_ids
 from hermes_db.queries.events.relationships import (
     EventRelationshipView,
     MapRelationshipView,
@@ -39,8 +45,11 @@ from hermes_db.queries.events.verification import (
 
 __all__ = [
     "AssignableArticle",
+    "DescribeEvent",
+    "DescribeMember",
     "EventAggregate",
     "EventCandidate",
+    "EventDescriptionUpdate",
     "EventPairState",
     "EventRelationshipView",
     "EventScoreState",
@@ -48,15 +57,17 @@ __all__ = [
     "MapEventRow",
     "MapRelationshipView",
     "MemberEvidence",
-    "MemberRecord",
     "RelationshipAnchorEvent",
     "RelationshipDirection",
     "ScoreResult",
+    "VerificationMember",
     "VerificationResult",
     "assignment",
     "canonical_pair_key",
     "compute_score",
     "compute_verification",
+    "count_events",
+    "get_event_ids",
     "lifecycle",
     "member_hash",
     "membership",

@@ -25,13 +25,15 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql.selectable import LateralFromClause
 
 from hermes_db.enums import (
     ArticleCertainty,
-    ArticleType,
     AssignmentMethod,
-    CredibilityTier,
+    EventScope,
     EventStatus,
+    ImpactLevel,
     IngestStatus,
     VerificationStatus,
 )
@@ -52,8 +54,8 @@ from hermes_db.utils.datetime import ensure_utc
 logger = logging.getLogger(__name__)
 
 
-class MemberRecord(BaseModel):
-    """One current member with the fields aggregation and scoring need."""
+class VerificationMember(BaseModel):
+    """Slim current-member fields required for event verification and timestamps."""
 
     model_config = ConfigDict(from_attributes=True, frozen=True)
 
@@ -61,16 +63,28 @@ class MemberRecord(BaseModel):
     article_id: uuid.UUID
     family_id: uuid.UUID | None = None
     source_id: uuid.UUID | None = None
-    source_name: str | None = None
     source_origin_group: str | None = None
     source_slug: str | None = None
-    source_credibility: CredibilityTier | None = None
     published_at: datetime | None = None
-    article_type: ArticleType | None = None
-    fact: str | None = None
     certainty: ArticleCertainty | None = None
-    consequence: int | None = None
-    specificity: int | None = None
+
+    @field_validator("published_at", mode="after")
+    @classmethod
+    def _to_utc(cls, value: datetime | None) -> datetime | None:
+        return ensure_utc(value) if value is not None else None
+
+
+class DescribeMember(BaseModel):
+    """Slim current-member facts required for event synthesis and fallback."""
+
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
+    event_id: uuid.UUID
+    article_id: uuid.UUID
+    family_id: uuid.UUID | None = None
+    source_name: str | None = None
+    published_at: datetime | None = None
+    fact: str | None = None
     scale_facts: tuple[tuple[str, object], ...] = ()
     entities: tuple[dict[str, object], ...] = ()
     locations: tuple[dict[str, object], ...] = ()
@@ -91,6 +105,42 @@ class MemberRecord(BaseModel):
     @classmethod
     def _none_to_empty(cls, value: object) -> object:
         return () if value is None else value
+
+
+@dataclass(slots=True)
+class DescribeEvent:
+    """Mutable event snapshot loaded without vectors for synthesis and geocoding."""
+
+    id: uuid.UUID
+    category: str
+    ai_headline: str
+    ai_summary: str | None
+    impact_level: ImpactLevel
+    scope: EventScope
+    location_name: str | None
+    country_code: str | None
+    locations: list[dict[str, object]]
+    actors: list[dict[str, object]]
+    has_location: bool = False
+    location: str | None = None
+    clear_location: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EventDescriptionUpdate:
+    event_id: uuid.UUID
+    ai_headline: str
+    ai_summary: str | None
+    impact_level: ImpactLevel
+    scope: EventScope
+    locations: list[dict[str, object]]
+    location_name: str | None
+    country_code: str | None
+    actors: list[dict[str, object]]
+    member_hash: str
+    location: str | None = None
+    clear_location: bool = False
+    bump_version: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,45 +164,69 @@ class MemberAssignment:
     assigned_at: datetime
 
 
-async def current_members(
-    session: AsyncSession,
-    event_ids: Sequence[uuid.UUID],
-) -> list[MemberRecord]:
-    """Load current member articles and latest labels for the given events."""
-    if not event_ids:
-        return []
-    latest_label = (
-        select(
-            ArticleLabel.fact,
-            ArticleLabel.certainty,
-            ArticleLabel.consequence,
-            ArticleLabel.specificity,
-            ArticleLabel.article_type,
-            ArticleLabel.scale_facts,
-            ArticleLabel.entities,
-            ArticleLabel.locations,
-        )
+def _latest_label_lateral(
+    *columns: InstrumentedAttribute[object],
+) -> LateralFromClause:
+    return (
+        select(*columns)
         .where(ArticleLabel.article_id == Article.id)
         .order_by(ArticleLabel.labeled_at.desc(), ArticleLabel.id)
         .limit(1)
         .lateral("latest_label")
     )
+
+
+async def verification_members(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> list[VerificationMember]:
+    """Load verification-only fields for current members of the given events."""
+    if not event_ids:
+        return []
+    latest_label = _latest_label_lateral(ArticleLabel.certainty)
     stmt = (
         select(
             EventMember.event_id,
             Article.id.label("article_id"),
             Article.family_id,
             Article.source_id,
-            Source.name.label("source_name"),
             Source.origin_group.label("source_origin_group"),
             Source.slug.label("source_slug"),
-            Source.credibility.label("source_credibility"),
+            Article.published_at,
+            latest_label.c.certainty,
+        )
+        .join(Article, Article.id == EventMember.article_id)
+        .outerjoin(Source, Source.id == Article.source_id)
+        .outerjoin(latest_label, true())
+        .where(EventMember.event_id.in_(event_ids))
+        .where(EventMember.is_current.is_(True))
+        .order_by(EventMember.event_id, Article.published_at.nullslast(), Article.id)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [VerificationMember.model_validate(row) for row in rows]
+
+
+async def member_facts(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> list[DescribeMember]:
+    """Load synthesis facts and location metadata for current event members."""
+    if not event_ids:
+        return []
+    latest_label = _latest_label_lateral(
+        ArticleLabel.fact,
+        ArticleLabel.scale_facts,
+        ArticleLabel.entities,
+        ArticleLabel.locations,
+    )
+    stmt = (
+        select(
+            EventMember.event_id,
+            Article.id.label("article_id"),
+            Article.family_id,
+            Source.name.label("source_name"),
             Article.published_at,
             latest_label.c.fact,
-            latest_label.c.certainty,
-            latest_label.c.consequence,
-            latest_label.c.specificity,
-            latest_label.c.article_type,
             latest_label.c.scale_facts,
             latest_label.c.entities,
             latest_label.c.locations,
@@ -165,7 +239,85 @@ async def current_members(
         .order_by(EventMember.event_id, Article.published_at.nullslast(), Article.id)
     )
     rows = (await session.execute(stmt)).all()
-    return [MemberRecord.model_validate(row) for row in rows]
+    return [DescribeMember.model_validate(row) for row in rows]
+
+
+async def describe_events(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> list[DescribeEvent]:
+    """Load lightweight event snapshots ordered by importance without embeddings."""
+    if not event_ids:
+        return []
+    stmt = (
+        select(
+            Event.id,
+            Event.category,
+            Event.ai_headline,
+            Event.ai_summary,
+            Event.impact_level,
+            Event.scope,
+            Event.location.is_not(None).label("has_location"),
+            Event.location_name,
+            Event.country_code,
+            Event.locations,
+            Event.actors,
+        )
+        .where(Event.id.in_(event_ids))
+        .order_by(Event.importance_score.desc(), Event.id)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        DescribeEvent(
+            id=row.id,
+            category=row.category,
+            ai_headline=row.ai_headline,
+            ai_summary=row.ai_summary,
+            impact_level=row.impact_level,
+            scope=row.scope,
+            has_location=bool(row.has_location),
+            location_name=row.location_name,
+            country_code=row.country_code,
+            locations=[dict(loc) for loc in (row.locations or ())],
+            actors=[dict(actor) for actor in (row.actors or ())],
+        )
+        for row in rows
+    ]
+
+
+async def save_descriptions(
+    session: AsyncSession,
+    updates: Sequence[EventDescriptionUpdate],
+    *,
+    now: datetime,
+) -> None:
+    """Persist synthesized descriptions, actors, geocoded points, and hashes."""
+    updated_at = ensure_utc(now)
+    for item in updates:
+        stmt = (
+            update(Event)
+            .where(Event.id == item.event_id)
+            .values(
+                ai_headline=item.ai_headline,
+                ai_summary=item.ai_summary,
+                impact_level=item.impact_level,
+                scope=item.scope,
+                locations=item.locations,
+                location_name=item.location_name,
+                country_code=item.country_code,
+                actors=item.actors,
+                member_hash=item.member_hash,
+                last_updated_at=updated_at,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if item.location is not None:
+            stmt = stmt.values(location=item.location)
+        elif item.clear_location:
+            stmt = stmt.values(location=None)
+        if item.bump_version:
+            stmt = stmt.values(version=Event.version + 1)
+        await session.execute(stmt)
 
 
 async def family_origin_groups(
@@ -277,11 +429,11 @@ async def recompute_many(
     unique_ids = list(dict.fromkeys(event_ids))
     if not unique_ids:
         return {}
-    members = await current_members(session, unique_ids)
+    members = await verification_members(session, unique_ids)
     family_ids = [m.family_id for m in members if m.family_id is not None]
     family_origins = await family_origin_groups(session, family_ids)
 
-    members_by_event: dict[uuid.UUID, list[MemberRecord]] = defaultdict(list)
+    members_by_event: dict[uuid.UUID, list[VerificationMember]] = defaultdict(list)
     for member in members:
         members_by_event[member.event_id].append(member)
 

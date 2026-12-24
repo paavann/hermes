@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from typing import Protocol, cast
 
 from geoalchemy2.functions import ST_X, ST_Y, ST_MakeEnvelope, ST_Within
-from sqlalchemy import Float, Label, Select, select, type_coerce
+from sqlalchemy import Float, Label, Select, func, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from hermes_db.enums import EventScope, EventStatus, SelectionTier
 from hermes_db.models.articles.article import Article
@@ -206,3 +207,76 @@ async def relationship_counts(
 ) -> dict[uuid.UUID, int]:
     """Count active incident relationships for each event ID."""
     return await counts_for_events(session, event_ids)
+
+
+def _event_filter_clauses(
+    *,
+    statuses: Sequence[EventStatus] | None = None,
+    include_merged: bool = False,
+    unhashed_only: bool = False,
+    exclude: Sequence[uuid.UUID] | Set[uuid.UUID] = (),
+) -> list[ColumnElement[bool]]:
+    clauses: list[ColumnElement[bool]] = []
+    if statuses is not None:
+        clauses.append(Event.status.in_(statuses))
+    if not include_merged:
+        clauses.append(Event.merged_into_id.is_(None))
+    if unhashed_only:
+        clauses.append(Event.member_hash.is_(None))
+    if exclude:
+        clauses.append(Event.id.notin_(exclude))
+    return clauses
+
+
+async def get_event_ids(
+    session: AsyncSession,
+    *,
+    statuses: Sequence[EventStatus] | None = None,
+    include_merged: bool = False,
+    unhashed_only: bool = False,
+    exclude: Sequence[uuid.UUID] | Set[uuid.UUID] = (),
+    limit: int | None = None,
+) -> list[uuid.UUID]:
+    """Fetch event IDs filtered by optional status, merge state, and member_hash."""
+    if statuses is not None and not statuses:
+        return []
+    clauses = _event_filter_clauses(
+        statuses=statuses,
+        include_merged=include_merged,
+        unhashed_only=unhashed_only,
+        exclude=exclude,
+    )
+    stmt = (
+        select(Event.id)
+        .where(*clauses)
+        .order_by(
+            Event.event_time.desc().nulls_last(),
+            Event.latest_published_at.desc().nulls_last(),
+            Event.first_reported_at.desc(),
+            Event.id,
+        )
+    )
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def count_events(
+    session: AsyncSession,
+    *,
+    statuses: Sequence[EventStatus] | None = None,
+    include_merged: bool = False,
+    unhashed_only: bool = False,
+) -> int:
+    """Count events matching status, merge state, and member_hash filters."""
+    if statuses is not None and not statuses:
+        return 0
+    clauses = _event_filter_clauses(
+        statuses=statuses,
+        include_merged=include_merged,
+        unhashed_only=unhashed_only,
+    )
+    return int(
+        await session.scalar(select(func.count()).select_from(Event).where(*clauses))
+        or 0
+    )
