@@ -19,7 +19,6 @@ from hermes_db.enums import (
     AssignmentMethod,
     CredibilityTier,
     EventScope,
-    EventStatus,
     ImpactLevel,
     IngestStatus,
     RejectStage,
@@ -32,18 +31,12 @@ from hermes_db.models.events.event import Event
 from hermes_db.models.events.event_member import EventMember
 from hermes_db.models.source import Source
 from hermes_db.queries.events.membership import (
-    DescribeBatchItem,
-    DescribeEvent,
-    DescribeMember,
     EventAggregate,
-    EventDescriptionUpdate,
     MemberAssignment,
     VerificationMember,
     assign_members,
-    load_describe_batch,
     recompute,
     recompute_many,
-    save_descriptions,
     verification_members,
 )
 
@@ -90,169 +83,6 @@ def test_verification_members_fetches_only_verification_columns() -> None:
         "articles.embedding",
     ):
         assert excluded not in sql
-
-
-def test_load_describe_batch_fetches_events_and_members_in_one_query() -> None:
-    event_id = uuid.uuid4()
-    empty_event_id = uuid.uuid4()
-    article_id = uuid.uuid4()
-    family_id = uuid.uuid4()
-    excluded_id = uuid.uuid4()
-    rows = [
-        SimpleNamespace(
-            id=event_id,
-            category="CONFLICT",
-            ai_headline="Headline",
-            ai_summary="Summary",
-            impact_level=ImpactLevel.MAJOR,
-            scope=EventScope.CITY,
-            has_location=True,
-            location_name="Geneva",
-            country_code="CH",
-            locations=[{"name": "Geneva", "country_code": "CH"}],
-            actors=[],
-            article_id=article_id,
-            family_id=family_id,
-            source_name="Example Wire",
-            published_at=datetime(2026, 5, 1, 10, 0),
-            fact="Talks opened.",
-            scale_facts={"count": 3},
-            entities=[{"name": "Geneva"}],
-            member_locations=[{"name": "Geneva", "country_code": "CH"}],
-        ),
-        SimpleNamespace(
-            id=empty_event_id,
-            category="DISASTER",
-            ai_headline="Empty event",
-            ai_summary=None,
-            impact_level=ImpactLevel.MINOR,
-            scope=EventScope.LOCAL,
-            has_location=False,
-            location_name=None,
-            country_code=None,
-            locations=[],
-            actors=[],
-            article_id=None,
-            family_id=None,
-            source_name=None,
-            published_at=None,
-            fact=None,
-            scale_facts=None,
-            entities=None,
-            member_locations=None,
-        ),
-    ]
-    session = make_async_session(execute_all=rows)
-
-    batch = run(
-        load_describe_batch(
-            session,
-            statuses=(EventStatus.ACTIVE, EventStatus.STALE),
-            unhashed_only=True,
-            exclude={excluded_id},
-            limit=25,
-        )
-    )
-
-    session.execute.assert_awaited_once()
-    assert len(batch) == 2
-    assert isinstance(batch[0], DescribeBatchItem)
-    assert isinstance(batch[0].event, DescribeEvent)
-    assert batch[0].event.has_location is True
-    assert len(batch[0].members) == 1
-    member = batch[0].members[0]
-    assert isinstance(member, DescribeMember)
-    assert member.event_id == event_id
-    assert member.article_id == article_id
-    assert member.source_name == "Example Wire"
-    assert member.published_at == datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
-    assert member.scale_facts == (("count", 3),)
-    assert member.entities == ({"name": "Geneva"},)
-    assert member.locations == ({"name": "Geneva", "country_code": "CH"},)
-    assert batch[1].event.id == empty_event_id
-    assert batch[1].members == ()
-
-    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
-    assert "WITH pending_describe_events AS" in sql
-    assert "LATERAL" in sql
-    assert "LIMIT" in sql
-    assert "pending_describe_events.importance_score DESC" in sql
-    for excluded in (
-        "events.embedding",
-        "score_breakdown",
-        "credibility",
-        "article_type",
-        "consequence",
-        "specificity",
-        "certainty",
-        "origin_group",
-        "slug",
-        "articles.embedding",
-        "input_quality",
-    ):
-        assert excluded not in sql
-
-    empty_session = make_async_session()
-    assert run(load_describe_batch(empty_session, statuses=())) == []
-    empty_session.execute.assert_not_awaited()
-
-
-def test_save_descriptions_updates_point_clears_location_and_bumps_version() -> None:
-    now = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
-    first_id = uuid.uuid4()
-    second_id = uuid.uuid4()
-    session = make_async_session()
-
-    run(
-        save_descriptions(
-            session,
-            [
-                EventDescriptionUpdate(
-                    event_id=first_id,
-                    ai_headline="Updated",
-                    ai_summary="Updated summary.",
-                    impact_level=ImpactLevel.MAJOR,
-                    scope=EventScope.CITY,
-                    locations=[{"name": "Kyiv", "country_code": "UA"}],
-                    location_name="Kyiv",
-                    country_code="UA",
-                    actors=[],
-                    member_hash="h1",
-                    location="SRID=4326;POINT(30.52 50.45)",
-                    bump_version=True,
-                ),
-                EventDescriptionUpdate(
-                    event_id=second_id,
-                    ai_headline="Unchanged",
-                    ai_summary=None,
-                    impact_level=ImpactLevel.MODERATE,
-                    scope=EventScope.COUNTRY,
-                    locations=[],
-                    location_name=None,
-                    country_code=None,
-                    actors=[],
-                    member_hash="h2",
-                    clear_location=True,
-                    bump_version=False,
-                ),
-            ],
-            now=now,
-        )
-    )
-
-    assert session.execute.await_count == 2
-    first_sql = str(
-        session.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect())
-    )
-    assert "ST_GeomFromEWKT" in first_sql
-    assert "events.version + " in first_sql
-    second_compiled = session.execute.call_args_list[1].args[0].compile(
-        dialect=postgresql.dialect()
-    )
-    second_sql = str(second_compiled)
-    assert "location=" in second_sql
-    assert second_compiled.params["location"] is None
-    assert "events.version" not in second_sql
 
 
 def test_recompute_averages_embeddings_in_sql() -> None:

@@ -2,14 +2,17 @@
 
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from conftest import make_async_session, make_uuid, run
 from sqlalchemy.dialects import postgresql
 
-from hermes_db.enums import EventScope, EventStatus
+from hermes_db.enums import EventScope, EventStatus, ImpactLevel
 from hermes_db.models.events.event import Event
 from hermes_db.queries.events import read
+from hermes_db.queries.events.membership import LabeledMember
+from hermes_db.queries.events.read import EventOrder, EventSnapshot, EventWithMembers
 
 
 def _result(
@@ -247,3 +250,141 @@ def test_count_events_applies_filters_and_empty_statuses() -> None:
     empty_session.scalar = AsyncMock()
     assert run(read.count_events(empty_session, statuses=())) == 0
     empty_session.scalar.assert_not_awaited()
+
+
+def test_get_event_ids_supports_importance_order() -> None:
+    event_id = make_uuid()
+    session = make_async_session(execute_scalars=[event_id])
+
+    result = run(
+        read.get_event_ids(
+            session,
+            statuses=(EventStatus.ACTIVE,),
+            order_by=EventOrder.IMPORTANCE,
+            limit=10,
+        )
+    )
+
+    assert result == [event_id]
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "events.importance_score DESC" in sql
+
+
+def test_get_events_with_members_fetches_snapshots_and_labels_in_one_query() -> None:
+    event_id = make_uuid()
+    empty_event_id = make_uuid()
+    article_id = make_uuid()
+    family_id = make_uuid()
+    excluded_id = make_uuid()
+    rows = [
+        SimpleNamespace(
+            id=event_id,
+            category="CONFLICT",
+            ai_headline="Headline",
+            ai_summary="Summary",
+            impact_level=ImpactLevel.MAJOR,
+            scope=EventScope.CITY,
+            importance_score=74.5,
+            has_location=True,
+            location_name="Geneva",
+            country_code="CH",
+            locations=[{"name": "Geneva", "country_code": "CH"}],
+            actors=[],
+            article_id=article_id,
+            family_id=family_id,
+            source_name="Example Wire",
+            published_at=datetime(2026, 5, 1, 10, 0),
+            fact="Talks opened.",
+            scale_facts={"count": 3},
+            entities=[{"name": "Geneva"}],
+            member_locations=[{"name": "Geneva", "country_code": "CH"}],
+        ),
+        SimpleNamespace(
+            id=empty_event_id,
+            category="DISASTER",
+            ai_headline="Empty event",
+            ai_summary=None,
+            impact_level=ImpactLevel.MINOR,
+            scope=EventScope.LOCAL,
+            importance_score=12.0,
+            has_location=False,
+            location_name=None,
+            country_code=None,
+            locations=[],
+            actors=[],
+            article_id=None,
+            family_id=None,
+            source_name=None,
+            published_at=None,
+            fact=None,
+            scale_facts=None,
+            entities=None,
+            member_locations=None,
+        ),
+    ]
+    session = make_async_session(execute_all=rows)
+
+    batch = run(
+        read.get_events_with_members(
+            session,
+            statuses=(EventStatus.ACTIVE, EventStatus.STALE),
+            unhashed_only=True,
+            exclude={excluded_id},
+            order_by=EventOrder.IMPORTANCE,
+            limit=25,
+        )
+    )
+
+    session.execute.assert_awaited_once()
+    assert len(batch) == 2
+    assert isinstance(batch[0], EventWithMembers)
+    assert isinstance(batch[0].event, EventSnapshot)
+    assert batch[0].event.has_location is True
+    assert batch[0].event.importance_score == 74.5
+    assert batch[0].event.locations == ({"name": "Geneva", "country_code": "CH"},)
+    assert len(batch[0].members) == 1
+    member = batch[0].members[0]
+    assert isinstance(member, LabeledMember)
+    assert member.event_id == event_id
+    assert member.article_id == article_id
+    assert member.source_name == "Example Wire"
+    assert member.published_at == datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
+    assert member.scale_facts == (("count", 3),)
+    assert member.entities == ({"name": "Geneva"},)
+    assert member.locations == ({"name": "Geneva", "country_code": "CH"},)
+    assert batch[1].event.id == empty_event_id
+    assert batch[1].members == ()
+
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "WITH selected_events AS" in sql
+    assert "LATERAL" in sql
+    assert "LIMIT" in sql
+    assert "selected_events.importance_score DESC" in sql
+    for excluded in (
+        "events.embedding",
+        "score_breakdown",
+        "credibility",
+        "article_type",
+        "consequence",
+        "specificity",
+        "certainty",
+        "origin_group",
+        "slug",
+        "articles.embedding",
+        "input_quality",
+    ):
+        assert excluded not in sql
+
+    empty_session = make_async_session()
+    assert run(read.get_events_with_members(empty_session, statuses=())) == []
+    assert run(read.get_events_with_members(empty_session, event_ids=())) == []
+    empty_session.execute.assert_not_awaited()
+
+
+def test_get_events_with_members_filters_explicit_event_ids() -> None:
+    event_id = make_uuid()
+    session = make_async_session(execute_all=[])
+
+    assert run(read.get_events_with_members(session, event_ids=[event_id])) == []
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "events.id IN" in sql

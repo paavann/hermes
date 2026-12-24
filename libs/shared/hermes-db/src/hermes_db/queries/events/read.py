@@ -3,22 +3,59 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Sequence, Set
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Protocol, cast
 
 from geoalchemy2.functions import ST_X, ST_Y, ST_MakeEnvelope, ST_Within
-from sqlalchemy import Float, Label, Select, func, select, type_coerce
+from sqlalchemy import Float, Label, Select, and_, func, select, true, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from hermes_db.enums import EventScope, EventStatus, SelectionTier
+from hermes_db.enums import EventScope, EventStatus, ImpactLevel, SelectionTier
 from hermes_db.models.articles.article import Article
+from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.models.events.event import Event
+from hermes_db.models.events.event_member import EventMember
 from hermes_db.models.events.thread import Thread
+from hermes_db.models.source import Source
+from hermes_db.queries.events.membership import LabeledMember, latest_label_lateral
 from hermes_db.queries.events.relationships import counts_for_events
 
 
 logger = logging.getLogger(__name__)
+
+
+class EventOrder(StrEnum):
+    RECENT = "RECENT"
+    IMPORTANCE = "IMPORTANCE"
+
+
+@dataclass(frozen=True, slots=True)
+class EventSnapshot:
+    """Immutable event snapshot omitting heavy embeddings and WKB geometry."""
+
+    id: uuid.UUID
+    category: str
+    ai_headline: str
+    ai_summary: str | None
+    impact_level: ImpactLevel
+    scope: EventScope
+    importance_score: float
+    has_location: bool
+    location_name: str | None
+    country_code: str | None
+    locations: tuple[dict[str, object], ...] = ()
+    actors: tuple[dict[str, object], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EventWithMembers:
+    """Event snapshot paired with its current labeled members."""
+
+    event: EventSnapshot
+    members: tuple[LabeledMember, ...]
 
 
 class MapEventRow(Protocol):
@@ -91,11 +128,7 @@ async def get_map_events(
     limit: int = 5000,
 ) -> Sequence[MapEventRow]:
     """Load projected active map events ordered by importance."""
-    stmt = (
-        _map_event_select()
-        .order_by(Event.importance_score.desc())
-        .limit(limit)
-    )
+    stmt = _map_event_select().order_by(Event.importance_score.desc()).limit(limit)
     result = await session.execute(stmt)
     return cast(Sequence[MapEventRow], result.all())
 
@@ -201,14 +234,40 @@ async def relationship_counts(
     return await counts_for_events(session, event_ids)
 
 
+def _order_clauses(
+    order_by: EventOrder,
+    *,
+    importance_score: ColumnElement[object],
+    event_time: ColumnElement[object],
+    latest_published_at: ColumnElement[object],
+    first_reported_at: ColumnElement[object],
+    event_id: ColumnElement[object],
+) -> tuple[ColumnElement[object], ...]:
+    if order_by is EventOrder.IMPORTANCE:
+        return (
+            importance_score.desc(),
+            event_time.desc().nulls_last(),
+            event_id,
+        )
+    return (
+        event_time.desc().nulls_last(),
+        latest_published_at.desc().nulls_last(),
+        first_reported_at.desc(),
+        event_id,
+    )
+
+
 def event_filter_clauses(
     *,
+    event_ids: Sequence[uuid.UUID] | None = None,
     statuses: Sequence[EventStatus] | None = None,
     include_merged: bool = False,
     unhashed_only: bool = False,
     exclude: Sequence[uuid.UUID] | Set[uuid.UUID] = (),
 ) -> list[ColumnElement[bool]]:
     clauses: list[ColumnElement[bool]] = []
+    if event_ids is not None:
+        clauses.append(Event.id.in_(event_ids))
     if statuses is not None:
         clauses.append(Event.status.in_(statuses))
     if not include_merged:
@@ -227,6 +286,7 @@ async def get_event_ids(
     include_merged: bool = False,
     unhashed_only: bool = False,
     exclude: Sequence[uuid.UUID] | Set[uuid.UUID] = (),
+    order_by: EventOrder = EventOrder.RECENT,
     limit: int | None = None,
 ) -> list[uuid.UUID]:
     """Fetch event IDs filtered by optional status, merge state, and member_hash."""
@@ -242,15 +302,178 @@ async def get_event_ids(
         select(Event.id)
         .where(*clauses)
         .order_by(
-            Event.event_time.desc().nulls_last(),
-            Event.latest_published_at.desc().nulls_last(),
-            Event.first_reported_at.desc(),
-            Event.id,
+            *_order_clauses(
+                order_by,
+                importance_score=Event.importance_score,
+                event_time=Event.event_time,
+                latest_published_at=Event.latest_published_at,
+                first_reported_at=Event.first_reported_at,
+                event_id=Event.id,
+            )
         )
     )
     if limit is not None:
         stmt = stmt.limit(limit)
     return list((await session.execute(stmt)).scalars().all())
+
+
+async def get_events_with_members(
+    session: AsyncSession,
+    *,
+    event_ids: Sequence[uuid.UUID] | None = None,
+    statuses: Sequence[EventStatus] | None = None,
+    include_merged: bool = False,
+    unhashed_only: bool = False,
+    exclude: Sequence[uuid.UUID] | Set[uuid.UUID] = (),
+    order_by: EventOrder = EventOrder.RECENT,
+    limit: int | None = None,
+) -> list[EventWithMembers]:
+    """Load filtered event snapshots together with current labeled members in one query."""
+    if (event_ids is not None and not event_ids) or (
+        statuses is not None and not statuses
+    ):
+        return []
+    clauses = event_filter_clauses(
+        event_ids=event_ids,
+        statuses=statuses,
+        include_merged=include_merged,
+        unhashed_only=unhashed_only,
+        exclude=exclude,
+    )
+    selected = (
+        select(
+            Event.id,
+            Event.category,
+            Event.ai_headline,
+            Event.ai_summary,
+            Event.impact_level,
+            Event.scope,
+            Event.importance_score,
+            Event.location.is_not(None).label("has_location"),
+            Event.location_name,
+            Event.country_code,
+            Event.locations,
+            Event.actors,
+            Event.event_time,
+            Event.latest_published_at,
+            Event.first_reported_at,
+        )
+        .where(*clauses)
+        .order_by(
+            *_order_clauses(
+                order_by,
+                importance_score=Event.importance_score,
+                event_time=Event.event_time,
+                latest_published_at=Event.latest_published_at,
+                first_reported_at=Event.first_reported_at,
+                event_id=Event.id,
+            )
+        )
+    )
+    if limit is not None:
+        selected = selected.limit(limit)
+    selected_cte = selected.cte("selected_events")
+
+    latest_label = latest_label_lateral(
+        ArticleLabel.fact,
+        ArticleLabel.scale_facts,
+        ArticleLabel.entities,
+        ArticleLabel.locations,
+    )
+    stmt = (
+        select(
+            selected_cte.c.id,
+            selected_cte.c.category,
+            selected_cte.c.ai_headline,
+            selected_cte.c.ai_summary,
+            selected_cte.c.impact_level,
+            selected_cte.c.scope,
+            selected_cte.c.importance_score,
+            selected_cte.c.has_location,
+            selected_cte.c.location_name,
+            selected_cte.c.country_code,
+            selected_cte.c.locations,
+            selected_cte.c.actors,
+            Article.id.label("article_id"),
+            Article.family_id,
+            Source.name.label("source_name"),
+            Article.published_at,
+            latest_label.c.fact,
+            latest_label.c.scale_facts,
+            latest_label.c.entities,
+            latest_label.c.locations.label("member_locations"),
+        )
+        .select_from(selected_cte)
+        .outerjoin(
+            EventMember,
+            and_(
+                EventMember.event_id == selected_cte.c.id,
+                EventMember.is_current.is_(True),
+            ),
+        )
+        .outerjoin(Article, Article.id == EventMember.article_id)
+        .outerjoin(Source, Source.id == Article.source_id)
+        .outerjoin(latest_label, true())
+        .order_by(
+            *_order_clauses(
+                order_by,
+                importance_score=selected_cte.c.importance_score,
+                event_time=selected_cte.c.event_time,
+                latest_published_at=selected_cte.c.latest_published_at,
+                first_reported_at=selected_cte.c.first_reported_at,
+                event_id=selected_cte.c.id,
+            ),
+            Article.published_at.nullslast(),
+            Article.id,
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        return []
+
+    grouped: dict[uuid.UUID, tuple[EventSnapshot, list[LabeledMember]]] = {}
+    for row in rows:
+        event_id = row.id
+        entry = grouped.get(event_id)
+        if entry is None:
+            event = EventSnapshot(
+                id=event_id,
+                category=row.category,
+                ai_headline=row.ai_headline,
+                ai_summary=row.ai_summary,
+                impact_level=ImpactLevel(row.impact_level),
+                scope=EventScope(row.scope),
+                importance_score=float(row.importance_score or 0.0),
+                has_location=bool(row.has_location),
+                location_name=row.location_name,
+                country_code=row.country_code,
+                locations=tuple(dict(loc) for loc in (row.locations or ())),
+                actors=tuple(dict(actor) for actor in (row.actors or ())),
+            )
+            members_list: list[LabeledMember] = []
+            grouped[event_id] = (event, members_list)
+        else:
+            members_list = entry[1]
+        if row.article_id is not None:
+            members_list.append(
+                LabeledMember.model_validate(
+                    {
+                        "event_id": event_id,
+                        "article_id": row.article_id,
+                        "family_id": row.family_id,
+                        "source_name": row.source_name,
+                        "published_at": row.published_at,
+                        "fact": row.fact,
+                        "scale_facts": row.scale_facts,
+                        "entities": row.entities,
+                        "locations": row.member_locations,
+                    }
+                )
+            )
+    return [
+        EventWithMembers(event=event, members=tuple(members_list))
+        for event, members_list in grouped.values()
+    ]
 
 
 async def count_events(
