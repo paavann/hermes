@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Uuid,
+    and_,
     case,
     column,
     func,
@@ -43,6 +44,7 @@ from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.models.events.event import Event
 from hermes_db.models.events.event_member import EventMember
 from hermes_db.models.source import Source
+from hermes_db.queries.events.read import event_filter_clauses
 from hermes_db.queries.events.verification import (
     MemberEvidence,
     VerificationResult,
@@ -127,6 +129,14 @@ class DescribeEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class DescribeBatchItem:
+    """One candidate event paired with its current member facts."""
+
+    event: DescribeEvent
+    members: tuple[DescribeMember, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class EventDescriptionUpdate:
     event_id: uuid.UUID
     ai_headline: str
@@ -172,6 +182,7 @@ def _latest_label_lateral(
         .where(ArticleLabel.article_id == Article.id)
         .order_by(ArticleLabel.labeled_at.desc(), ArticleLabel.id)
         .limit(1)
+        .correlate(Article)
         .lateral("latest_label")
     )
 
@@ -206,50 +217,25 @@ async def verification_members(
     return [VerificationMember.model_validate(row) for row in rows]
 
 
-async def member_facts(
+async def load_describe_batch(
     session: AsyncSession,
-    event_ids: Sequence[uuid.UUID],
-) -> list[DescribeMember]:
-    """Load synthesis facts and location metadata for current event members."""
-    if not event_ids:
+    *,
+    statuses: Sequence[EventStatus] | None = None,
+    include_merged: bool = False,
+    unhashed_only: bool = False,
+    exclude: Sequence[uuid.UUID] | Set[uuid.UUID] = (),
+    limit: int | None = None,
+) -> list[DescribeBatchItem]:
+    """Load candidate events and their current member facts in one round-trip."""
+    if statuses is not None and not statuses:
         return []
-    latest_label = _latest_label_lateral(
-        ArticleLabel.fact,
-        ArticleLabel.scale_facts,
-        ArticleLabel.entities,
-        ArticleLabel.locations,
+    clauses = event_filter_clauses(
+        statuses=statuses,
+        include_merged=include_merged,
+        unhashed_only=unhashed_only,
+        exclude=exclude,
     )
-    stmt = (
-        select(
-            EventMember.event_id,
-            Article.id.label("article_id"),
-            Article.family_id,
-            Source.name.label("source_name"),
-            Article.published_at,
-            latest_label.c.fact,
-            latest_label.c.scale_facts,
-            latest_label.c.entities,
-            latest_label.c.locations,
-        )
-        .join(Article, Article.id == EventMember.article_id)
-        .outerjoin(Source, Source.id == Article.source_id)
-        .outerjoin(latest_label, true())
-        .where(EventMember.event_id.in_(event_ids))
-        .where(EventMember.is_current.is_(True))
-        .order_by(EventMember.event_id, Article.published_at.nullslast(), Article.id)
-    )
-    rows = (await session.execute(stmt)).all()
-    return [DescribeMember.model_validate(row) for row in rows]
-
-
-async def describe_events(
-    session: AsyncSession,
-    event_ids: Sequence[uuid.UUID],
-) -> list[DescribeEvent]:
-    """Load lightweight event snapshots ordered by importance without embeddings."""
-    if not event_ids:
-        return []
-    stmt = (
+    pending = (
         select(
             Event.id,
             Event.category,
@@ -262,26 +248,111 @@ async def describe_events(
             Event.country_code,
             Event.locations,
             Event.actors,
+            Event.importance_score,
         )
-        .where(Event.id.in_(event_ids))
-        .order_by(Event.importance_score.desc(), Event.id)
+        .where(*clauses)
+        .order_by(
+            Event.event_time.desc().nulls_last(),
+            Event.latest_published_at.desc().nulls_last(),
+            Event.first_reported_at.desc(),
+            Event.id,
+        )
+    )
+    if limit is not None:
+        pending = pending.limit(limit)
+    pending_cte = pending.cte("pending_describe_events")
+
+    latest_label = _latest_label_lateral(
+        ArticleLabel.fact,
+        ArticleLabel.scale_facts,
+        ArticleLabel.entities,
+        ArticleLabel.locations,
+    )
+    stmt = (
+        select(
+            pending_cte.c.id,
+            pending_cte.c.category,
+            pending_cte.c.ai_headline,
+            pending_cte.c.ai_summary,
+            pending_cte.c.impact_level,
+            pending_cte.c.scope,
+            pending_cte.c.has_location,
+            pending_cte.c.location_name,
+            pending_cte.c.country_code,
+            pending_cte.c.locations,
+            pending_cte.c.actors,
+            Article.id.label("article_id"),
+            Article.family_id,
+            Source.name.label("source_name"),
+            Article.published_at,
+            latest_label.c.fact,
+            latest_label.c.scale_facts,
+            latest_label.c.entities,
+            latest_label.c.locations.label("member_locations"),
+        )
+        .select_from(pending_cte)
+        .outerjoin(
+            EventMember,
+            and_(
+                EventMember.event_id == pending_cte.c.id,
+                EventMember.is_current.is_(True),
+            ),
+        )
+        .outerjoin(Article, Article.id == EventMember.article_id)
+        .outerjoin(Source, Source.id == Article.source_id)
+        .outerjoin(latest_label, true())
+        .order_by(
+            pending_cte.c.importance_score.desc(),
+            pending_cte.c.id,
+            Article.published_at.nullslast(),
+            Article.id,
+        )
     )
     rows = (await session.execute(stmt)).all()
+    if not rows:
+        return []
+
+    grouped: dict[uuid.UUID, tuple[DescribeEvent, list[DescribeMember]]] = {}
+    for row in rows:
+        event_id = row.id
+        entry = grouped.get(event_id)
+        if entry is None:
+            event = DescribeEvent(
+                id=event_id,
+                category=row.category,
+                ai_headline=row.ai_headline,
+                ai_summary=row.ai_summary,
+                impact_level=ImpactLevel(row.impact_level),
+                scope=EventScope(row.scope),
+                has_location=bool(row.has_location),
+                location_name=row.location_name,
+                country_code=row.country_code,
+                locations=[dict(loc) for loc in (row.locations or ())],
+                actors=[dict(actor) for actor in (row.actors or ())],
+            )
+            members_list: list[DescribeMember] = []
+            grouped[event_id] = (event, members_list)
+        else:
+            members_list = entry[1]
+        if row.article_id is not None:
+            members_list.append(
+                DescribeMember.model_validate(
+                    {
+                        "event_id": event_id,
+                        "article_id": row.article_id,
+                        "family_id": row.family_id,
+                        "source_name": row.source_name,
+                        "published_at": row.published_at,
+                        "fact": row.fact,
+                        "scale_facts": row.scale_facts,
+                        "entities": row.entities,
+                        "locations": row.member_locations,
+                    }
+                )
+            )
     return [
-        DescribeEvent(
-            id=row.id,
-            category=row.category,
-            ai_headline=row.ai_headline,
-            ai_summary=row.ai_summary,
-            impact_level=row.impact_level,
-            scope=row.scope,
-            has_location=bool(row.has_location),
-            location_name=row.location_name,
-            country_code=row.country_code,
-            locations=[dict(loc) for loc in (row.locations or ())],
-            actors=[dict(actor) for actor in (row.actors or ())],
-        )
-        for row in rows
+        DescribeBatchItem(event=event, members=tuple(members_list))
+        for event, members_list in grouped.values()
     ]
 
 

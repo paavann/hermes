@@ -22,13 +22,6 @@ logger = logging.getLogger(__name__)
 
 
 class MapEventRow(Protocol):
-    """Projected row returned by the shared map event select.
-
-    SQLAlchemy types result rows positionally, so the labeled coordinate
-    columns and joined thread name are invisible to static checkers even though
-    they exist at runtime. Query helpers cast results to this contract.
-    """
-
     Event: Event
     latitude: float
     longitude: float
@@ -57,7 +50,6 @@ async def get_events(
     scope: EventScope | None = None,
     limit: int = 50,
 ) -> list[Event]:
-    """List events filtered by optional status and scope."""
     stmt = select(Event).options(selectinload(Event.thread))
     if status:
         stmt = stmt.where(Event.status == status)
@@ -209,7 +201,7 @@ async def relationship_counts(
     return await counts_for_events(session, event_ids)
 
 
-def _event_filter_clauses(
+def event_filter_clauses(
     *,
     statuses: Sequence[EventStatus] | None = None,
     include_merged: bool = False,
@@ -240,7 +232,7 @@ async def get_event_ids(
     """Fetch event IDs filtered by optional status, merge state, and member_hash."""
     if statuses is not None and not statuses:
         return []
-    clauses = _event_filter_clauses(
+    clauses = event_filter_clauses(
         statuses=statuses,
         include_merged=include_merged,
         unhashed_only=unhashed_only,
@@ -271,7 +263,7 @@ async def count_events(
     """Count events matching status, merge state, and member_hash filters."""
     if statuses is not None and not statuses:
         return 0
-    clauses = _event_filter_clauses(
+    clauses = event_filter_clauses(
         statuses=statuses,
         include_merged=include_merged,
         unhashed_only=unhashed_only,

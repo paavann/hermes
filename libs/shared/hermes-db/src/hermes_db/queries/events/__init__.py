@@ -15,6 +15,7 @@ from hermes_db.queries.events.assignment import (
 )
 from hermes_db.queries.events.lifecycle import LifecycleResult
 from hermes_db.queries.events.membership import (
+    DescribeBatchItem,
     DescribeEvent,
     DescribeMember,
     EventAggregate,
@@ -45,6 +46,7 @@ from hermes_db.queries.events.verification import (
 
 __all__ = [
     "AssignableArticle",
+    "DescribeBatchItem",
     "DescribeEvent",
     "DescribeMember",
     "EventAggregate",
