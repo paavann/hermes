@@ -15,14 +15,15 @@ from hermes_ai import (
     GeocodingService,
 )
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
-from hermes_db.queries.events import membership, read
+from hermes_db.queries.events import read, write
 from hermes_db.queries.events.assignment import member_hash
-from hermes_db.queries.events.membership import (
-    DescribeBatchItem,
-    DescribeEvent,
-    DescribeMember,
-    EventDescriptionUpdate,
+from hermes_db.queries.events.membership import LabeledMember
+from hermes_db.queries.events.read import (
+    EventOrder,
+    EventSnapshot,
+    EventWithMembers,
 )
+from hermes_db.queries.events.write import EventUpdate, EventValues
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
@@ -43,10 +44,45 @@ class _DescribeTarget(Protocol):
     location: str | None
 
 
+@dataclass(slots=True)
+class _EventDraft:
+    id: uuid.UUID
+    category: str
+    ai_headline: str
+    ai_summary: str | None
+    impact_level: ImpactLevel
+    scope: EventScope
+    importance_score: float
+    has_location: bool
+    location_name: str | None
+    country_code: str | None
+    locations: list[dict[str, object]]
+    actors: list[dict[str, object]]
+    location: str | None = None
+    clear_location: bool = False
+
+    @classmethod
+    def from_snapshot(cls, event: EventSnapshot) -> _EventDraft:
+        return cls(
+            id=event.id,
+            category=event.category,
+            ai_headline=event.ai_headline,
+            ai_summary=event.ai_summary,
+            impact_level=event.impact_level,
+            scope=event.scope,
+            importance_score=event.importance_score,
+            has_location=event.has_location,
+            location_name=event.location_name,
+            country_code=event.country_code,
+            locations=[dict(loc) for loc in event.locations],
+            actors=[dict(actor) for actor in event.actors],
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class _EventFacts:
-    event: DescribeEvent
-    members: tuple[DescribeMember, ...]
+    event: _EventDraft
+    members: tuple[LabeledMember, ...]
     hash: str
 
 
@@ -78,11 +114,12 @@ class DescribeStage:
                 ctx.budget.remaining_llm_calls * batch_size,
             )
             async with ctx.session_factory() as session:
-                batch_items = await membership.load_describe_batch(
+                batch_items = await read.get_events_with_members(
                     session,
                     statuses=(EventStatus.ACTIVE, EventStatus.STALE),
                     unhashed_only=True,
                     exclude=processed,
+                    order_by=EventOrder.RECENT,
                     limit=current_limit,
                 )
             stats.add("candidates", len(batch_items))
@@ -193,7 +230,7 @@ class DescribeStage:
             for description in response.descriptions
         }
         now = datetime.now(UTC)
-        updates: list[EventDescriptionUpdate] = []
+        updates: list[EventUpdate] = []
         for index, item in enumerate(facts):
             event = item.event
             before = _material_state(event)
@@ -239,31 +276,38 @@ class DescribeStage:
                     lock=geocode_lock,
                 )
 
+            values: EventValues = {
+                "ai_headline": event.ai_headline,
+                "ai_summary": event.ai_summary,
+                "impact_level": event.impact_level,
+                "scope": event.scope,
+                "locations": event.locations,
+                "location_name": event.location_name,
+                "country_code": event.country_code,
+                "actors": event.actors,
+                "member_hash": item.hash,
+                "last_updated_at": now,
+            }
+            if event.location is not None:
+                values["location"] = event.location
+            elif event.clear_location:
+                values["location"] = None
+
             updates.append(
-                EventDescriptionUpdate(
+                EventUpdate(
                     event_id=event.id,
-                    ai_headline=event.ai_headline,
-                    ai_summary=event.ai_summary,
-                    impact_level=event.impact_level,
-                    scope=event.scope,
-                    locations=event.locations,
-                    location_name=event.location_name,
-                    country_code=event.country_code,
-                    actors=event.actors,
-                    member_hash=item.hash,
-                    location=event.location,
-                    clear_location=event.clear_location,
+                    values=values,
                     bump_version=_material_state(event) != before,
                 )
             )
 
         if updates:
             async with ctx.session_factory() as session:
-                await membership.save_descriptions(session, updates, now=now)
+                await write.update_events(session, updates)
                 await session.commit()
 
 
-def _material_state(event: DescribeEvent) -> tuple[object, ...]:
+def _material_state(event: _EventDraft) -> tuple[object, ...]:
     return (
         event.ai_headline,
         event.ai_summary,
@@ -278,30 +322,29 @@ def _material_state(event: DescribeEvent) -> tuple[object, ...]:
     )
 
 
-def _build_facts(items: Sequence[DescribeBatchItem]) -> list[_EventFacts]:
+def _build_facts(items: Sequence[EventWithMembers]) -> list[_EventFacts]:
     facts: list[_EventFacts] = []
     for item in items:
         event_members = [
-            member
-            for member in _one_per_family(item.members)
-            if member.fact
+            member for member in _one_per_family(item.members) if member.fact
         ]
         if not event_members:
             continue
         facts.append(
             _EventFacts(
-                event=item.event,
+                event=_EventDraft.from_snapshot(item.event),
                 members=tuple(event_members),
                 hash=member_hash([member.article_id for member in event_members]),
             )
         )
+    facts.sort(key=lambda item: (-item.event.importance_score, item.event.id))
     return facts
 
 
-def _one_per_family(members: Sequence[DescribeMember]) -> list[DescribeMember]:
+def _one_per_family(members: Sequence[LabeledMember]) -> list[LabeledMember]:
     """Keep the earliest member of each syndication family."""
     seen: set[uuid.UUID] = set()
-    selected: list[DescribeMember] = []
+    selected: list[LabeledMember] = []
     ordered = sorted(
         members,
         key=lambda member: (
@@ -360,7 +403,7 @@ def _describe_input(
 def _apply_description(
     event: _DescribeTarget,
     description: EventDescription,
-    members: Sequence[DescribeMember],
+    members: Sequence[LabeledMember],
     settings: Settings,
 ) -> None:
     event.ai_headline = description.headline[: settings.EVENT_DESCRIBE_MAX_HEADLINE_CHARS]
@@ -555,7 +598,7 @@ async def _geocode_actors(
 
 
 def _member_actors(
-    members: Sequence[DescribeMember],
+    members: Sequence[LabeledMember],
     *,
     max_actors: int,
 ) -> list[dict[str, object]]:
@@ -642,7 +685,7 @@ async def _geocode_event(
 
 
 def _member_locations(
-    members: Sequence[DescribeMember],
+    members: Sequence[LabeledMember],
     *,
     max_locations: int,
 ) -> list[dict[str, object]]:

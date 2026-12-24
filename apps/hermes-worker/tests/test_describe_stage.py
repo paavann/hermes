@@ -15,14 +15,21 @@ from hermes_ai import (
 from hermes_ai.models.describe import DescribeImpact
 from hermes_ai.models.labels import LabelLocation, LabelScope
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
-from hermes_db.queries.events import DescribeBatchItem, DescribeEvent, DescribeMember
+from hermes_db.queries.events import (
+    EventOrder,
+    EventSnapshot,
+    EventWithMembers,
+    LabeledMember,
+)
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.describe import (
     DescribeStage,
     _apply_description,
     _apply_fallback,
+    _build_facts,
     _describe_input,
+    _EventDraft,
     _EventFacts,
     _geocode_actors,
     _geocode_event,
@@ -51,8 +58,8 @@ def _member(
     published_at: datetime | None = NOW,
     fact: str | None = "An explosion struck the market.",
     locations: tuple[dict[str, object], ...] = (),
-) -> DescribeMember:
-    return DescribeMember(
+) -> LabeledMember:
+    return LabeledMember(
         event_id=event_id or uuid.uuid4(),
         article_id=article_id or uuid.uuid4(),
         family_id=family_id,
@@ -381,7 +388,9 @@ class TestActorsSeparationAndGeocoding:
 
 
 class TestDescribeStageFlow:
-    def test_idle_run_uses_load_describe_batch_without_counting_pending(self) -> None:
+    def test_idle_run_uses_get_events_with_members_without_counting_pending(
+        self,
+    ) -> None:
         async def _test() -> None:
             session = AsyncMock()
             session_cm = AsyncMock()
@@ -397,7 +406,7 @@ class TestDescribeStageFlow:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.describe.membership.load_describe_batch",
+                    "hermes_worker.jobs.stages.events.describe.read.get_events_with_members",
                     new=AsyncMock(return_value=[]),
                 ) as load_batch,
                 patch(
@@ -412,6 +421,7 @@ class TestDescribeStageFlow:
                 statuses=(EventStatus.ACTIVE, EventStatus.STALE),
                 unhashed_only=True,
                 exclude=set(),
+                order_by=EventOrder.RECENT,
                 limit=25,
             )
             count_events.assert_not_awaited()
@@ -422,18 +432,19 @@ class TestDescribeStageFlow:
     def test_runs_synthesis_and_saves_updates_after_geocoding(self) -> None:
         async def _test() -> None:
             event_id = uuid.uuid4()
-            event = DescribeEvent(
+            event = EventSnapshot(
                 id=event_id,
                 category="CONFLICT",
                 ai_headline="Initial",
                 ai_summary=None,
                 impact_level=ImpactLevel.MODERATE,
                 scope=EventScope.COUNTRY,
+                importance_score=55.0,
+                has_location=False,
                 location_name=None,
                 country_code=None,
-                locations=[],
-                actors=[],
-                has_location=False,
+                locations=(),
+                actors=(),
             )
             members = tuple(
                 _member(
@@ -490,15 +501,15 @@ class TestDescribeStageFlow:
 
             with (
                 patch(
-                    "hermes_worker.jobs.stages.events.describe.membership.load_describe_batch",
+                    "hermes_worker.jobs.stages.events.describe.read.get_events_with_members",
                     new=AsyncMock(
-                        return_value=[DescribeBatchItem(event=event, members=members)]
+                        return_value=[EventWithMembers(event=event, members=members)]
                     ),
                 ) as load_batch,
                 patch(
-                    "hermes_worker.jobs.stages.events.describe.membership.save_descriptions",
+                    "hermes_worker.jobs.stages.events.describe.write.update_events",
                     new=AsyncMock(),
-                ) as save_desc,
+                ) as save_updates,
             ):
                 stats = await DescribeStage().run(ctx)
 
@@ -507,11 +518,11 @@ class TestDescribeStageFlow:
             sent_inputs = describer.describe.await_args.args[0]
             assert len(sent_inputs[0].facts) == 2
 
-            save_desc.assert_awaited_once()
-            updates = save_desc.await_args.args[1]
+            save_updates.assert_awaited_once()
+            updates = save_updates.await_args.args[1]
             assert len(updates) == 1
             assert updates[0].event_id == event_id
-            assert updates[0].location == "SRID=4326;POINT(30.52 50.45)"
+            assert updates[0].values["location"] == "SRID=4326;POINT(30.52 50.45)"
             assert updates[0].bump_version is True
             assert len(sessions) == 2
             assert sessions[-1].commit.await_count == 1
@@ -521,18 +532,58 @@ class TestDescribeStageFlow:
 
         asyncio.run(_test())
 
+    def test_build_facts_orders_by_importance_descending(self) -> None:
+        low_id = uuid.uuid4()
+        high_id = uuid.uuid4()
+        low = EventWithMembers(
+            event=EventSnapshot(
+                id=low_id,
+                category="CONFLICT",
+                ai_headline="Low",
+                ai_summary=None,
+                impact_level=ImpactLevel.MINOR,
+                scope=EventScope.LOCAL,
+                importance_score=10.0,
+                has_location=False,
+                location_name=None,
+                country_code=None,
+            ),
+            members=(_member(event_id=low_id, fact="Low fact"),),
+        )
+        high = EventWithMembers(
+            event=EventSnapshot(
+                id=high_id,
+                category="CONFLICT",
+                ai_headline="High",
+                ai_summary=None,
+                impact_level=ImpactLevel.MAJOR,
+                scope=EventScope.COUNTRY,
+                importance_score=80.0,
+                has_location=False,
+                location_name=None,
+                country_code=None,
+            ),
+            members=(_member(event_id=high_id, fact="High fact"),),
+        )
+
+        facts = _build_facts([low, high])
+
+        assert [item.event.id for item in facts] == [high_id, low_id]
+
     def test_describe_input_uses_configured_max_families(self) -> None:
-        event = DescribeEvent(
-            id=uuid.uuid4(),
-            category="CONFLICT",
-            ai_headline="Initial",
-            ai_summary=None,
-            impact_level=ImpactLevel.MODERATE,
-            scope=EventScope.COUNTRY,
-            location_name=None,
-            country_code=None,
-            locations=[],
-            actors=[],
+        event = _EventDraft.from_snapshot(
+            EventSnapshot(
+                id=uuid.uuid4(),
+                category="CONFLICT",
+                ai_headline="Initial",
+                ai_summary=None,
+                impact_level=ImpactLevel.MODERATE,
+                scope=EventScope.COUNTRY,
+                importance_score=50.0,
+                has_location=False,
+                location_name=None,
+                country_code=None,
+            )
         )
         item = _EventFacts(
             event=event,
