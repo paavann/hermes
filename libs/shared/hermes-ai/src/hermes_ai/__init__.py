@@ -15,22 +15,12 @@ from hermes_ai.exceptions import (
     RateLimitExceededError,
     SchemaValidationError,
 )
-from hermes_ai.extractors.adjudicate import PairAdjudicator
 from hermes_ai.extractors.describe import DescribeExtractor
+from hermes_ai.extractors.judge import PairJudge
 from hermes_ai.extractors.labels import LabelExtractor
 from hermes_ai.extractors.relationship import RelationshipExtractor
 from hermes_ai.extractors.thread import ThreadAssigner
 from hermes_ai.extractors.tl import TlExtractor
-from hermes_ai.models.adjudicate import (
-    OccurrenceGroupAssignment,
-    OccurrenceGroupingResponse,
-    OccurrenceGroupInput,
-    PairAdjudication,
-    PairAdjudicationInput,
-    PairAdjudicationResponse,
-    PairDecision,
-    PairSide,
-)
 from hermes_ai.models.describe import (
     DescribeEventInput,
     DescribeImpact,
@@ -40,6 +30,16 @@ from hermes_ai.models.describe import (
     EventActorRole,
     EventDescription,
     EventDescriptionBatchResponse,
+)
+from hermes_ai.models.judge import (
+    OccurrenceGroupAssignment,
+    OccurrenceGroupingResponse,
+    OccurrenceGroupInput,
+    PairDecision,
+    PairJudgeInput,
+    PairJudgeResponse,
+    PairJudgment,
+    PairSide,
 )
 from hermes_ai.models.labels import (
     ArticleLabelBatchResponse,
@@ -92,8 +92,8 @@ from hermes_ai.utils.prompts import (
     EVENT_CONSOLIDATION_SYSTEM_PROMPT,
     EVENT_DESCRIBE_PROMPT_VERSION,
     EVENT_DESCRIBE_SYSTEM_PROMPT,
-    PAIR_ADJUDICATION_PROMPT_VERSION,
-    PAIR_ADJUDICATION_SYSTEM_PROMPT,
+    PAIR_JUDGE_PROMPT_VERSION,
+    PAIR_JUDGE_SYSTEM_PROMPT,
     PAIR_MERGE_PROMPT_VERSION,
     PAIR_MERGE_SYSTEM_PROMPT,
     RELATIONSHIP_PROMPT_VERSION,
@@ -154,15 +154,15 @@ __all__ = [
     "OccurrenceGroupAssignment",
     "OccurrenceGroupInput",
     "OccurrenceGroupingResponse",
-    "PAIR_ADJUDICATION_PROMPT_VERSION",
-    "PAIR_ADJUDICATION_SYSTEM_PROMPT",
+    "PAIR_JUDGE_PROMPT_VERSION",
+    "PAIR_JUDGE_SYSTEM_PROMPT",
     "PAIR_MERGE_PROMPT_VERSION",
     "PAIR_MERGE_SYSTEM_PROMPT",
-    "PairAdjudication",
-    "PairAdjudicationInput",
-    "PairAdjudicationResponse",
-    "PairAdjudicator",
     "PairDecision",
+    "PairJudge",
+    "PairJudgeInput",
+    "PairJudgeResponse",
+    "PairJudgment",
     "PairSide",
     "PREDEFINED_CATEGORIES",
     "RELATIONSHIP_PROMPT_VERSION",

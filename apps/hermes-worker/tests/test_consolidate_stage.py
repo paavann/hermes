@@ -196,16 +196,16 @@ class TestConsolidateRun:
             survivor = _state(article_count=4, thread_id=thread_id)
             loser = _state(article_count=1, thread_id=thread_id)
 
-            adjudicator = MagicMock()
-            adjudicator.consolidate_prompt_version = "consolidate-v1"
-            adjudicator.model_name = "test-model"
-            adjudicator.consolidate = AsyncMock(
+            judge = MagicMock()
+            judge.consolidate_prompt_version = "consolidate-v1"
+            judge.model_name = "test-model"
+            judge.consolidate = AsyncMock(
                 return_value=OccurrenceGroupingResponse(
                     assignments=[_assignment(0, 0), _assignment(1, 0)]
                 )
             )
             ai = MagicMock()
-            ai.adjudicator = adjudicator
+            ai.judge = judge
 
             ctx, _session = _context(_settings(), ai=ai)
 
@@ -256,16 +256,16 @@ class TestConsolidateRun:
             left = _state(country_code="SG", thread_id=thread_id)
             right = _state(country_code="US", thread_id=thread_id)
 
-            adjudicator = MagicMock()
-            adjudicator.consolidate_prompt_version = "consolidate-v1"
-            adjudicator.model_name = "test-model"
-            adjudicator.consolidate = AsyncMock(
+            judge = MagicMock()
+            judge.consolidate_prompt_version = "consolidate-v1"
+            judge.model_name = "test-model"
+            judge.consolidate = AsyncMock(
                 return_value=OccurrenceGroupingResponse(
                     assignments=[_assignment(0, 0), _assignment(1, 0)]
                 )
             )
             ai = MagicMock()
-            ai.adjudicator = adjudicator
+            ai.judge = judge
 
             ctx, _session = _context(_settings(), ai=ai)
 
@@ -299,16 +299,16 @@ class TestConsolidateRun:
             left = _state(thread_id=thread_id)
             right = _state(thread_id=thread_id)
 
-            adjudicator = MagicMock()
-            adjudicator.consolidate_prompt_version = "consolidate-v1"
-            adjudicator.model_name = "test-model"
-            adjudicator.consolidate = AsyncMock(
+            judge = MagicMock()
+            judge.consolidate_prompt_version = "consolidate-v1"
+            judge.model_name = "test-model"
+            judge.consolidate = AsyncMock(
                 return_value=OccurrenceGroupingResponse(
                     assignments=[_assignment(0, 0), _assignment(1, 1)]
                 )
             )
             ai = MagicMock()
-            ai.adjudicator = adjudicator
+            ai.judge = judge
 
             ctx, _session = _context(_settings(), ai=ai)
 
@@ -344,11 +344,11 @@ class TestConsolidateRun:
             left = _state(thread_id=thread_id)
             right = _state(thread_id=thread_id)
 
-            adjudicator = MagicMock()
-            adjudicator.consolidate_prompt_version = "consolidate-v1"
-            adjudicator.consolidate = AsyncMock()
+            judge = MagicMock()
+            judge.consolidate_prompt_version = "consolidate-v1"
+            judge.consolidate = AsyncMock()
             ai = MagicMock()
-            ai.adjudicator = adjudicator
+            ai.judge = judge
 
             ctx, _session = _context(_settings(), budget=0, ai=ai)
 
@@ -368,7 +368,7 @@ class TestConsolidateRun:
 
                 stats = await ConsolidateStage().run(ctx)
 
-            adjudicator.consolidate.assert_not_awaited()
+            judge.consolidate.assert_not_awaited()
             assert stats.counters["budget_exhausted"] == 1
 
         asyncio.run(_test())

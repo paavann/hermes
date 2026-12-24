@@ -1,10 +1,11 @@
 import os
-from functools import lru_cache
 from pathlib import Path
-from typing import Literal, Self
-from pydantic import AliasChoices, Field, HttpUrl, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from functools import lru_cache
+
 from sqlalchemy import URL
+from typing import Literal, Self
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, HttpUrl, SecretStr, model_validator
 
 
 class Settings(BaseSettings):
@@ -46,9 +47,9 @@ class Settings(BaseSettings):
     LABEL_API: SecretStr | None = None
     LABEL_MODEL_KWARGS: dict[str, object] | None = None
 
-    ADJUDICATE_MODEL: str | None = None
-    ADJUDICATE_API: SecretStr | None = None
-    ADJUDICATE_MODEL_KWARGS: dict[str, object] | None = None
+    JUDGE_MODEL: str | None = None
+    JUDGE_API: SecretStr | None = None
+    JUDGE_MODEL_KWARGS: dict[str, object] | None = None
 
     DESCRIBE_MODEL: str | None = None
     DESCRIBE_API: SecretStr | None = None
@@ -80,12 +81,11 @@ class Settings(BaseSettings):
 
     # event clustering.
     EVENT_CLUSTER_BATCH_SIZE: int = Field(default=100, gt=0)
-    EVENT_CLUSTER_WAVE_SIZE: int = Field(default=10, gt=0)
     EVENT_CLUSTER_WINDOW_DAYS: int = Field(default=7, gt=0)
     EVENT_CLUSTER_ANN_LIMIT: int = Field(default=20, gt=0)
     EVENT_CLUSTER_COUNTRY_LIMIT: int = Field(default=20, gt=0)
     EVENT_CLUSTER_CANDIDATE_CAP: int = Field(default=40, gt=0)
-    EVENT_CLUSTER_ADJUDICATION_BATCH_SIZE: int = Field(default=10, gt=0, le=20)
+    EVENT_CLUSTER_JUDGE_BATCH_SIZE: int = Field(default=10, gt=0, le=20)
     EVENT_CLUSTER_LLM_PAIRS_PER_RUN: int = Field(default=40, ge=0)
 
     # event description synthesis.
@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     # story threads.
     THREAD_EVENT_LIMIT: int = Field(default=200, gt=0)
     THREAD_CANDIDATE_LIMIT: int = Field(default=100, gt=0)
-    THREAD_ADJUDICATION_BATCH_SIZE: int = Field(default=10, gt=0, le=20)
+    THREAD_JUDGE_BATCH_SIZE: int = Field(default=10, gt=0, le=20)
     THREAD_LLM_PAIRS_PER_RUN: int = Field(default=25, ge=0)
     THREAD_MIN_GROUP: int = Field(default=2, ge=2)
 

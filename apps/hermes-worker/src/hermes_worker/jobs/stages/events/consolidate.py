@@ -35,7 +35,7 @@ class _RunState:
 class ConsolidateStage:
     """Merge same-occurrence events that survived pairwise reconciliation.
 
-    Pairwise adjudication only sees one article or event pair at a time, so
+    Pairwise judging only sees one article or event pair at a time, so
     coverage forms such as a preview, the milestone itself, and reactions to it
     can remain as separate pins. This stage sends a whole story thread to one
     LLM call and merges the events it assigns to the same occurrence.
@@ -58,8 +58,8 @@ class ConsolidateStage:
         if not threads:
             return state.stats
 
-        adjudicator = ctx.require_ai().adjudicator
-        prompt_version = adjudicator.consolidate_prompt_version
+        judge = ctx.require_ai().judge
+        prompt_version = judge.consolidate_prompt_version
         considered: list[tuple[uuid.UUID, Sequence[EventPairState], str]] = []
         for thread_id, events in threads.items():
             limited = events[-settings.EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT :]
@@ -161,7 +161,7 @@ class ConsolidateStage:
         ctx.budget.reserve_llm_calls(1)
         state.llm_threads += 1
         state.stats.add("consolidation_calls")
-        response = await ctx.require_ai().adjudicator.consolidate(inputs)
+        response = await ctx.require_ai().judge.consolidate(inputs)
         if response is None:
             state.stats.add("consolidation_failed")
             return
@@ -195,7 +195,7 @@ class ConsolidateStage:
                     pair_hash=cache_key,
                     decision=ClusterDecisionKind.DIFFERENT,
                     confidence=None,
-                    model=ctx.require_ai().adjudicator.model_name,
+                    model=ctx.require_ai().judge.model_name,
                     prompt_version=prompt_version,
                 )
             )

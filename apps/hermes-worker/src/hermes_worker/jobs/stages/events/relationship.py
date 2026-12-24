@@ -34,7 +34,7 @@ from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.actors import format_actor_label
-from hermes_worker.services.pair_score import _entities_compatible
+from hermes_worker.services.pair_score import entities_compatible
 
 
 logger = logging.getLogger(__name__)
@@ -74,9 +74,7 @@ class RelationshipStage:
     async def run(self, ctx: JobContext) -> StageStats:
         settings = ctx.settings
         now = datetime.now(UTC)
-        state = _RunState(
-            since = now - timedelta(days=settings.RELATIONSHIP_WINDOW_DAYS)
-        )
+        state = _RunState(since=now - timedelta(days=settings.RELATIONSHIP_WINDOW_DAYS))
 
         async with ctx.session_factory() as session:
             anchors = await relationships.recent_anchor_events(
@@ -261,7 +259,9 @@ class RelationshipStage:
 
         for candidates in actor_candidate_buckets.values():
             candidates.sort(key=lambda entry: (entry[3], entry[2]), reverse=True)
-            for left, right, similarity, match_count in candidates[:MAX_ACTOR_NEIGHBORS_PER_EVENT]:
+            for left, right, similarity, match_count in candidates[
+                :MAX_ACTOR_NEIGHBORS_PER_EVENT
+            ]:
                 key = canonical_pair_key(left.id, right.id)
                 if key not in pair_scores:
                     pair_scores[key] = (left, right, similarity, match_count)
@@ -342,7 +342,8 @@ class RelationshipStage:
 
                         if (
                             decision.relationship not in _PERSISTABLE_KINDS
-                            or decision.confidence < settings.RELATIONSHIP_MIN_CONFIDENCE
+                            or decision.confidence
+                            < settings.RELATIONSHIP_MIN_CONFIDENCE
                             or not decision.rationale.strip()
                         ):
                             cache_entries.append(
@@ -395,7 +396,7 @@ def _ordered_pair(
 def _soft_match_count(left: frozenset[str], right: frozenset[str]) -> int:
     matches = 0
     for l_item in left:
-        if any(_entities_compatible(l_item, r_item) > 0.0 for r_item in right):
+        if any(entities_compatible(l_item, r_item) > 0.0 for r_item in right):
             matches += 1
     return matches
 
@@ -438,7 +439,9 @@ def _build_candidate_pair(
 
 
 def _event_side(event: RelationshipAnchorEvent) -> RelationshipEventSide:
-    occurred_at = event.event_time or event.latest_published_at or event.first_reported_at
+    occurred_at = (
+        event.event_time or event.latest_published_at or event.first_reported_at
+    )
     actors = [
         formatted
         for actor in event.actors[:8]

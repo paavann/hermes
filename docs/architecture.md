@@ -136,7 +136,7 @@ flowchart LR
     Fargate --> Lifespan["db_lifespan()\ninit_db -> close_db"]
     Lifespan --> Jobs["jobs/stages/runner.py\nordered stages + advisory lock"]
     Jobs --> Neon[("Neon PostgreSQL\n(PostGIS + pgvector)")]
-    Jobs --> AI["LiteLLM routes\nlabel / adjudicate / describe /\nrelationship / thread"]
+    Jobs --> AI["LiteLLM routes\nlabel / judge / describe /\nrelationship / thread"]
     Jobs --> Nom["OSM Nominatim\n1 req/s"]
 ```
 
@@ -312,7 +312,7 @@ The intelligence layer ([`hermes-ai`](../libs/shared/hermes-ai)) provides unifie
 
 | Capability | Primary Engine | Fallback Engine | Rationale |
 | :--- | :--- | :--- | :--- |
-| **Worker Pipeline & Timelines** | `LLM_MODEL` (e.g. `mistral/ministral-8b-latest`) + optional worker overrides (`LABEL_*`, `ADJUDICATE_*`, `DESCRIBE_*`, `RELATIONSHIP_*`, `THREAD_*`) and `LLM_MODEL_KWARGS` | Optional `LLM_MODEL_1` (e.g. `nvidia_nim/openai/gpt-oss-20b`) | High-throughput structured JSON extraction with automatic failover on network timeouts or Pydantic `ValidationError` (supports `enable_thinking: false` kwargs for reasoning models). |
+| **Worker Pipeline & Timelines** | `LLM_MODEL` (e.g. `mistral/ministral-8b-latest`) + optional worker overrides (`LABEL_*`, `JUDGE_*`, `DESCRIBE_*`, `RELATIONSHIP_*`, `THREAD_*`) and `LLM_MODEL_KWARGS` | Optional `LLM_MODEL_1` (e.g. `nvidia_nim/openai/gpt-oss-20b`) | High-throughput structured JSON extraction with automatic failover on network timeouts or Pydantic `ValidationError` (supports `enable_thinking: false` kwargs for reasoning models). |
 | **Chat Answer & Planning** | `CHAT_MODEL` / `PLAN_MODEL` (defaults to `LLM_MODEL`, typically Mistral) | Optional `CHAT_MODEL_1` / `PLAN_MODEL_1` | History-aware retrieval planning, dynamic scope inference, and grounded streaming answer generation. |
 | **Vector Embeddings** | `EMBED_MODEL` (`nvidia_nim/nvidia/nemotron-3-embed-1b`) | Optional `EMBED_MODEL_1` | Produces 2048-dimensional dense semantic vectors optimized for retrieval and deduplication. |
 | **Geocoding** | OpenStreetMap Nominatim | Local Negative Cache | Token-bucket rate-limited (1 req/s) with a 120-second circuit breaker cooldown on persistent HTTP 429s. |
@@ -326,9 +326,9 @@ Hermes instruments LLM operations using the **Langfuse Python SDK v3** (`langfus
 | Span Identifier | Component | Purpose |
 | :--- | :--- | :--- |
 | `article-label` | `LabelExtractor.label_batch` | Captures batch article classification, claims, entities, and locations. |
-| `event-adjudicate` | `PairAdjudicator.adjudicate_articles` | Records gray-band article-to-event clustering adjudication. |
-| `event-merge-adjudicate` | `PairAdjudicator.adjudicate_events` | Records gray-band duplicate-event merge decisions. |
-| `event-consolidate` | `PairAdjudicator.consolidate` | Groups same-occurrence events inside story threads for consolidation. |
+| `event-judge` | `PairJudge.decide` | Records gray-band article-to-event clustering judgments. |
+| `event-merge-judge` | `PairJudge.decide_merge` | Records gray-band duplicate-event merge decisions. |
+| `event-consolidate` | `PairJudge.consolidate` | Groups same-occurrence events inside story threads for consolidation. |
 | `event-describe` | `DescribeExtractor.describe` | Measures event headline, summary, and actor extraction. |
 | `event-relationship` | `RelationshipExtractor.classify` | Traces cross-event relationship classification and `SAME_INCIDENT` checks. |
 | `thread-assign` | `ThreadAssigner.assign` | Traces story thread matching and creation naming. |

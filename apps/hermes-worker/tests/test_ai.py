@@ -115,7 +115,7 @@ class TestWorkerAiClientFactory:
     def test_task_routes_default_to_primary_llm_route(self) -> None:
         client = create_ai_client(_settings())
 
-        for task in ("label", "adjudicate", "describe", "relationship"):
+        for task in ("label", "judge", "describe", "relationship"):
             route = client.config.routes[task]
             assert route.primary.model == "mistral/mistral-large"
             assert route.primary.api_key == "mock-llm-key"
@@ -132,13 +132,13 @@ class TestWorkerAiClientFactory:
 
         label = client.config.routes["label"].primary
         describe = client.config.routes["describe"].primary
-        adjudicate = client.config.routes["adjudicate"].primary
+        judge = client.config.routes["judge"].primary
 
         assert label.model == "mistral/ministral-8b-latest"
         assert label.api_key == "label-key"
         assert describe.model == "mistral/mistral-medium"
         assert describe.api_key == "mock-llm-key"
-        assert adjudicate.model == "mistral/mistral-large"
+        assert judge.model == "mistral/mistral-large"
 
     def test_task_routes_keep_fallback_chain(self) -> None:
         client = create_ai_client(
@@ -181,10 +181,10 @@ class TestWorkerAiClientFactory:
 
         assert settings.EVENT_DESCRIBE_BATCH_SIZE == 5
         describe = client.config.routes["describe"].primary
-        adjudicate = client.config.routes["adjudicate"].primary
+        judge = client.config.routes["judge"].primary
         assert describe.model_kwargs == {"temperature": 0}
         assert describe.timeout_seconds == 45.0
-        assert adjudicate.model_kwargs == {
+        assert judge.model_kwargs == {
             "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}
         }
-        assert adjudicate.timeout_seconds == 45.0
+        assert judge.timeout_seconds == 45.0

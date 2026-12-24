@@ -50,7 +50,7 @@ class _Decision:
 @dataclass(slots=True)
 class _RunState:
     now: datetime
-    adjudicated_pairs: int = 0
+    judged_pairs: int = 0
     assigned: set[uuid.UUID] = field(default_factory=set)
     stats: StageStats = field(default_factory=StageStats)
 
@@ -149,11 +149,11 @@ class ThreadStage:
                 kind=ThreadDecision(cached.decision.value),
                 confidence=cached.confidence or 0.0,
             )
-            state.stats.add("adjudication_cached")
+            state.stats.add("judge_cached")
 
         if uncached:
             newly_decided: dict[tuple[uuid.UUID, uuid.UUID], _Decision] = {}
-            await self._adjudicate(ctx, uncached, prompt_version, state, newly_decided)
+            await self._judge(ctx, uncached, prompt_version, state, newly_decided)
             decisions.update(newly_decided)
             if newly_decided:
                 entries = [
@@ -195,7 +195,7 @@ class ThreadStage:
             )
             state.stats.add("assigned_llm", len(llm_assignments))
 
-    async def _adjudicate(
+    async def _judge(
         self,
         ctx: JobContext,
         pairs: Sequence[tuple[ThreadEventSnapshot, ThreadMatch]],
@@ -203,16 +203,16 @@ class ThreadStage:
         state: _RunState,
         decisions: dict[tuple[uuid.UUID, uuid.UUID], _Decision],
     ) -> None:
-        remaining = ctx.settings.THREAD_LLM_PAIRS_PER_RUN - state.adjudicated_pairs
+        remaining = ctx.settings.THREAD_LLM_PAIRS_PER_RUN - state.judged_pairs
         if remaining <= 0:
-            state.stats.add("adjudication_budget_spent")
+            state.stats.add("judge_budget_spent")
             return
         allowed = list(pairs)[:remaining]
-        state.adjudicated_pairs += len(allowed)
+        state.judged_pairs += len(allowed)
         assigner = ctx.require_ai().threads
         for batch in batched(
             allowed,
-            ctx.settings.THREAD_ADJUDICATION_BATCH_SIZE,
+            ctx.settings.THREAD_JUDGE_BATCH_SIZE,
             strict=False,
         ):
             inputs = [
@@ -224,16 +224,16 @@ class ThreadStage:
                 for index, (event, match) in enumerate(batch)
             ]
             ctx.budget.reserve_llm_calls(1)
-            state.stats.add("adjudication_calls")
+            state.stats.add("judge_calls")
             response = await assigner.assign(inputs)
             if response is None:
-                state.stats.add("adjudication_failed")
+                state.stats.add("judge_failed")
                 continue
             by_index = {decision.index: decision for decision in response.decisions}
             for index, (event, match) in enumerate(batch):
                 decision = by_index.get(index)
                 if decision is None:
-                    state.stats.add("adjudication_missing")
+                    state.stats.add("judge_missing")
                     continue
                 decisions[(event.id, match.candidate.id)] = _Decision(
                     kind=decision.decision,

@@ -33,7 +33,7 @@ def _settings(**overrides: object) -> Settings:
         "THREAD_CANDIDATE_LIMIT": 40,
         "THREAD_MIN_GROUP": 2,
         "THREAD_LLM_PAIRS_PER_RUN": 20,
-        "THREAD_ADJUDICATION_BATCH_SIZE": 10,
+        "THREAD_JUDGE_BATCH_SIZE": 10,
     }
     defaults.update(overrides)
     return Settings(_env_file=None, **defaults)
@@ -274,7 +274,7 @@ class TestThreadRun:
 
                 stats = await ThreadStage().run(ctx)
 
-            assert stats.counters["adjudication_cached"] == 1
+            assert stats.counters["judge_cached"] == 1
             assert stats.counters["assigned_llm"] == 1
             cache.get_many.assert_awaited_once_with([cached_hash, fresh_hash])
             cache.save_many.assert_awaited_once()

@@ -14,10 +14,12 @@ from hermes_worker.services.pair_score import (
     LLM_BAND_THRESHOLD,
     GeoLocation,
     PairScore,
+    entities_compatible,
     haversine_meters,
     normalize_entities,
     score_event_pair,
     score_pair,
+    soft_match_count,
 )
 
 
@@ -32,15 +34,14 @@ def _article(
     published_at: datetime = NOW,
     event_time: datetime | None = None,
     entities: tuple[dict[str, object], ...] = (),
-    embedding_model: str | None = EMBEDDING_MODEL,
+    has_embedding: bool = True,
     fact: str = "An explosion struck the market.",
 ) -> AssignableArticle:
     return AssignableArticle(
         id=uuid.uuid4(),
         title="Market explosion",
-        feed_summary=None,
         published_at=published_at,
-        embedding_model=embedding_model,
+        has_embedding=has_embedding,
         fact=fact,
         event_time=event_time,
         category=ArticleCategory.CONFLICT,
@@ -500,9 +501,7 @@ def test_event_pair_falls_back_to_headline_entities_when_side_empty() -> None:
         category="SCIENCE",
         scope=EventScope.GLOBAL,
         event_time=NOW - timedelta(hours=22),
-    ).model_copy(
-        update={"ai_headline": "Muhammad Zeeshan Ali boards China's Tiangong"}
-    )
+    ).model_copy(update={"ai_headline": "Muhammad Zeeshan Ali boards China's Tiangong"})
     right = _event_state(
         country_code="CN",
         location_name="China",
@@ -537,7 +536,7 @@ def test_event_pair_falls_back_to_headline_entities_when_side_empty() -> None:
 
 def test_article_pair_renormalizes_non_embedding_signals_into_llm_band() -> None:
     article = _article(
-        embedding_model=None,
+        has_embedding=False,
         entities=({"name": "Kyiv"},),
         event_time=NOW,
     )
@@ -567,3 +566,25 @@ def test_article_pair_renormalizes_non_embedding_signals_into_llm_band() -> None
     assert result.veto is None
     assert LLM_BAND_THRESHOLD <= result.score < AUTO_ATTACH_THRESHOLD
     assert result.band == "llm"
+
+
+def test_entities_compatible_matches_exact_containment_and_overlap() -> None:
+    assert entities_compatible("kyiv", "kyiv") == 1.0
+    assert entities_compatible("kyiv mayor", "kyiv mayor vitali klitschko") == 0.85
+    assert (
+        entities_compatible("alpha beta gamma delta", "alpha beta gamma epsilon")
+        == 0.85
+    )
+    assert entities_compatible("kyiv", "berlin") == 0.0
+
+
+def test_soft_match_count_counts_left_items_with_any_match() -> None:
+    left = frozenset({"kyiv mayor", "army", "berlin"})
+    right = frozenset({"kyiv mayor vitali klitschko", "army"})
+
+    assert soft_match_count(left, right) == 2
+
+
+def test_soft_match_count_returns_zero_for_empty_inputs() -> None:
+    assert soft_match_count(frozenset(), frozenset({"kyiv"})) == 0
+    assert soft_match_count(frozenset({"kyiv"}), frozenset()) == 0

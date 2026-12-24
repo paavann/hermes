@@ -33,9 +33,9 @@ Langfuse tracing provides visibility into model routing, latencies, and token sp
 - **Opt-in Activation**: Initialized when both `langfuse_public_key` and `langfuse_secret_key` are provided in `AiConfig`. If omitted, extraction and geocoding run without telemetry overhead.
 - **Instrumented Spans** (all configured with `capture_input=False, capture_output=False`):
   - `article-label` (`LabelExtractor.label_batch`): Batch article classification, fact extraction, entities, and location tagging.
-  - `event-adjudicate` (`PairAdjudicator.adjudicate_articles`): Pairwise article-to-event clustering adjudication.
-  - `event-merge-adjudicate` (`PairAdjudicator.adjudicate_events`): Pairwise duplicate-event merge adjudication.
-  - `event-consolidate` (`PairAdjudicator.consolidate`): Group-level same-occurrence consolidation within story threads.
+  - `event-judge` (`PairJudge.decide`): Pairwise article-to-event clustering judgment.
+  - `event-merge-judge` (`PairJudge.decide_merge`): Pairwise duplicate-event merge judgment.
+  - `event-consolidate` (`PairJudge.consolidate`): Group-level same-occurrence consolidation within story threads.
   - `event-describe` (`DescribeExtractor.describe`): Event headline, summary, impact/scope, location, and actor extraction.
   - `event-relationship` (`RelationshipExtractor.classify`): Pairwise cross-event relationship classification (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, `NONE`).
   - `thread-assign` (`ThreadAssigner.assign`): Story thread assignment or new thread naming.
@@ -53,7 +53,7 @@ The library is configured via the frozen dataclass `AiConfig`:
 
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `routes` | `dict[str, ModelRoute]` | *Required* | Route definitions mapping logical model groups (e.g. `extractor`, `chat`, `plan`, `embed`, or worker task routes `label`, `adjudicate`, `describe`, `relationship`, `thread`) to a `ModelRoute(primary=..., fallbacks=...)`. Each `ModelTarget` supports `rpm`, `tpm`, `model_kwargs`, and `timeout_seconds`. |
+| `routes` | `dict[str, ModelRoute]` | *Required* | Route definitions mapping logical model groups (e.g. `extractor`, `chat`, `plan`, `embed`, or worker task routes `label`, `judge`, `describe`, `relationship`, `thread`) to a `ModelRoute(primary=..., fallbacks=...)`. Each `ModelTarget` supports `rpm`, `tpm`, `model_kwargs`, and `timeout_seconds`. |
 | `num_retries` | `int` | `2` | LiteLLM retries per request before failing over or raising. |
 | `cooldown_time` | `int` | `180` | Router cooldown in seconds after a deployment failure. |
 | `retry_after` | `bool` | `True` | Honor provider `Retry-After` headers. |
@@ -77,7 +77,7 @@ The library is configured via the frozen dataclass `AiConfig`:
 
 ## Programmatic Usage
 
-All external consumers interact with the high-level `HermesAi` facade, which exposes `llm`, `labels`, `timelines`, `adjudicator`, `describer`, `relationships`, `threads`, and `create_chat_engine()`:
+All external consumers interact with the high-level `HermesAi` facade, which exposes `llm`, `labels`, `timelines`, `judge`, `describer`, `relationships`, `threads`, and `create_chat_engine()`:
 
 ```python
 from hermes_ai import AiConfig, HermesAi, ModelRoute, ModelTarget

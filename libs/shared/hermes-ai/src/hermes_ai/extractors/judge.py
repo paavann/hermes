@@ -5,19 +5,19 @@ import logging
 from collections.abc import Sequence
 
 from hermes_ai.exceptions import ModelExecutionError, SchemaValidationError
-from hermes_ai.models.adjudicate import (
+from hermes_ai.models.judge import (
     OccurrenceGroupingResponse,
     OccurrenceGroupInput,
-    PairAdjudicationInput,
-    PairAdjudicationResponse,
+    PairJudgeInput,
+    PairJudgeResponse,
     PairSide,
 )
 from hermes_ai.services.llm import LlmService
 from hermes_ai.utils.prompts import (
     EVENT_CONSOLIDATION_PROMPT_VERSION,
     EVENT_CONSOLIDATION_SYSTEM_PROMPT,
-    PAIR_ADJUDICATION_PROMPT_VERSION,
-    PAIR_ADJUDICATION_SYSTEM_PROMPT,
+    PAIR_JUDGE_PROMPT_VERSION,
+    PAIR_JUDGE_SYSTEM_PROMPT,
     PAIR_MERGE_PROMPT_VERSION,
     PAIR_MERGE_SYSTEM_PROMPT,
 )
@@ -32,7 +32,7 @@ from hermes_ai.utils.tracing import observe
 logger = logging.getLogger(__name__)
 
 
-def build_pair_payload(items: Sequence[PairAdjudicationInput]) -> str:
+def build_pair_payload(items: Sequence[PairJudgeInput]) -> str:
     payload = [
         {
             "index": item.index,
@@ -77,13 +77,13 @@ def _compact(value: object, *, limit: int) -> str | None:
     return cleaned[:limit] or None
 
 
-class PairAdjudicator:
+class PairJudge:
     def __init__(self, llm: LlmService) -> None:
         self._llm = llm
 
     @property
     def prompt_version(self) -> str:
-        return PAIR_ADJUDICATION_PROMPT_VERSION
+        return PAIR_JUDGE_PROMPT_VERSION
 
     @property
     def merge_prompt_version(self) -> str:
@@ -95,40 +95,40 @@ class PairAdjudicator:
 
     @property
     def model_name(self) -> str:
-        return self._llm.model_for("adjudicate")
+        return self._llm.model_for("judge")
 
     @observe(
         as_type="span",
-        name="event-adjudicate",
+        name="event-judge",
         capture_input=False,
         capture_output=False,
     )
     async def decide(
         self,
-        items: Sequence[PairAdjudicationInput],
-    ) -> PairAdjudicationResponse | None:
+        items: Sequence[PairJudgeInput],
+    ) -> PairJudgeResponse | None:
         return await self._evaluate(
             items,
-            sys_prompt_base=PAIR_ADJUDICATION_SYSTEM_PROMPT,
-            failure_context="adjudicate candidate pairs",
-            summary_label="adjudicated",
+            sys_prompt_base=PAIR_JUDGE_SYSTEM_PROMPT,
+            failure_context="judge candidate pairs",
+            summary_label="judged",
         )
 
     @observe(
         as_type="span",
-        name="event-merge-adjudicate",
+        name="event-merge-judge",
         capture_input=False,
         capture_output=False,
     )
     async def decide_merge(
         self,
-        items: Sequence[PairAdjudicationInput],
-    ) -> PairAdjudicationResponse | None:
+        items: Sequence[PairJudgeInput],
+    ) -> PairJudgeResponse | None:
         return await self._evaluate(
             items,
             sys_prompt_base=PAIR_MERGE_SYSTEM_PROMPT,
-            failure_context="adjudicate merge pairs",
-            summary_label="merge-adjudicated",
+            failure_context="judge merge pairs",
+            summary_label="merge-judged",
         )
 
     @observe(
@@ -157,7 +157,7 @@ class PairAdjudicator:
         )
         try:
             response = await self._llm.complete_json(
-                task="adjudicate",
+                task="judge",
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 res_model=OccurrenceGroupingResponse,
@@ -184,14 +184,14 @@ class PairAdjudicator:
 
     async def _evaluate(
         self,
-        items: Sequence[PairAdjudicationInput],
+        items: Sequence[PairJudgeInput],
         *,
         sys_prompt_base: str,
         failure_context: str,
         summary_label: str,
-    ) -> PairAdjudicationResponse | None:
+    ) -> PairJudgeResponse | None:
         if not items:
-            return PairAdjudicationResponse(decisions=[])
+            return PairJudgeResponse(decisions=[])
 
         boundary = generate_boundary()
         sys_prompt = (
@@ -206,11 +206,11 @@ class PairAdjudicator:
         )
         try:
             response = await self._llm.complete_json(
-                task="adjudicate",
+                task="judge",
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
-                res_model=PairAdjudicationResponse,
-                schema_name="pair_adjudications",
+                res_model=PairJudgeResponse,
+                schema_name="pair_judgments",
             )
         except (ModelExecutionError, SchemaValidationError) as exc:
             logger.warning("failed to %s: %s.", failure_context, exc)
@@ -222,6 +222,6 @@ class PairAdjudicator:
         ]
         dropped = len(response.decisions) - len(decisions)
         if dropped:
-            logger.warning("dropped %s adjudications with unknown indexes.", dropped)
+            logger.warning("dropped %s judgments with unknown indexes.", dropped)
         logger.info("%s %s of %s pairs.", summary_label, len(decisions), len(items))
-        return PairAdjudicationResponse(decisions=decisions)
+        return PairJudgeResponse(decisions=decisions)

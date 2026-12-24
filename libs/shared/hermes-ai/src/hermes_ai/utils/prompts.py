@@ -71,10 +71,10 @@ Return one JSON object: {"labels": [...]}. Return exactly one label object for e
 """
 
 
-PAIR_ADJUDICATION_PROMPT_VERSION: str = "adjudicate-v2"
+PAIR_JUDGE_PROMPT_VERSION: str = "judge-v2"
 
 
-PAIR_ADJUDICATION_SYSTEM_PROMPT: str = """You are the duplicate-event adjudicator for Hermes, a geospatial news map.
+PAIR_JUDGE_SYSTEM_PROMPT: str = """You are the duplicate-event judge for Hermes, a geospatial news map.
 You receive pairs of candidate stories. Each pair has a left side (an analyzed article) and a right side (an existing event built from earlier articles).
 Decide whether the article reports the exact same real-world occurrence as the event, not merely the same topic, conflict, company, or country.
 
@@ -95,7 +95,7 @@ Return one JSON object: {"decisions": [...]}. Return exactly one decision for ev
 PAIR_MERGE_PROMPT_VERSION: str = "merge-v2"
 
 
-PAIR_MERGE_SYSTEM_PROMPT: str = """You are the duplicate-event reconciliation adjudicator for Hermes, a geospatial news map.
+PAIR_MERGE_SYSTEM_PROMPT: str = """You are the duplicate-event reconciliation judge for Hermes, a geospatial news map.
 You receive pairs of synthesized plotted events (`left` and `right`). Decide whether both event cards describe the exact same real-world occurrence or official release and should merge into one pin, or whether they represent distinct events that should remain separate.
 
 DECISION RULES

@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import batched
-from hermes_ai import PairAdjudicationInput, PairSide
+from hermes_ai import PairJudgeInput, PairSide
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.queries.events import (
     EventPairState,
@@ -35,7 +35,7 @@ from hermes_worker.services.pair_score import (
 
 logger = logging.getLogger(__name__)
 
-ADJUDICATION_BATCH_SIZE = 10
+JUDGE_BATCH_SIZE = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +52,7 @@ class _RunState:
     now: datetime
     counts: dict[uuid.UUID, int]
     merged: set[uuid.UUID] = field(default_factory=set)
-    adjudicated_pairs: int = 0
+    judged_pairs: int = 0
     stats: StageStats = field(default_factory=StageStats)
 
 
@@ -95,7 +95,7 @@ class ReconcileStage:
             return state.stats
 
         gray = [pair for pair in pairs if pair.score.score < MERGE_AUTO_THRESHOLD]
-        decisions = await self._adjudicate_gray(ctx, gray, state)
+        decisions = await self._judge_gray(ctx, gray, state)
 
         for pair in pairs:
             if pair.left.id in state.merged or pair.right.id in state.merged:
@@ -127,7 +127,7 @@ class ReconcileStage:
 
         return state.stats
 
-    async def _adjudicate_gray(
+    async def _judge_gray(
         self,
         ctx: JobContext,
         pairs: Sequence[_EventPair],
@@ -135,8 +135,8 @@ class ReconcileStage:
     ) -> dict[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]]:
         if not pairs:
             return {}
-        adjudicator = ctx.require_ai().adjudicator
-        prompt_version = adjudicator.merge_prompt_version
+        judge = ctx.require_ai().judge
+        prompt_version = judge.merge_prompt_version
         decisions: dict[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]] = {}
         uncached: list[_EventPair] = []
 
@@ -153,18 +153,18 @@ class ReconcileStage:
                 cached.decision.value,
                 cached.confidence,
             )
-            state.stats.add("adjudication_cached")
+            state.stats.add("judge_cached")
 
-        remaining = ctx.settings.EVENT_MERGE_LLM_PAIRS_PER_RUN - state.adjudicated_pairs
+        remaining = ctx.settings.EVENT_MERGE_LLM_PAIRS_PER_RUN - state.judged_pairs
         allowed = uncached[: max(0, remaining)]
-        state.adjudicated_pairs += len(allowed)
+        state.judged_pairs += len(allowed)
         if len(allowed) < len(uncached):
-            state.stats.add("adjudication_budget_spent")
+            state.stats.add("judge_budget_spent")
 
         newly_decided: list[tuple[_EventPair, str, float | None]] = []
-        for batch in batched(allowed, ADJUDICATION_BATCH_SIZE, strict=False):
+        for batch in batched(allowed, JUDGE_BATCH_SIZE, strict=False):
             inputs = [
-                PairAdjudicationInput(
+                PairJudgeInput(
                     index=index,
                     left=_event_side(pair.left, pair.left_entities),
                     right=_event_side(pair.right, pair.right_entities),
@@ -174,19 +174,19 @@ class ReconcileStage:
             try:
                 ctx.budget.reserve_llm_calls(1)
             except BudgetExhaustedError:
-                state.stats.add("adjudication_budget_spent")
+                state.stats.add("judge_budget_spent")
                 logger.warning("llm budget exhausted during event reconciliation.")
                 break
-            state.stats.add("adjudication_calls")
-            response = await adjudicator.decide_merge(inputs)
+            state.stats.add("judge_calls")
+            response = await judge.decide_merge(inputs)
             if response is None:
-                state.stats.add("adjudication_failed")
+                state.stats.add("judge_failed")
                 continue
             by_index = {decision.index: decision for decision in response.decisions}
             for index, pair in enumerate(batch):
                 decision = by_index.get(index)
                 if decision is None:
-                    state.stats.add("adjudication_missing")
+                    state.stats.add("judge_missing")
                     continue
                 decisions[(pair.left.id, pair.right.id)] = (
                     decision.decision.value,
@@ -203,7 +203,7 @@ class ReconcileStage:
                     pair_hash=_pair_hash(pair, prompt_version),
                     decision=ClusterDecisionKind(kind),
                     confidence=confidence,
-                    model=adjudicator.model_name,
+                    model=judge.model_name,
                     prompt_version=prompt_version,
                 )
                 for pair, kind, confidence in newly_decided

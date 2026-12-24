@@ -5,9 +5,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from hermes_ai import (
-    PairAdjudication,
-    PairAdjudicationResponse,
     PairDecision,
+    PairJudgeResponse,
+    PairJudgment,
 )
 from hermes_db.enums import EventScope, EventStatus
 from hermes_db.queries.events import EventPairState, canonical_pair_key
@@ -259,20 +259,20 @@ class TestEventSide:
         assert side.fact is not None
 
 
-class TestAdjudicationBudget:
+class TestJudgeBudget:
     def test_stops_without_calling_llm_when_budget_is_empty(self) -> None:
         async def _test() -> None:
-            adjudicator = MagicMock()
-            adjudicator.merge_prompt_version = "merge-v1"
-            adjudicator.model_name = "test-model"
-            adjudicator.decide_merge = AsyncMock()
+            judge = MagicMock()
+            judge.merge_prompt_version = "merge-v1"
+            judge.model_name = "test-model"
+            judge.decide_merge = AsyncMock()
             ai = MagicMock()
-            ai.adjudicator = adjudicator
+            ai.judge = judge
 
             ctx, _session = _context(_settings(), budget=0, ai=ai)
             stage = ReconcileStage()
             state = MagicMock()
-            state.adjudicated_pairs = 0
+            state.judged_pairs = 0
             from hermes_worker.jobs.stages.types import StageStats
 
             state.stats = StageStats()
@@ -295,11 +295,11 @@ class TestAdjudicationBudget:
                 "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
             ) as cache_cls:
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
-                decisions = await stage._adjudicate_gray(ctx, [pair], state)
+                decisions = await stage._judge_gray(ctx, [pair], state)
 
             assert decisions == {}
-            assert state.stats.counters["adjudication_budget_spent"] == 1
-            adjudicator.decide_merge.assert_not_awaited()
+            assert state.stats.counters["judge_budget_spent"] == 1
+            judge.decide_merge.assert_not_awaited()
 
         asyncio.run(_test())
 
@@ -359,13 +359,13 @@ class TestReconcileRun:
                 ),
             )
 
-            adjudicator = MagicMock()
-            adjudicator.merge_prompt_version = "merge-v1"
-            adjudicator.model_name = "test-model"
-            adjudicator.decide_merge = AsyncMock(
-                return_value=PairAdjudicationResponse(
+            judge = MagicMock()
+            judge.merge_prompt_version = "merge-v1"
+            judge.model_name = "test-model"
+            judge.decide_merge = AsyncMock(
+                return_value=PairJudgeResponse(
                     decisions=[
-                        PairAdjudication(
+                        PairJudgment(
                             index=0,
                             decision=PairDecision.SAME,
                             confidence=0.95,
@@ -373,7 +373,7 @@ class TestReconcileRun:
                     ]
                 )
             )
-            ctx, _session = _context(_settings(), ai=MagicMock(adjudicator=adjudicator))
+            ctx, _session = _context(_settings(), ai=MagicMock(judge=judge))
 
             with (
                 patch(
@@ -403,8 +403,8 @@ class TestReconcileRun:
                 stats = await ReconcileStage().run(ctx)
 
             assert stats.counters["merged"] == 1
-            adjudicator.decide_merge.assert_awaited_once()
-            sent_pair = adjudicator.decide_merge.await_args.args[0][0]
+            judge.decide_merge.assert_awaited_once()
+            sent_pair = judge.decide_merge.await_args.args[0][0]
             assert sent_pair.left.actors == [
                 "Office for National Statistics (ORGANIZATION/ACTOR/GB)"
             ]

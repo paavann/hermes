@@ -735,10 +735,10 @@ def test_complete_json_can_disable_repair() -> None:
 def test_complete_json_requires_configured_task_route() -> None:
     svc = LlmService(_task_config())
 
-    with pytest.raises(ConfigurationError, match="adjudicate route"):
+    with pytest.raises(ConfigurationError, match="judge route"):
         asyncio.run(
             svc.complete_json(
-                task="adjudicate",
+                task="judge",
                 sys_prompt="system",
                 user_prompt="user",
                 res_model=TlSearchQuery,

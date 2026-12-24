@@ -1,4 +1,4 @@
-"""Unit tests for stable adjudication decision hashes."""
+"""Unit tests for stable pair-judge decision hashes."""
 
 import uuid
 from datetime import UTC, datetime

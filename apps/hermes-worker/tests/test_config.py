@@ -52,6 +52,17 @@ class TestWorkerSettingsDefaults:
         assert s.EVENT_STALE_HOURS == 96
         assert s.EVENT_ARCHIVE_HOURS == 240
 
+    def test_clustering_defaults(self):
+        s = _make_settings()
+        assert s.EVENT_CLUSTER_BATCH_SIZE == 100
+        assert s.EVENT_CLUSTER_WINDOW_DAYS == 7
+        assert s.EVENT_CLUSTER_ANN_LIMIT == 20
+        assert s.EVENT_CLUSTER_COUNTRY_LIMIT == 20
+        assert s.EVENT_CLUSTER_CANDIDATE_CAP == 40
+        assert s.EVENT_CLUSTER_JUDGE_BATCH_SIZE == 10
+        assert s.EVENT_CLUSTER_LLM_PAIRS_PER_RUN == 40
+        assert not hasattr(s, "EVENT_CLUSTER_WAVE_SIZE")
+
     def test_claim_queue_defaults(self):
         s = _make_settings()
         assert s.ARTICLE_CLAIM_BATCH_SIZE == 50

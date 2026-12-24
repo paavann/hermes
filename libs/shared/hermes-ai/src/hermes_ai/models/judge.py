@@ -28,7 +28,7 @@ class PairSide(BaseModel):
     category: str = Field(max_length=100)
 
 
-class PairAdjudicationInput(BaseModel):
+class PairJudgeInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     index: int = Field(ge=0)
@@ -36,7 +36,7 @@ class PairAdjudicationInput(BaseModel):
     right: PairSide
 
 
-class PairAdjudication(BaseModel):
+class PairJudgment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     index: int = Field(ge=0)
@@ -49,9 +49,9 @@ class PairAdjudication(BaseModel):
         return normalize_enum_token(value)
 
 
-class PairAdjudicationResponse(BaseModel):
+class PairJudgeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    decisions: list[PairAdjudication] = Field(default_factory=list)
+    decisions: list[PairJudgment] = Field(default_factory=list)
 
 
 class OccurrenceGroupInput(BaseModel):

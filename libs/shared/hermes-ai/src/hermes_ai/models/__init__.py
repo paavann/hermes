@@ -1,13 +1,3 @@
-from hermes_ai.models.adjudicate import (
-    OccurrenceGroupAssignment,
-    OccurrenceGroupingResponse,
-    OccurrenceGroupInput,
-    PairAdjudication,
-    PairAdjudicationInput,
-    PairAdjudicationResponse,
-    PairDecision,
-    PairSide,
-)
 from hermes_ai.models.describe import (
     DescribeEventInput,
     DescribeImpact,
@@ -17,6 +7,16 @@ from hermes_ai.models.describe import (
     EventActorRole,
     EventDescription,
     EventDescriptionBatchResponse,
+)
+from hermes_ai.models.judge import (
+    OccurrenceGroupAssignment,
+    OccurrenceGroupingResponse,
+    OccurrenceGroupInput,
+    PairDecision,
+    PairJudgeInput,
+    PairJudgeResponse,
+    PairJudgment,
+    PairSide,
 )
 from hermes_ai.models.labels import (
     ArticleLabelBatchResponse,
@@ -80,10 +80,10 @@ __all__ = [
     "OccurrenceGroupAssignment",
     "OccurrenceGroupInput",
     "OccurrenceGroupingResponse",
-    "PairAdjudication",
-    "PairAdjudicationInput",
-    "PairAdjudicationResponse",
     "PairDecision",
+    "PairJudgeInput",
+    "PairJudgeResponse",
+    "PairJudgment",
     "PairSide",
     "RelationshipBatchResponse",
     "RelationshipDecision",

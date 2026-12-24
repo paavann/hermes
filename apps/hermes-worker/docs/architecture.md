@@ -224,10 +224,10 @@ jobs/
       ingest.py     source sync, feed fetch, ledger insert, source health
       analyze.py    transient fetch, labels, embeddings, family assignment
     events/
-      cluster.py      incident clustering, adjudication, verification
+      cluster.py      incident clustering, pair judging, verification
       describe.py     event synthesis, actor extraction, geocoding
       score.py        importance score recompute for all active events
-      reconcile.py    event merge deduplication, gray adjudication
+      reconcile.py    event merge deduplication, gray-band pair judging
       relationship.py pairwise cross-event relationship classification and upsert
       thread.py       thread assignment, candidate scoring, creation
       consolidate.py  same-occurrence event consolidation
@@ -276,7 +276,7 @@ A run-telemetry table is intentionally not part of the design; it duplicated log
 
 `LlmService.complete_json(...)` adds a schema-repair retry for structured stages. Usage accounting (`LlmUsage`) records calls, input/output tokens, and repairs per process.
 
-The worker builds generic `extractor`, `label`, `adjudicate`, `describe`, `relationship`, and `thread` routes that default to `LLM_MODEL` / `LLM_API` (and `LLM_MODEL_KWARGS`, with `LLM_REQUEST_TIMEOUT_SECONDS = 120.0`) and accept per-task overrides (`LABEL_MODEL/API/KWARGS`, `ADJUDICATE_MODEL/API/KWARGS`, `DESCRIBE_MODEL/API/KWARGS`, `RELATIONSHIP_MODEL/API/KWARGS`, `THREAD_MODEL/API/KWARGS`). Every stage reserves calls through `JobContext.budget` before invoking `complete_json`; exceeding `MAX_LLM_CALLS_PER_RUN` stops the stage cleanly and leaves remaining work queued.
+The worker builds generic `extractor`, `label`, `judge`, `describe`, `relationship`, and `thread` routes that default to `LLM_MODEL` / `LLM_API` (and `LLM_MODEL_KWARGS`, with `LLM_REQUEST_TIMEOUT_SECONDS = 120.0`) and accept per-task overrides (`LABEL_MODEL/API/KWARGS`, `JUDGE_MODEL/API/KWARGS`, `DESCRIBE_MODEL/API/KWARGS`, `RELATIONSHIP_MODEL/API/KWARGS`, `THREAD_MODEL/API/KWARGS`). Every stage reserves calls through `JobContext.budget` before invoking `complete_json`; exceeding `MAX_LLM_CALLS_PER_RUN` stops the stage cleanly and leaves remaining work queued.
 
 ### 5.5 Schema Guard
 
@@ -318,14 +318,14 @@ score = 0.40 * embedding_cosine
 - Time delta > 7 days.
 - Non-empty, disjoint top entity sets.
 
-Incompatible `event_form` values (e.g. `INCIDENT` vs. `PLANNED_EVENT`) no longer veto. They cap the pair below the auto-attach band so preview, hearing, and reaction coverage reaches LLM adjudication without ever auto-attaching across forms.
+Incompatible `event_form` values (e.g. `INCIDENT` vs. `PLANNED_EVENT`) no longer veto. They cap the pair below the auto-attach band so preview, hearing, and reaction coverage reaches LLM pair judging without ever auto-attaching across forms.
 
 **Bands**:
 
 | Score | Action |
 | :--- | :--- |
 | ≥ 0.80 | Auto-attach to event |
-| 0.60–0.80 | Batched LLM adjudication (10 pairs/call, cached by `pair_hash`, max `EVENT_CLUSTER_LLM_PAIRS_PER_RUN`) |
+| 0.60–0.80 | Batched LLM pair judging (10 pairs/call, cached by `pair_hash`, max `EVENT_CLUSTER_LLM_PAIRS_PER_RUN`) |
 | < 0.60 or `UNSURE` | Separate event |
 
 Candidate events come from: ANN top-20 by embedding + same-country block; total candidate cap `EVENT_CLUSTER_CANDIDATE_CAP` (default 40). Each article is processed in `event_time` order within the wave; provisional new events are kept in memory so the next article in the wave can land in the same cluster before commit.
@@ -405,7 +405,7 @@ score = 0.70 * embedding_cosine + 0.30 * entity_jaccard
 | Score | Action |
 | :--- | :--- |
 | ≥ 0.85 | Auto-assign to thread |
-| 0.70–0.85 | Batched LLM adjudication (cached by `pair_hash`, max `THREAD_LLM_PAIRS_PER_RUN`) |
+| 0.70–0.85 | Batched LLM pair judging (cached by `pair_hash`, max `THREAD_LLM_PAIRS_PER_RUN`) |
 | < 0.70 | No assignment |
 
 Thread creation: when ≥ `THREAD_MIN_GROUP` (default 2) unthreaded events share the same entity pair, a new thread is created with `kind=DEVELOPING` or `kind=TOPIC`.
@@ -440,7 +440,7 @@ Hard vetoes: > 7 days, > 100 km + different country (bypassed to compatible for 
 | Score | Action |
 | :--- | :--- |
 | ≥ 0.90 | Auto-merge |
-| 0.74–0.90 | Batched LLM adjudication (max `EVENT_MERGE_LLM_PAIRS_PER_RUN`) |
+| 0.74–0.90 | Batched LLM pair judging (max `EVENT_MERGE_LLM_PAIRS_PER_RUN`) |
 | < 0.74 | No merge |
 
 Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `member_hash` values + prompt version.
@@ -449,7 +449,7 @@ Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `me
 
 ### 6.6 Same-Occurrence Consolidation (`CONSOLIDATE` stage)
 
-`CONSOLIDATE` runs after threading and before relationship discovery. Pairwise scoring and adjudication only compare one pair at a time, so coverage forms of a single occurrence can survive as separate pins. This stage loads story threads with at least two recently touched events, sends up to `EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT` (default 20) events to one LLM call per thread, and merges events assigned to the same `occurrence` number.
+`CONSOLIDATE` runs after threading and before relationship discovery. Pairwise scoring and judging only compare one pair at a time, so coverage forms of a single occurrence can survive as separate pins. This stage loads story threads with at least two recently touched events, sends up to `EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT` (default 20) events to one LLM call per thread, and merges events assigned to the same `occurrence` number.
 
 - The prompt distinguishes occurrence from storyline: a preview, the milestone, and reactions to it are one occurrence; a separate hearing, policy decision, protest, retaliation, or cross-border official statement is a distinct occurrence.
 - Events below `CONSOLIDATION_MIN_CONFIDENCE = 0.60` and groups that span multiple country codes stay separate.
@@ -540,7 +540,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 
 **Resolution**:
 1. The stage stops cleanly; remaining articles/events are queued for the next scheduled run. No action required for a single occurrence.
-2. If systematic, raise `MAX_LLM_CALLS_PER_RUN` in settings (requires approval) or reduce batch sizes (`ARTICLE_LABEL_BATCH_SIZE`, `EVENT_CLUSTER_ADJUDICATION_BATCH_SIZE`).
+2. If systematic, raise `MAX_LLM_CALLS_PER_RUN` in settings (requires approval) or reduce batch sizes (`ARTICLE_LABEL_BATCH_SIZE`, `EVENT_CLUSTER_JUDGE_BATCH_SIZE`).
 3. Check Langfuse for token counts; if the model is producing verbose outputs, tighten the system prompt.
 
 ### 9.4 Geocoder Outage

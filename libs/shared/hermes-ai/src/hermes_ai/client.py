@@ -5,8 +5,8 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Self, cast
 
 from hermes_ai.core.config import AiConfig
-from hermes_ai.extractors.adjudicate import PairAdjudicator
 from hermes_ai.extractors.describe import DescribeExtractor
+from hermes_ai.extractors.judge import PairJudge
 from hermes_ai.extractors.labels import LabelExtractor
 from hermes_ai.extractors.relationship import RelationshipExtractor
 from hermes_ai.extractors.thread import ThreadAssigner
@@ -30,7 +30,7 @@ class HermesAi:
         self.llm = LlmService(self.config)
         self.labels = LabelExtractor(self.llm)
         self.timelines = TlExtractor(self.llm)
-        self.adjudicator = PairAdjudicator(self.llm)
+        self.judge = PairJudge(self.llm)
         self.describer = DescribeExtractor(self.llm)
         self.relationships = RelationshipExtractor(self.llm)
         self.threads = ThreadAssigner(self.llm)

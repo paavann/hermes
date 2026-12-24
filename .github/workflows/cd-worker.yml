@@ -108,8 +108,8 @@ jobs:
           CFG_EMBED_RPM_LIMIT: ${{ secrets.EMBED_RPM_LIMIT }}
           CFG_LABEL_MODEL: ${{ secrets.LABEL_MODEL }}
           CFG_LABEL_MODEL_KWARGS: ${{ secrets.LABEL_MODEL_KWARGS }}
-          CFG_ADJUDICATE_MODEL: ${{ secrets.ADJUDICATE_MODEL }}
-          CFG_ADJUDICATE_MODEL_KWARGS: ${{ secrets.ADJUDICATE_MODEL_KWARGS }}
+          CFG_JUDGE_MODEL: ${{ secrets.JUDGE_MODEL }}
+          CFG_JUDGE_MODEL_KWARGS: ${{ secrets.JUDGE_MODEL_KWARGS }}
           CFG_DESCRIBE_MODEL: ${{ secrets.DESCRIBE_MODEL }}
           CFG_DESCRIBE_MODEL_KWARGS: ${{ secrets.DESCRIBE_MODEL_KWARGS }}
           CFG_THREAD_MODEL: ${{ secrets.THREAD_MODEL }}

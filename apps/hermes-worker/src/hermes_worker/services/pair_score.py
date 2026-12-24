@@ -204,7 +204,7 @@ def _entity_tokens(name: str) -> frozenset[str]:
     return frozenset(normalize_tokens(name))
 
 
-def _entities_compatible(left: str, right: str) -> float:
+def entities_compatible(left: str, right: str) -> float:
     if left == right:
         return 1.0
     left_tokens = _entity_tokens(left)
@@ -224,6 +224,15 @@ def _entities_compatible(left: str, right: str) -> float:
     return 0.0
 
 
+def soft_match_count(left: frozenset[str], right: frozenset[str]) -> int:
+    """Count left-side items with at least one compatible right-side item."""
+    matches = 0
+    for l_item in left:
+        if any(entities_compatible(l_item, r_item) > 0.0 for r_item in right):
+            matches += 1
+    return matches
+
+
 def _soft_entity_overlap_sum(
     left: frozenset[str],
     right: frozenset[str],
@@ -233,7 +242,7 @@ def _soft_entity_overlap_sum(
     for l_item in left:
         best_for_left = 0.0
         for r_item in right:
-            score = _entities_compatible(l_item, r_item)
+            score = entities_compatible(l_item, r_item)
             if score > best_for_left:
                 best_for_left = score
             if score > matched_right.get(r_item, 0.0):
@@ -258,7 +267,7 @@ def soft_entity_similarity(left: frozenset[str], right: frozenset[str]) -> float
 def has_soft_entity_overlap(left: frozenset[str], right: frozenset[str]) -> bool:
     for l_item in left:
         for r_item in right:
-            if _entities_compatible(l_item, r_item) > 0.0:
+            if entities_compatible(l_item, r_item) > 0.0:
                 return True
     return False
 
@@ -561,11 +570,11 @@ def score_pair(
         + TIME_WEIGHT * components["time"]
         + ACTION_WEIGHT * components["action"]
     )
-    if article.embedding_model is not None:
+    if article.has_embedding:
         score = EMBEDDING_WEIGHT * components["embedding"] + non_embedding_score
     else:
         # Re-normalize non-embedding signals when the article has no embedding,
-        # but require LLM adjudication rather than auto-attaching without a vector.
+        # but require LLM judging rather than auto-attaching without a vector.
         non_embedding_weight = 1.0 - EMBEDDING_WEIGHT
         score = min(
             non_embedding_score / non_embedding_weight,
@@ -573,7 +582,7 @@ def score_pair(
         )
     if incompatible_form:
         # Preview, hearing, and reaction coverage legitimately pairs an
-        # incident with a planned event or statement. Let the adjudicator
+        # incident with a planned event or statement. Let the pair judge
         # decide, but never auto-attach across incompatible forms.
         components["event_form"] = 0.0
         score = min(score, AUTO_ATTACH_THRESHOLD - 0.01)

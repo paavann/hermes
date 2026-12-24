@@ -79,10 +79,10 @@ def create_ai_client(settings: Settings) -> HermesAi:
             settings.LABEL_MODEL_KWARGS,
         ),
         (
-            "adjudicate",
-            settings.ADJUDICATE_MODEL,
-            settings.ADJUDICATE_API,
-            settings.ADJUDICATE_MODEL_KWARGS,
+            "judge",
+            settings.JUDGE_MODEL,
+            settings.JUDGE_API,
+            settings.JUDGE_MODEL_KWARGS,
         ),
         (
             "describe",
