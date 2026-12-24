@@ -11,7 +11,7 @@ from geoalchemy2.functions import ST_X, ST_Y, ST_MakeEnvelope, ST_Within
 from sqlalchemy import Float, Label, Select, and_, func, select, true, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel, SelectionTier
 from hermes_db.models.articles.article import Article
@@ -237,12 +237,12 @@ async def relationship_counts(
 def _order_clauses(
     order_by: EventOrder,
     *,
-    importance_score: ColumnElement[object],
-    event_time: ColumnElement[object],
-    latest_published_at: ColumnElement[object],
-    first_reported_at: ColumnElement[object],
-    event_id: ColumnElement[object],
-) -> tuple[ColumnElement[object], ...]:
+    importance_score: SQLColumnExpression[object],
+    event_time: SQLColumnExpression[object],
+    latest_published_at: SQLColumnExpression[object],
+    first_reported_at: SQLColumnExpression[object],
+    event_id: SQLColumnExpression[object],
+) -> tuple[SQLColumnExpression[object], ...]:
     if order_by is EventOrder.IMPORTANCE:
         return (
             importance_score.desc(),
@@ -328,7 +328,6 @@ async def get_events_with_members(
     order_by: EventOrder = EventOrder.RECENT,
     limit: int | None = None,
 ) -> list[EventWithMembers]:
-    """Load filtered event snapshots together with current labeled members in one query."""
     if (event_ids is not None and not event_ids) or (
         statuses is not None and not statuses
     ):
