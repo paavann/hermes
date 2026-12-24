@@ -32,7 +32,6 @@ from sqlalchemy import (
     true,
     type_coerce,
     union_all,
-    values,
 )
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,6 +58,7 @@ class AssignableArticle(BaseModel):
     model_config = ConfigDict(from_attributes=True, frozen=True)
 
     id: uuid.UUID
+    title: str
     published_at: datetime | None = None
     has_embedding: bool = False
     fact: str
@@ -88,12 +88,6 @@ class AssignableArticle(BaseModel):
     @property
     def effective_time(self) -> datetime | None:
         return self.event_time or self.published_at
-
-
-@dataclass(frozen=True, slots=True)
-class ArticlePromptText:
-    title: str
-    feed_summary: str | None = None
 
 
 class EventCandidate(BaseModel):
@@ -150,6 +144,7 @@ class EventSeed:
 
 _UNCLUSTERED_ARTICLE_COLUMNS = (
     Article.id,
+    Article.title,
     Article.published_at,
     cast(Article.embedding_model.is_not(None), Boolean).label("has_embedding"),
     ArticleLabel.fact,
@@ -205,45 +200,6 @@ def _unclustered_articles_cte(
         .limit(limit)
         .cte("unclustered_articles")
     )
-
-
-async def get_unclustered_articles(
-    session: AsyncSession,
-    limit: int,
-    since: datetime | None = None,
-) -> list[AssignableArticle]:
-    unclustered = _unclustered_articles_cte(limit=limit, since=since)
-    stmt = (
-        select(*_UNCLUSTERED_ARTICLE_COLUMNS)
-        .select_from(
-            unclustered.join(Article, Article.id == unclustered.c.article_id).join(
-                ArticleLabel, ArticleLabel.id == unclustered.c.label_id
-            )
-        )
-        .order_by(unclustered.c.order_time, Article.id)
-    )
-    rows = (await session.execute(stmt)).all()
-    return [AssignableArticle.model_validate(row) for row in rows]
-
-
-async def get_article_prompt_texts(
-    session: AsyncSession,
-    article_ids: Sequence[uuid.UUID],
-) -> dict[uuid.UUID, ArticlePromptText]:
-    """Load title and bounded feed summary only for articles needing LLM prompts."""
-    unique_ids = list(dict.fromkeys(article_ids))
-    if not unique_ids:
-        return {}
-    stmt = select(
-        Article.id,
-        Article.title,
-        func.left(Article.feed_summary, 1500).label("feed_summary"),
-    ).where(Article.id.in_(unique_ids))
-    rows = (await session.execute(stmt)).all()
-    return {
-        row.id: ArticlePromptText(title=row.title, feed_summary=row.feed_summary)
-        for row in rows
-    }
 
 
 def member_hash(article_ids: Sequence[uuid.UUID]) -> str:
@@ -564,7 +520,7 @@ def _group_candidates_by_article(
     return grouped
 
 
-async def get_unclustered_articles_with_candidates(
+async def load_clustering_batch(
     session: AsyncSession,
     *,
     limit: int,
@@ -573,6 +529,7 @@ async def get_unclustered_articles_with_candidates(
     country_limit: int = 20,
     cap: int = 40,
 ) -> tuple[list[AssignableArticle], dict[uuid.UUID, list[EventCandidate]]]:
+    """Load unclustered articles and candidate events in at most two DB round-trips."""
     unclustered = _unclustered_articles_cte(limit=limit, since=since)
     article_country_lat = _article_country_lateral()
     ranked = _candidate_pairs_select(
@@ -637,69 +594,6 @@ async def get_unclustered_articles_with_candidates(
     unique_event_ids = list(dict.fromkeys(event_id for _, event_id, _ in pair_rows))
     by_event_id = await _load_candidates_by_ids(session, unique_event_ids)
     return articles, _group_candidates_by_article(articles, pair_rows, by_event_id)
-
-
-async def _fetch_candidate_pairs(
-    session: AsyncSession,
-    articles: Sequence[AssignableArticle],
-    *,
-    ann_limit: int,
-    country_limit: int,
-    cap: int,
-) -> Sequence[tuple[uuid.UUID, uuid.UUID, float]]:
-    batch = values(
-        column("article_id", Uuid),
-        column("country_code", String(2)),
-        name="batch_articles",
-    ).data([(article.id, article_country(article)) for article in articles])
-
-    lateral_candidates = _candidate_pairs_select(
-        article_embedding=Article.embedding,
-        article_embedding_model=Article.embedding_model,
-        article_country_code=batch.c.country_code,
-        correlate_tables=(batch, Article.__table__),
-        ann_limit=ann_limit,
-        country_limit=country_limit,
-        cap=cap,
-    ).lateral("cand")
-
-    pair_stmt = select(
-        batch.c.article_id,
-        lateral_candidates.c.event_id,
-        lateral_candidates.c.embedding_similarity,
-    ).select_from(
-        batch.join(Article, Article.id == batch.c.article_id).join(
-            lateral_candidates, true()
-        )
-    )
-    rows = (await session.execute(pair_stmt)).all()
-    return typing_cast(Sequence[tuple[uuid.UUID, uuid.UUID, float]], rows)
-
-
-async def get_event_candidates(
-    session: AsyncSession,
-    articles: Sequence[AssignableArticle],
-    *,
-    ann_limit: int = 20,
-    country_limit: int = 20,
-    cap: int = 40,
-) -> dict[uuid.UUID, list[EventCandidate]]:
-    if not articles:
-        return {}
-
-    pair_rows = await _fetch_candidate_pairs(
-        session,
-        articles,
-        ann_limit=ann_limit,
-        country_limit=country_limit,
-        cap=cap,
-    )
-    if not pair_rows:
-        return {article.id: [] for article in articles}
-
-    unique_event_ids = list(dict.fromkeys(event_id for _, event_id, _ in pair_rows))
-    by_event_id = await _load_candidates_by_ids(session, unique_event_ids)
-    return _group_candidates_by_article(articles, pair_rows, by_event_id)
 
 
 async def get_batch_similarities(

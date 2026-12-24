@@ -22,7 +22,7 @@ The library never reads `.env` files or `os.environ`. Consumers validate configu
 | `Event` | `events` | Denormalized incident aggregate with `geometry(POINT, 4326)`, deferred `halfvec(2048)` embedding, `importance_score`, `selection_tier`, `actors` JSONB, and merge redirects (`merged_into_id`). |
 | `EventMember` | `event_members` | Historical membership join table enforcing at most one current event per article (`is_current`). |
 | `EventRelationship` | `event_relationships` | Directed typed edges (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`) between distinct events with unordered-pair uniqueness. |
-| `ClusterDecision` | `cluster_decisions` | Pairwise LLM adjudication cache keyed by deterministic `pair_hash` across clustering, merges, threads, and relationships. |
+| `ClusterDecision` | `cluster_decisions` | Pairwise LLM judge cache keyed by deterministic `pair_hash` across clustering, merges, threads, and relationships. |
 | `Thread` | `threads` | Persistent topic/developing story groupings with deferred `halfvec(2048)` centroids, `importance`, and `ACTIVE`/`DORMANT`/`ENDED` status. |
 | `EventTl` | `event_timelines` | One-to-one historical causality DAG stored as JSONB `nodes`/`edges`, `tl_summary`, and `event_version` column (cleared on merge victims; not yet validated at read time). |
 | `GeocodeCache` | `geocode_cache` | Normalized location-name cache; `NULL` coordinates act as a negative cache. |
@@ -40,7 +40,7 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | `articles/label.py` | `ArticleLabel` lookup and idempotent upsert per prompt version. |
 | `articles/queue.py` | `FOR UPDATE SKIP LOCKED` claim acquisition (`claim_for_analysis`), mark/fail/release, stale-claim requeuing, and status counts. |
 | `events/read.py` | Read-side queries (world snapshot, map bbox, FTS, redirect-aware event detail, relationship counts, `MapEventRow`). |
-| `events/assignment.py` | Unclustered article loading and batched ANN + country-blocked candidate recall (`get_event_candidates`), `member_hash`, and `create_event`. |
+| `events/assignment.py` | Unclustered article loading and batched ANN + country-blocked candidate recall (`load_clustering_batch`), `member_hash`, and `create_events`. |
 | `events/lifecycle.py` | Deterministic `ACTIVE -> STALE -> ARCHIVED` transitions and stale embedding pruning (`purge_archived_embeddings`). |
 | `events/membership.py` | Member attachment/detachment, origin/count aggregation, centroid updates, and `member_hash` tracking. |
 | `events/merge.py` | Non-destructive duplicate event merging, relationship repointing, timeline invalidation, and redirect chain resolution. |
@@ -53,7 +53,7 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 
 | Module / Class | Focus |
 | :--- | :--- |
-| `ClusterDecisionService` (`cluster_decision.py`) | Single and batched (`get_many` / `save_many`) `pair_hash` lookup and persistence for cached LLM adjudications. |
+| `ClusterDecisionService` (`cluster_decision.py`) | Single and batched (`get_many` / `save_many`) `pair_hash` lookup and persistence for cached LLM judgments. |
 | `GeocodeCacheService` (`geocode.py`) | First-write-wins geocode cache with negative-cache semantics (commits directly on upsert). |
 | `MaintenanceService` (`maintenance.py`) | Count reconciliation, consistency drift reporting, and retention purges. |
 | `reset_local_schema` (`reset.py`) | Guarded local database schema/extension reset helper (`DROP`/`CREATE` PostGIS + pgvector). |

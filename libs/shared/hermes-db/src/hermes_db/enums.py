@@ -31,7 +31,7 @@ class AssignmentMethod(enum.StrEnum):
 
 
 class ClusterDecisionKind(enum.StrEnum):
-    """Cached pairwise clustering adjudication."""
+    """Cached pairwise clustering judgment."""
 
     SAME = "SAME"
     DIFFERENT = "DIFFERENT"

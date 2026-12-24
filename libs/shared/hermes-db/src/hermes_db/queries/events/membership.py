@@ -2,12 +2,27 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import func, select, true, update
+from sqlalchemy import (
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Uuid,
+    case,
+    column,
+    func,
+    insert,
+    select,
+    true,
+    update,
+    values,
+)
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -89,6 +104,16 @@ class EventAggregate:
     first_published_at: datetime | None
 
 
+@dataclass(frozen=True, slots=True)
+class MemberAssignment:
+    event_id: uuid.UUID
+    article_id: uuid.UUID
+    method: AssignmentMethod
+    confidence: float | None
+    score_breakdown: dict[str, object]
+    assigned_at: datetime
+
+
 async def current_members(
     session: AsyncSession,
     event_ids: Sequence[uuid.UUID],
@@ -157,53 +182,64 @@ async def family_origin_groups(
     return {row.id: row.primary_origin_group for row in rows}
 
 
-async def add_member(
+async def assign_members(
     session: AsyncSession,
-    *,
-    event_id: uuid.UUID,
-    article_id: uuid.UUID,
-    method: AssignmentMethod,
-    confidence: float | None,
-    score_breakdown: dict[str, object],
-    assigned_at: datetime | None = None,
-    ingest_status: IngestStatus | None = None,
-) -> EventMember:
-    now = assigned_at or datetime.now(UTC)
-    member = EventMember(
-        event_id=event_id,
-        article_id=article_id,
-        assigned_at=now,
-        method=method,
-        confidence=confidence,
-        score_breakdown=score_breakdown,
-        is_current=True,
+    assignments: Sequence[MemberAssignment],
+) -> None:
+    if not assignments:
+        return
+    member_rows = [
+        {
+            "id": uuid.uuid4(),
+            "event_id": assignment.event_id,
+            "article_id": assignment.article_id,
+            "assigned_at": assignment.assigned_at,
+            "method": assignment.method,
+            "confidence": assignment.confidence,
+            "score_breakdown": assignment.score_breakdown,
+            "is_current": True,
+        }
+        for assignment in assignments
+    ]
+    await session.execute(insert(EventMember).values(member_rows))
+
+    article_assignments = values(
+        column("article_id", Uuid),
+        column("event_id", Uuid),
+        column("assigned_at", DateTime(timezone=True)),
+        column("assignment_method", String),
+        column("assignment_confidence", Float),
+        name="member_assignments",
+    ).data(
+        [
+            (
+                assignment.article_id,
+                assignment.event_id,
+                assignment.assigned_at,
+                assignment.method.value,
+                assignment.confidence,
+            )
+            for assignment in assignments
+        ]
     )
-    session.add(member)
-    article_values: dict[str, object] = {
-        "event_id": event_id,
-        "assigned_at": now,
-        "assignment_method": method,
-        "assignment_confidence": confidence,
-    }
-    if ingest_status is not None:
-        article_values.update(
-            {
-                "ingest_status": ingest_status,
-                "claimed_at": None,
-                "claimed_by": None,
-                "last_error": None,
-                "reject_stage": None,
-                "reject_reason": None,
-                "rejected_at": None,
-            }
-        )
     await session.execute(
         update(Article)
-        .where(Article.id == article_id)
-        .values(**article_values)
+        .where(Article.id == article_assignments.c.article_id)
+        .values(
+            event_id=article_assignments.c.event_id,
+            assigned_at=article_assignments.c.assigned_at,
+            assignment_method=article_assignments.c.assignment_method,
+            assignment_confidence=article_assignments.c.assignment_confidence,
+            ingest_status=IngestStatus.CLUSTERED,
+            claimed_at=None,
+            claimed_by=None,
+            last_error=None,
+            reject_stage=None,
+            reject_reason=None,
+            rejected_at=None,
+        )
         .execution_options(synchronize_session=False)
     )
-    return member
 
 
 async def remove_members(
@@ -231,38 +267,93 @@ async def remove_members(
     return 0
 
 
-async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregate:
-    members = await current_members(session, [event_id])
+async def recompute_many(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+    *,
+    finalize: bool = False,
+    now: datetime | None = None,
+) -> dict[uuid.UUID, EventAggregate]:
+    unique_ids = list(dict.fromkeys(event_ids))
+    if not unique_ids:
+        return {}
+    members = await current_members(session, unique_ids)
     family_ids = [m.family_id for m in members if m.family_id is not None]
     family_origins = await family_origin_groups(session, family_ids)
 
-    evidence = [
-        MemberEvidence(
-            article_id=member.article_id,
-            family_id=member.family_id,
-            family_origin_group=(
-                family_origins.get(member.family_id)
-                if member.family_id is not None
-                else None
-            ),
-            source_id=member.source_id,
-            source_origin_group=member.source_origin_group,
-            source_slug=member.source_slug,
-            certainty=member.certainty,
+    members_by_event: dict[uuid.UUID, list[MemberRecord]] = defaultdict(list)
+    for member in members:
+        members_by_event[member.event_id].append(member)
+
+    aggregates: dict[uuid.UUID, EventAggregate] = {}
+    aggregate_rows: list[
+        tuple[uuid.UUID, int, int, int, int, str, datetime | None, datetime | None]
+    ] = []
+    for event_id in unique_ids:
+        event_members = members_by_event.get(event_id, [])
+        evidence = [
+            MemberEvidence(
+                article_id=member.article_id,
+                family_id=member.family_id,
+                family_origin_group=(
+                    family_origins.get(member.family_id)
+                    if member.family_id is not None
+                    else None
+                ),
+                source_id=member.source_id,
+                source_origin_group=member.source_origin_group,
+                source_slug=member.source_slug,
+                certainty=member.certainty,
+            )
+            for member in event_members
+        ]
+        verification: VerificationResult = compute_verification(evidence)
+        published = [
+            member.published_at
+            for member in event_members
+            if member.published_at is not None
+        ]
+        latest = max(published) if published else None
+        earliest = min(published) if published else None
+        aggregate = EventAggregate(
+            article_count=len(event_members),
+            source_count=verification.source_count,
+            family_count=verification.family_count,
+            independent_origin_count=verification.independent_origin_count,
+            verification_status=verification.status,
+            latest_published_at=latest,
+            first_published_at=earliest,
         )
-        for member in members
-    ]
-    verification: VerificationResult = compute_verification(evidence)
+        aggregates[event_id] = aggregate
+        aggregate_rows.append(
+            (
+                event_id,
+                aggregate.article_count,
+                aggregate.source_count,
+                aggregate.family_count,
+                aggregate.independent_origin_count,
+                aggregate.verification_status.value,
+                aggregate.latest_published_at,
+                aggregate.first_published_at,
+            )
+        )
 
-    published = [m.published_at for m in members if m.published_at is not None]
-    latest = max(published) if published else None
-    earliest = min(published) if published else None
-
+    aggregate_values = values(
+        column("event_id", Uuid),
+        column("article_count", Integer),
+        column("source_count", Integer),
+        column("family_count", Integer),
+        column("independent_origin_count", Integer),
+        column("verification_status", String),
+        column("latest_published_at", DateTime(timezone=True)),
+        column("first_published_at", DateTime(timezone=True)),
+        name="event_aggregates",
+    ).data(aggregate_rows)
     centroid_sq = (
         select(func.avg(Article.embedding))
         .join(EventMember, EventMember.article_id == Article.id)
         .where(
-            EventMember.event_id == event_id,
+            EventMember.event_id == Event.id,
             EventMember.is_current.is_(True),
             Article.embedding.is_not(None),
         )
@@ -272,7 +363,7 @@ async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregat
         select(Article.embedding_model)
         .join(EventMember, EventMember.article_id == Article.id)
         .where(
-            EventMember.event_id == event_id,
+            EventMember.event_id == Event.id,
             EventMember.is_current.is_(True),
             Article.embedding_model.is_not(None),
         )
@@ -280,32 +371,46 @@ async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregat
         .limit(1)
         .scalar_subquery()
     )
-
-    await session.execute(
+    updated_at = ensure_utc(now) if now is not None else datetime.now(UTC)
+    stmt = (
         update(Event)
-        .where(Event.id == event_id)
+        .where(Event.id == aggregate_values.c.event_id)
         .values(
-            article_count=len(members),
-            source_count=verification.source_count,
-            family_count=verification.family_count,
-            independent_origin_count=verification.independent_origin_count,
-            verification_status=verification.status,
-            latest_published_at=latest,
-            last_member_added_at=datetime.now(UTC),
+            article_count=aggregate_values.c.article_count,
+            source_count=aggregate_values.c.source_count,
+            family_count=aggregate_values.c.family_count,
+            independent_origin_count=aggregate_values.c.independent_origin_count,
+            verification_status=aggregate_values.c.verification_status,
+            latest_published_at=aggregate_values.c.latest_published_at,
+            last_member_added_at=updated_at,
             embedding=centroid_sq,
             embedding_model=embedding_model_sq,
         )
         .execution_options(synchronize_session=False)
     )
-    return EventAggregate(
-        article_count=len(members),
-        source_count=verification.source_count,
-        family_count=verification.family_count,
-        independent_origin_count=verification.independent_origin_count,
-        verification_status=verification.status,
-        latest_published_at=latest,
-        first_published_at=earliest,
-    )
+    if finalize:
+        stmt = stmt.values(
+            member_hash=None,
+            status=case(
+                (Event.status == EventStatus.STALE, EventStatus.ACTIVE),
+                else_=Event.status,
+            ),
+            first_reported_at=func.least(
+                Event.first_reported_at,
+                func.coalesce(
+                    aggregate_values.c.first_published_at,
+                    Event.first_reported_at,
+                ),
+            ),
+            last_updated_at=updated_at,
+        )
+    await session.execute(stmt)
+    return aggregates
+
+
+async def recompute(session: AsyncSession, event_id: uuid.UUID) -> EventAggregate:
+    aggregates = await recompute_many(session, [event_id])
+    return aggregates[event_id]
 
 
 async def reactivate(session: AsyncSession, event_id: uuid.UUID) -> bool:

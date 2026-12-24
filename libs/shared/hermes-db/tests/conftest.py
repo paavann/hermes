@@ -1,12 +1,9 @@
-"""Shared pytest fixtures and helpers for hermes_db unit tests.
+"""Shared pytest fixtures and helpers for hermes_db tests.
 
-All tests in this suite are **pure unit tests** — they never touch a real
-database.  Every SQLAlchemy AsyncSession is replaced by a carefully
-constructed MagicMock / AsyncMock so that:
-
-* The test suite can run without any running PostgreSQL instance.
-* Individual service methods can be verified in perfect isolation.
-* Side-effects (session.add, session.commit, …) are recorded and asserted.
+Most tests in this suite are pure unit tests: SQLAlchemy AsyncSession instances
+are replaced by MagicMock / AsyncMock so no database is required. Integration
+tests are marked with ``integration`` and skip unless ``TEST_DATABASE_URL``
+points at a disposable migrated database.
 """
 
 import asyncio

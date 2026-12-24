@@ -10,7 +10,7 @@ from hermes_db.enums import ClusterDecisionKind
 
 
 class ClusterDecision(Base):
-    """Cached LLM adjudication for an article/event pair.
+    """Cached LLM judgment for an article/event pair.
 
     The pair hash is the primary key, so a retry reuses the decision instead
     of paying for the same comparison twice.

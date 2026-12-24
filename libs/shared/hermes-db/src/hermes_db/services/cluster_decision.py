@@ -21,7 +21,7 @@ class ClusterDecisionEntry(TypedDict):
 
 
 class ClusterDecisionService:
-    """Reads and writes cached pairwise adjudications.
+    """Reads and writes cached pairwise judgments.
 
     Decisions are content-addressed by ``pair_hash``; callers include the
     article id, event id, and event member hash so a changed cluster misses.

@@ -559,7 +559,7 @@ The `MaintenanceService` runs during daily maintenance sweeps or health checks t
    - `failed_claims`: Articles marked `FAILED` in the ingest queue.
    - `orphan_labels`: Labels pointing to non-existent articles.
 3. **Data Retention Sweeps** (`apply_retention`):
-   - **Cluster Decisions**: Purges cached pairwise LLM adjudications (`cluster_decisions`) older than 90 days.
+   - **Cluster Decisions**: Purges cached pairwise LLM judgments (`cluster_decisions`) older than 90 days.
    - **Inactive Memberships**: Purges historical `event_members` records where `is_current = False` and `removed_at < NOW() - 180 days`.
    - **Archived Embeddings**: Nulls out dense vectors on `Event.embedding` for events archived for more than 30 days, freeing storage while preserving textual and historical metadata.
 4. **Article Requeueing** (`requeue_articles`):
