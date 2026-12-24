@@ -91,6 +91,14 @@ class Settings(BaseSettings):
     # event description synthesis.
     EVENT_DESCRIBE_BATCH_SIZE: int = Field(default=5, gt=0, le=20)
     EVENT_DESCRIBE_MAX_FAMILIES: int = Field(default=8, gt=0, le=8)
+    EVENT_DESCRIBE_MAX_LOCATIONS: int = Field(default=3, gt=0, le=3)
+    EVENT_DESCRIBE_MAX_ACTORS: int = Field(default=6, gt=0, le=6)
+    EVENT_DESCRIBE_MAX_ACTOR_GEOCODES: int = Field(default=3, ge=0)
+    EVENT_DESCRIBE_MAX_HEADLINE_CHARS: int = Field(default=120, gt=0, le=120)
+    EVENT_DESCRIBE_MAX_SUMMARY_CHARS: int = Field(default=900, gt=0, le=900)
+    EVENT_DESCRIBE_MAX_ROUNDS: int = Field(default=20, gt=0)
+    EVENT_DESCRIBE_CONCURRENCY: int = Field(default=5, gt=0)
+    EVENT_DESCRIBE_WINDOW_MULTIPLIER: int = Field(default=4, gt=0)
 
     # importance scoring.
     EVENT_SCORE_PAGE_SIZE: int = Field(default=500, gt=0)

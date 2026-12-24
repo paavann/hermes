@@ -3,25 +3,26 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from hermes_ai import (
     EventActor,
     EventActorKind,
     EventActorRole,
     EventDescription,
+    EventDescriptionBatchResponse,
     GeocodingResult,
 )
 from hermes_ai.models.describe import DescribeImpact
 from hermes_ai.models.labels import LabelLocation, LabelScope
-from hermes_db.enums import EventScope, ImpactLevel
-from hermes_db.queries.events import MemberRecord
+from hermes_db.enums import EventScope, EventStatus, ImpactLevel
+from hermes_db.queries.events import DescribeEvent, DescribeMember
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.describe import (
-    MAX_HEADLINE_CHARS,
-    MAX_SUMMARY_CHARS,
+    DescribeStage,
     _apply_description,
     _apply_fallback,
+    _describe_input,
     _EventFacts,
     _geocode_actors,
     _geocode_event,
@@ -34,29 +35,30 @@ from hermes_worker.jobs.stages.types import StageStats
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
 
 
+def _settings(**overrides: object) -> Settings:
+    defaults: dict[str, object] = {
+        "DB_PASSWORD": "worker-secret-pass",
+    }
+    defaults.update(overrides)
+    return Settings(_env_file=None, **defaults)
+
+
 def _member(
     *,
+    event_id: uuid.UUID | None = None,
     article_id: uuid.UUID | None = None,
     family_id: uuid.UUID | None = None,
     published_at: datetime | None = NOW,
     fact: str | None = "An explosion struck the market.",
     locations: tuple[dict[str, object], ...] = (),
-) -> MemberRecord:
-    return MemberRecord(
-        event_id=uuid.uuid4(),
+) -> DescribeMember:
+    return DescribeMember(
+        event_id=event_id or uuid.uuid4(),
         article_id=article_id or uuid.uuid4(),
         family_id=family_id,
-        source_id=uuid.uuid4(),
         source_name="Example",
-        source_origin_group="example",
-        source_slug="example",
-        source_credibility=None,
         published_at=published_at,
-        article_type=None,
         fact=fact,
-        certainty=None,
-        consequence=None,
-        specificity=None,
         scale_facts=(),
         entities=(),
         locations=locations,
@@ -103,7 +105,7 @@ class TestApplyDescription:
         event.locations = []
         event.country_code = None
 
-        _apply_description(event, _description(), ())
+        _apply_description(event, _description(), (), _settings())
 
         assert event.ai_headline == "Explosion strikes central Kyiv market"
         assert event.ai_summary.startswith("An explosion struck")
@@ -117,17 +119,21 @@ class TestApplyDescription:
         }
 
     def test_truncates_overlong_text(self) -> None:
+        settings = _settings(
+            EVENT_DESCRIBE_MAX_HEADLINE_CHARS=40,
+            EVENT_DESCRIBE_MAX_SUMMARY_CHARS=60,
+        )
         event = MagicMock()
         event.locations = []
         description = _description(
-            headline="H" * MAX_HEADLINE_CHARS,
-            summary="S" * MAX_SUMMARY_CHARS,
+            headline="H" * 120,
+            summary="S" * 900,
         )
 
-        _apply_description(event, description, ())
+        _apply_description(event, description, (), settings)
 
-        assert len(event.ai_headline) <= MAX_HEADLINE_CHARS
-        assert len(event.ai_summary) <= MAX_SUMMARY_CHARS
+        assert len(event.ai_headline) == 40
+        assert len(event.ai_summary) == 60
 
     def test_keeps_previous_location_when_description_has_none(self) -> None:
         event = MagicMock()
@@ -135,7 +141,7 @@ class TestApplyDescription:
         event.country_code = "UA"
         event.locations = [{"name": "Kyiv", "country_code": "UA"}]
 
-        _apply_description(event, _description(locations=[]), ())
+        _apply_description(event, _description(locations=[]), (), _settings())
 
         assert event.location_name == "Kyiv"
         assert event.locations == []
@@ -158,7 +164,7 @@ class TestApplyFallback:
             hash="hash",
         )
 
-        _apply_fallback(event, item)
+        _apply_fallback(event, item, _settings())
 
         assert event.ai_headline == "An explosion struck the market."
         assert event.ai_summary == "An explosion struck the market."
@@ -171,7 +177,7 @@ class TestApplyFallback:
         event.locations = []
         item = _EventFacts(event=event, members=(), hash="hash")
 
-        _apply_fallback(event, item)
+        _apply_fallback(event, item, _settings())
 
         assert event.ai_headline == "Existing headline"
 
@@ -190,7 +196,7 @@ class TestMemberLocations:
             ),
         )
 
-        locations = _member_locations(members)
+        locations = _member_locations(members, max_locations=3)
 
         assert [location["name"] for location in locations] == [
             "Kyiv",
@@ -201,7 +207,9 @@ class TestMemberLocations:
     def test_skips_blank_names(self) -> None:
         members = (_member(locations=({"name": "  "}, {"name": "Kyiv"})),)
 
-        assert _member_locations(members) == [{"name": "Kyiv", "country_code": None}]
+        assert _member_locations(members, max_locations=3) == [
+            {"name": "Kyiv", "country_code": None}
+        ]
 
 
 def _context(geocoder: object) -> JobContext:
@@ -354,7 +362,7 @@ class TestActorsSeparationAndGeocoding:
                     ),
                 ],
             )
-            _apply_description(event, desc, ())
+            _apply_description(event, desc, (), _settings())
             assert event.location_name == "Gaza Strip"
             assert event.country_code == "PS"
             assert len(event.actors) == 2
@@ -370,3 +378,175 @@ class TestActorsSeparationAndGeocoding:
             assert stats.counters == {"actor_geocoded": 1}
 
         asyncio.run(_test())
+
+
+class TestDescribeStageFlow:
+    def test_idle_run_uses_get_event_ids_without_counting_pending(self) -> None:
+        async def _test() -> None:
+            session = AsyncMock()
+            session_cm = AsyncMock()
+            session_cm.__aenter__ = AsyncMock(return_value=session)
+            session_cm.__aexit__ = AsyncMock(return_value=False)
+            ctx = JobContext(
+                settings=_settings(),
+                engine=MagicMock(),
+                session_factory=MagicMock(return_value=session_cm),
+                identity=WorkerId(hostname="host", pid=1),
+                budget=LlmBudget(max_llm_calls=5),
+            )
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.get_event_ids",
+                    new=AsyncMock(return_value=[]),
+                ) as get_ids,
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.count_events",
+                    new=AsyncMock(),
+                ) as count_events,
+            ):
+                stats = await DescribeStage().run(ctx)
+
+            get_ids.assert_awaited_once_with(
+                session,
+                statuses=(EventStatus.ACTIVE, EventStatus.STALE),
+                unhashed_only=True,
+                exclude=set(),
+                limit=25,
+            )
+            count_events.assert_not_awaited()
+            assert stats.counters == {"candidates": 0, "pending_remaining": 0}
+
+        asyncio.run(_test())
+
+    def test_runs_synthesis_and_saves_updates_after_geocoding(self) -> None:
+        async def _test() -> None:
+            event_id = uuid.uuid4()
+            event = DescribeEvent(
+                id=event_id,
+                category="CONFLICT",
+                ai_headline="Initial",
+                ai_summary=None,
+                impact_level=ImpactLevel.MODERATE,
+                scope=EventScope.COUNTRY,
+                location_name=None,
+                country_code=None,
+                locations=[],
+                actors=[],
+                has_location=False,
+            )
+            members = [
+                _member(
+                    event_id=event_id,
+                    family_id=uuid.uuid4(),
+                    fact=f"Fact {idx}",
+                    published_at=NOW.replace(hour=idx + 1),
+                )
+                for idx in range(3)
+            ]
+
+            describer = MagicMock()
+            describer.describe = AsyncMock(
+                return_value=EventDescriptionBatchResponse(
+                    descriptions=[
+                        _description(
+                            locations=[
+                                LabelLocation(name="Kyiv, Ukraine", country_code="UA")
+                            ]
+                        )
+                    ]
+                )
+            )
+            ai = MagicMock()
+            ai.describer = describer
+            geocoder = MagicMock()
+            geocoder.geocode = AsyncMock(
+                return_value=GeocodingResult(
+                    latitude=50.45,
+                    longitude=30.52,
+                    display_name="Kyiv, Ukraine",
+                )
+            )
+
+            sessions: list[AsyncMock] = []
+
+            def make_session() -> AsyncMock:
+                session = AsyncMock()
+                sessions.append(session)
+                cm = AsyncMock()
+                cm.__aenter__ = AsyncMock(return_value=session)
+                cm.__aexit__ = AsyncMock(return_value=False)
+                return cm
+
+            ctx = JobContext(
+                settings=_settings(EVENT_DESCRIBE_MAX_FAMILIES=2),
+                engine=MagicMock(),
+                session_factory=make_session,  # type: ignore[arg-type]
+                identity=WorkerId(hostname="host", pid=1),
+                budget=LlmBudget(max_llm_calls=5),
+                ai=ai,  # type: ignore[arg-type]
+                geocoder=geocoder,  # type: ignore[arg-type]
+            )
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.get_event_ids",
+                    new=AsyncMock(return_value=[event_id]),
+                ),
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.membership.describe_events",
+                    new=AsyncMock(return_value=[event]),
+                ),
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.membership.member_facts",
+                    new=AsyncMock(return_value=members),
+                ),
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.membership.save_descriptions",
+                    new=AsyncMock(),
+                ) as save_desc,
+            ):
+                stats = await DescribeStage().run(ctx)
+
+            describer.describe.assert_awaited_once()
+            sent_inputs = describer.describe.await_args.args[0]
+            assert len(sent_inputs[0].facts) == 2
+
+            save_desc.assert_awaited_once()
+            updates = save_desc.await_args.args[1]
+            assert len(updates) == 1
+            assert updates[0].event_id == event_id
+            assert updates[0].location == "SRID=4326;POINT(30.52 50.45)"
+            assert updates[0].bump_version is True
+            assert len(sessions) == 3
+            assert sessions[-1].commit.await_count == 1
+            assert stats.counters["described_llm"] == 1
+            assert stats.counters["geocoded"] == 1
+            assert stats.counters["pending_remaining"] == 0
+
+        asyncio.run(_test())
+
+    def test_describe_input_uses_configured_max_families(self) -> None:
+        event = DescribeEvent(
+            id=uuid.uuid4(),
+            category="CONFLICT",
+            ai_headline="Initial",
+            ai_summary=None,
+            impact_level=ImpactLevel.MODERATE,
+            scope=EventScope.COUNTRY,
+            location_name=None,
+            country_code=None,
+            locations=[],
+            actors=[],
+        )
+        item = _EventFacts(
+            event=event,
+            members=tuple(_member(fact=f"Fact {idx}") for idx in range(5)),
+            hash="h",
+        )
+        payload = _describe_input(
+            0,
+            item,
+            _settings(EVENT_DESCRIBE_MAX_FAMILIES=2),
+        )
+        assert len(payload.facts) == 2

@@ -63,6 +63,19 @@ class TestWorkerSettingsDefaults:
         assert s.EVENT_CLUSTER_LLM_PAIRS_PER_RUN == 40
         assert not hasattr(s, "EVENT_CLUSTER_WAVE_SIZE")
 
+    def test_describe_defaults(self):
+        s = _make_settings()
+        assert s.EVENT_DESCRIBE_BATCH_SIZE == 5
+        assert s.EVENT_DESCRIBE_MAX_FAMILIES == 8
+        assert s.EVENT_DESCRIBE_MAX_LOCATIONS == 3
+        assert s.EVENT_DESCRIBE_MAX_ACTORS == 6
+        assert s.EVENT_DESCRIBE_MAX_ACTOR_GEOCODES == 3
+        assert s.EVENT_DESCRIBE_MAX_HEADLINE_CHARS == 120
+        assert s.EVENT_DESCRIBE_MAX_SUMMARY_CHARS == 900
+        assert s.EVENT_DESCRIBE_MAX_ROUNDS == 20
+        assert s.EVENT_DESCRIBE_CONCURRENCY == 5
+        assert s.EVENT_DESCRIBE_WINDOW_MULTIPLIER == 4
+
     def test_claim_queue_defaults(self):
         s = _make_settings()
         assert s.ARTICLE_CLAIM_BATCH_SIZE == 50

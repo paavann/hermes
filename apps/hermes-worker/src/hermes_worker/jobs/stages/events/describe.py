@@ -5,40 +5,53 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Protocol
 from hermes_ai import (
     DescribeEventInput,
     DescribeExtractor,
     DescribeMemberFact,
     EventDescription,
     GeocodingResult,
+    GeocodingService,
 )
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
-from hermes_db.models.events.event import Event
+from hermes_db.queries.events import membership, read
 from hermes_db.queries.events.assignment import member_hash
-from hermes_db.queries.events.membership import MemberRecord, current_members
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from hermes_db.queries.events.membership import (
+    DescribeEvent,
+    DescribeMember,
+    EventDescriptionUpdate,
+)
+from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+
 logger = logging.getLogger(__name__)
 
-MAX_LOCATIONS = 3
-MAX_ACTORS = 6
-MAX_ACTOR_GEOCODES = 3
-MAX_HEADLINE_CHARS = 120
-MAX_SUMMARY_CHARS = 900
-MAX_DESCRIBE_ROUNDS = 20
-DESCRIBE_CONCURRENCY = 5
-DESCRIBE_WINDOW_MULTIPLIER = 4
-_GEOCODE_LOCK = asyncio.Lock()
+
+class _DescribeTarget(Protocol):
+    """Structural contract for mutable event card synthesis and geocoding."""
+
+    ai_headline: str
+    ai_summary: str | None
+    impact_level: ImpactLevel
+    scope: EventScope
+    location_name: str | None
+    country_code: str | None
+    locations: list[dict[str, object]]
+    actors: list[dict[str, object]]
+    location: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class _EventFacts:
-    event: Event
-    members: tuple[MemberRecord, ...]
+    event: DescribeEvent
+    members: tuple[DescribeMember, ...]
     hash: str
 
 
@@ -49,13 +62,20 @@ class DescribeStage:
 
     async def run(self, ctx: JobContext) -> StageStats:
         stats = StageStats()
+        settings = ctx.settings
         processed: set[uuid.UUID] = set()
         rounds = 0
-        batch_size = ctx.settings.EVENT_DESCRIBE_BATCH_SIZE
-        selection_limit = batch_size * DESCRIBE_CONCURRENCY * DESCRIBE_WINDOW_MULTIPLIER
-        semaphore = asyncio.Semaphore(DESCRIBE_CONCURRENCY)
+        batch_size = settings.EVENT_DESCRIBE_BATCH_SIZE
+        selection_limit = (
+            batch_size
+            * settings.EVENT_DESCRIBE_CONCURRENCY
+            * settings.EVENT_DESCRIBE_WINDOW_MULTIPLIER
+        )
+        semaphore = asyncio.Semaphore(settings.EVENT_DESCRIBE_CONCURRENCY)
+        geocode_lock = asyncio.Lock()
+        exhausted_ids = False
 
-        while rounds < MAX_DESCRIBE_ROUNDS:
+        while rounds < settings.EVENT_DESCRIBE_MAX_ROUNDS:
             if ctx.budget.remaining_llm_calls <= 0:
                 stats.add("budget_exhausted")
                 break
@@ -64,13 +84,17 @@ class DescribeStage:
                 selection_limit,
                 ctx.budget.remaining_llm_calls * batch_size,
             )
-            event_ids = await _candidate_ids(
-                ctx,
-                exclude=processed,
-                limit=current_limit,
-            )
+            async with ctx.session_factory() as session:
+                event_ids = await read.get_event_ids(
+                    session,
+                    statuses=(EventStatus.ACTIVE, EventStatus.STALE),
+                    unhashed_only=True,
+                    exclude=processed,
+                    limit=current_limit,
+                )
             stats.add("candidates", len(event_ids))
             if not event_ids:
+                exhausted_ids = True
                 break
 
             processed.update(event_ids)
@@ -81,6 +105,7 @@ class DescribeStage:
             stats.add("loaded", len(facts))
             if not facts:
                 if len(event_ids) < current_limit:
+                    exhausted_ids = True
                     break
                 continue
 
@@ -101,22 +126,36 @@ class DescribeStage:
             await asyncio.gather(
                 *(
                     self._run_limited_batch(
-                        semaphore, ctx, describer, batch, stats
+                        semaphore,
+                        ctx,
+                        describer,
+                        batch,
+                        stats,
+                        geocode_lock=geocode_lock,
                     )
                     for batch in batches
                 )
             )
             if len(event_ids) < current_limit and available == len(batches):
+                exhausted_ids = True
                 break
 
-        if rounds >= MAX_DESCRIBE_ROUNDS:
+        if rounds >= settings.EVENT_DESCRIBE_MAX_ROUNDS:
             stats.add("max_rounds")
-        if stats.counters.get("describe_failed", 0) == 0 and (
-            rounds == 0 or stats.counters.get("budget_exhausted", 0) == 0
-        ) and len(processed) > 0 and stats.counters.get("max_rounds", 0) == 0:
+        if exhausted_ids or (
+            stats.counters.get("describe_failed", 0) == 0
+            and stats.counters.get("budget_exhausted", 0) == 0
+            and stats.counters.get("max_rounds", 0) == 0
+        ):
             stats.add("pending_remaining", 0)
         else:
-            stats.add("pending_remaining", await _pending_count(ctx))
+            async with ctx.session_factory() as session:
+                pending = await read.count_events(
+                    session,
+                    statuses=(EventStatus.ACTIVE, EventStatus.STALE),
+                    unhashed_only=True,
+                )
+            stats.add("pending_remaining", pending)
         return stats
 
     async def _run_limited_batch(
@@ -126,9 +165,17 @@ class DescribeStage:
         describer: DescribeExtractor,
         batch: Sequence[_EventFacts],
         stats: StageStats,
+        *,
+        geocode_lock: asyncio.Lock,
     ) -> None:
         async with semaphore:
-            await self._describe_batch(ctx, describer, batch, stats)
+            await self._describe_batch(
+                ctx,
+                describer,
+                batch,
+                stats,
+                geocode_lock=geocode_lock,
+            )
 
     @staticmethod
     async def _describe_batch(
@@ -136,8 +183,14 @@ class DescribeStage:
         describer: DescribeExtractor,
         facts: Sequence[_EventFacts],
         stats: StageStats,
+        *,
+        geocode_lock: asyncio.Lock | None = None,
     ) -> None:
-        inputs = [_describe_input(index, item) for index, item in enumerate(facts)]
+        settings = ctx.settings
+        inputs = [
+            _describe_input(index, item, settings)
+            for index, item in enumerate(facts)
+        ]
         response = await describer.describe(inputs)
         if response is None:
             stats.add("describe_failed")
@@ -148,114 +201,106 @@ class DescribeStage:
             for description in response.descriptions
         }
         now = datetime.now(UTC)
-        async with ctx.session_factory() as session:
-            batch_ids = [item.event.id for item in facts]
-            events_by_id = {
-                event.id: event
-                for event in (
-                    await session.execute(
-                        select(Event).where(Event.id.in_(batch_ids))
-                    )
+        updates: list[EventDescriptionUpdate] = []
+        for index, item in enumerate(facts):
+            event = item.event
+            before = _material_state(event)
+            previous_location = event.location_name
+            description = by_index.get(index)
+            if description is None:
+                _apply_fallback(event, item, settings)
+                stats.add("described_fallback")
+            else:
+                _apply_description(event, description, item.members, settings)
+                stats.add("described_llm")
+
+            if event.location_name and (
+                description is not None
+                or event.location_name != previous_location
+                or not event.has_location
+            ):
+                geocoded = await _geocode_event(
+                    ctx,
+                    event,
+                    stats,
+                    lock=geocode_lock,
                 )
-                .scalars()
-                .all()
-            }
-            for index, item in enumerate(facts):
-                event = events_by_id.get(item.event.id)
-                if event is None:
-                    continue
-                previous_location = event.location_name
-                description = by_index.get(index)
-                if description is None:
-                    _apply_fallback(event, item)
-                    stats.add("described_fallback")
-                else:
-                    _apply_description(event, description, item.members)
-                    stats.add("described_llm")
-                if event.location_name and (
+                if not geocoded and (
                     description is not None
                     or event.location_name != previous_location
-                    or event.location is None
                 ):
-                    geocoded = await _geocode_event(ctx, event, stats)
-                    if not geocoded and (
-                        description is not None
-                        or event.location_name != previous_location
-                    ):
-                        event.location = None
-                if event.actors and (
-                    description is not None
-                    or any(
-                        actor.get("latitude") is None
-                        for actor in event.actors
-                        if _actor_query_target(actor, event) is not None
-                    )
-                ):
-                    await _geocode_actors(ctx, event, stats)
-                event.member_hash = item.hash
-                event.version += 1
-                event.last_updated_at = now
-            await session.commit()
+                    event.location = None
+                    event.clear_location = True
 
+            if event.actors and (
+                description is not None
+                or any(
+                    actor.get("latitude") is None
+                    for actor in event.actors
+                    if _actor_query_target(actor, event) is not None
+                )
+            ):
+                await _geocode_actors(
+                    ctx,
+                    event,
+                    stats,
+                    lock=geocode_lock,
+                )
 
-async def _candidate_ids(
-    ctx: JobContext,
-    *,
-    exclude: set[uuid.UUID],
-    limit: int,
-) -> list[uuid.UUID]:
-    stmt = (
-        select(Event.id)
-        .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
-        .where(Event.merged_into_id.is_(None))
-        .where(Event.member_hash.is_(None))
-        .order_by(
-            Event.event_time.desc().nulls_last(),
-            Event.latest_published_at.desc().nulls_last(),
-            Event.first_reported_at.desc(),
-        )
-        .limit(limit)
-    )
-    if exclude:
-        stmt = stmt.where(Event.id.notin_(exclude))
-    async with ctx.session_factory() as session:
-        return list((await session.execute(stmt)).scalars().all())
-
-
-async def _pending_count(ctx: JobContext) -> int:
-    async with ctx.session_factory() as session:
-        return int(
-            await session.scalar(
-                select(func.count())
-                .select_from(Event)
-                .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
-                .where(Event.merged_into_id.is_(None))
-                .where(Event.member_hash.is_(None))
+            updates.append(
+                EventDescriptionUpdate(
+                    event_id=event.id,
+                    ai_headline=event.ai_headline,
+                    ai_summary=event.ai_summary,
+                    impact_level=event.impact_level,
+                    scope=event.scope,
+                    locations=event.locations,
+                    location_name=event.location_name,
+                    country_code=event.country_code,
+                    actors=event.actors,
+                    member_hash=item.hash,
+                    location=event.location,
+                    clear_location=event.clear_location,
+                    bump_version=_material_state(event) != before,
+                )
             )
-            or 0
-        )
+
+        if updates:
+            async with ctx.session_factory() as session:
+                await membership.save_descriptions(session, updates, now=now)
+                await session.commit()
+
+
+def _material_state(event: DescribeEvent) -> tuple[object, ...]:
+    return (
+        event.ai_headline,
+        event.ai_summary,
+        event.impact_level,
+        event.scope,
+        event.location_name,
+        event.country_code,
+        [dict(loc) for loc in event.locations],
+        [dict(actor) for actor in event.actors],
+        event.location,
+        event.clear_location,
+    )
 
 
 async def _load_facts(
     session: AsyncSession,
     event_ids: Sequence[uuid.UUID],
 ) -> list[_EventFacts]:
-    members = await current_members(session, event_ids)
-    by_event: dict[uuid.UUID, list[MemberRecord]] = {}
+    events = await membership.describe_events(session, event_ids)
+    if not events:
+        return []
+    members = await membership.member_facts(
+        session,
+        [event.id for event in events],
+    )
+    by_event: dict[uuid.UUID, list[DescribeMember]] = {}
     for member in members:
         by_event.setdefault(member.event_id, []).append(member)
 
-    events = list(
-        (
-            await session.execute(
-                select(Event)
-                .where(Event.id.in_(event_ids))
-                .order_by(Event.importance_score.desc())
-            )
-        )
-        .scalars()
-        .all()
-    )
     facts: list[_EventFacts] = []
     for event in events:
         event_members = [
@@ -275,10 +320,10 @@ async def _load_facts(
     return facts
 
 
-def _one_per_family(members: Sequence[MemberRecord]) -> list[MemberRecord]:
+def _one_per_family(members: Sequence[DescribeMember]) -> list[DescribeMember]:
     """Keep the earliest member of each syndication family."""
     seen: set[uuid.UUID] = set()
-    selected: list[MemberRecord] = []
+    selected: list[DescribeMember] = []
     ordered = sorted(
         members,
         key=lambda member: (
@@ -296,7 +341,11 @@ def _one_per_family(members: Sequence[MemberRecord]) -> list[MemberRecord]:
     return selected
 
 
-def _describe_input(index: int, item: _EventFacts) -> DescribeEventInput:
+def _describe_input(
+    index: int,
+    item: _EventFacts,
+    settings: Settings,
+) -> DescribeEventInput:
     return DescribeEventInput(
         index=index,
         category=item.event.category,
@@ -318,25 +367,26 @@ def _describe_input(index: int, item: _EventFacts) -> DescribeEventInput:
                     name.strip()
                     for location in member.locations
                     if isinstance((name := location.get("name")), str) and name.strip()
-                ][:3],
+                ][: settings.EVENT_DESCRIBE_MAX_LOCATIONS],
                 scale_facts={
                     key: value
                     for key, value in member.scale_facts
                     if isinstance(value, (str, int, float, bool))
                 },
             )
-            for member in item.members[:8]
+            for member in item.members[: settings.EVENT_DESCRIBE_MAX_FAMILIES]
         ],
     )
 
 
 def _apply_description(
-    event: Event,
+    event: _DescribeTarget,
     description: EventDescription,
-    members: Sequence[MemberRecord],
+    members: Sequence[DescribeMember],
+    settings: Settings,
 ) -> None:
-    event.ai_headline = description.headline[:MAX_HEADLINE_CHARS]
-    event.ai_summary = description.summary[:MAX_SUMMARY_CHARS]
+    event.ai_headline = description.headline[: settings.EVENT_DESCRIBE_MAX_HEADLINE_CHARS]
+    event.ai_summary = description.summary[: settings.EVENT_DESCRIBE_MAX_SUMMARY_CHARS]
     event.impact_level = ImpactLevel(description.impact_level.value)
     event.scope = EventScope(description.scope.value)
     locations = [
@@ -348,11 +398,14 @@ def _apply_description(
                 else None
             ),
         }
-        for location in description.locations[:MAX_LOCATIONS]
+        for location in description.locations[: settings.EVENT_DESCRIBE_MAX_LOCATIONS]
         if location.name.strip()
     ]
     if not locations:
-        locations = _member_locations(members)
+        locations = _member_locations(
+            members,
+            max_locations=settings.EVENT_DESCRIBE_MAX_LOCATIONS,
+        )
     event.locations = locations
     if locations:
         name = locations[0]["name"]
@@ -364,7 +417,7 @@ def _apply_description(
 
     actors: list[dict[str, object]] = []
     seen_actors: set[tuple[str, str]] = set()
-    for actor in description.actors[:MAX_ACTORS]:
+    for actor in description.actors[: settings.EVENT_DESCRIBE_MAX_ACTORS]:
         actor_name = " ".join(actor.name.split())[:120]
         if not actor_name:
             continue
@@ -377,8 +430,12 @@ def _apply_description(
                 "name": actor_name,
                 "kind": actor.kind.value,
                 "role": actor.role.value,
-                "location_name": actor.location_name[:160] if actor.location_name else None,
-                "country_code": actor.country_code.upper() if actor.country_code else None,
+                "location_name": (
+                    actor.location_name[:160] if actor.location_name else None
+                ),
+                "country_code": (
+                    actor.country_code.upper() if actor.country_code else None
+                ),
                 "latitude": None,
                 "longitude": None,
             }
@@ -386,15 +443,23 @@ def _apply_description(
     event.actors = actors
 
 
-def _apply_fallback(event: Event, item: _EventFacts) -> None:
+def _apply_fallback(
+    event: _DescribeTarget,
+    item: _EventFacts,
+    settings: Settings,
+) -> None:
     facts = [member.fact for member in item.members if member.fact]
+    headline_limit = settings.EVENT_DESCRIBE_MAX_HEADLINE_CHARS
     headline = " ".join((facts[0] if facts else event.ai_headline).split())
-    if len(headline) > MAX_HEADLINE_CHARS:
-        headline = headline[: MAX_HEADLINE_CHARS - 3].rstrip() + "..."
+    if len(headline) > headline_limit:
+        headline = headline[: headline_limit - 3].rstrip() + "..."
     event.ai_headline = headline
     if facts:
-        event.ai_summary = " ".join(facts[:2])[:MAX_SUMMARY_CHARS]
-    locations = _member_locations(item.members)
+        event.ai_summary = " ".join(facts[:2])[: settings.EVENT_DESCRIBE_MAX_SUMMARY_CHARS]
+    locations = _member_locations(
+        item.members,
+        max_locations=settings.EVENT_DESCRIBE_MAX_LOCATIONS,
+    )
     if locations:
         event.locations = locations
         name = locations[0]["name"]
@@ -404,12 +469,15 @@ def _apply_fallback(event: Event, item: _EventFacts) -> None:
         if isinstance(code, str) and len(code) == 2:
             event.country_code = code
     if not getattr(event, "actors", None):
-        event.actors = _member_actors(item.members)
+        event.actors = _member_actors(
+            item.members,
+            max_actors=settings.EVENT_DESCRIBE_MAX_ACTORS,
+        )
 
 
 def _actor_query_target(
     actor: dict[str, object],
-    event: Event,
+    event: _DescribeTarget,
 ) -> tuple[str, str | None] | None:
     """Return a clean geocoding query for cross-border actor origins."""
     raw_loc = actor.get("location_name")
@@ -441,15 +509,32 @@ def _actor_query_target(
     return loc_name[:160], actor_cc
 
 
+async def _geocode_locked(
+    geocoder: GeocodingService,
+    name: str,
+    *,
+    country_code: str | None,
+    lock: asyncio.Lock | None,
+) -> GeocodingResult | None:
+    if lock is None:
+        return await geocoder.geocode(name, country_code=country_code)
+    # GeocodingService shares one cache session across batches, so serialize access.
+    async with lock:
+        return await geocoder.geocode(name, country_code=country_code)
+
+
 async def _geocode_actors(
     ctx: JobContext,
-    event: Event,
+    event: _DescribeTarget,
     stats: StageStats,
+    *,
+    lock: asyncio.Lock | None = None,
 ) -> None:
     """Populate external actor coordinates exclusively from GeocodingService."""
     if not event.actors:
         return
     geocoder = ctx.require_geocoder()
+    max_lookups = ctx.settings.EVENT_DESCRIBE_MAX_ACTOR_GEOCODES
     local_cache: dict[tuple[str, str | None], GeocodingResult | None] = {}
     lookups = 0
     updated: list[dict[str, object]] = []
@@ -463,14 +548,18 @@ async def _geocode_actors(
             updated.append(entry)
             continue
         if target not in local_cache:
-            if lookups >= MAX_ACTOR_GEOCODES:
+            if lookups >= max_lookups:
                 entry["latitude"] = None
                 entry["longitude"] = None
                 updated.append(entry)
                 continue
             lookups += 1
-            async with _GEOCODE_LOCK:
-                geocoded = await geocoder.geocode(target[0], country_code=target[1])
+            geocoded = await _geocode_locked(
+                geocoder,
+                target[0],
+                country_code=target[1],
+                lock=lock,
+            )
             local_cache[target] = geocoded
             stats.add("actor_geocoded" if geocoded is not None else "actor_geocode_miss")
         result = local_cache[target]
@@ -487,7 +576,11 @@ async def _geocode_actors(
     event.actors = updated
 
 
-def _member_actors(members: Sequence[MemberRecord]) -> list[dict[str, object]]:
+def _member_actors(
+    members: Sequence[DescribeMember],
+    *,
+    max_actors: int,
+) -> list[dict[str, object]]:
     actors: list[dict[str, object]] = []
     seen: set[str] = set()
     for member in members:
@@ -514,15 +607,17 @@ def _member_actors(members: Sequence[MemberRecord]) -> list[dict[str, object]]:
                     "longitude": None,
                 }
             )
-            if len(actors) >= MAX_ACTORS:
+            if len(actors) >= max_actors:
                 return actors
     return actors
 
 
 async def _geocode_event(
     ctx: JobContext,
-    event: Event,
+    event: _DescribeTarget,
     stats: StageStats,
+    *,
+    lock: asyncio.Lock | None = None,
 ) -> bool:
     """Resolve the first locatable candidate through the shared geocoder."""
     candidates: list[tuple[str, str | None]] = []
@@ -548,11 +643,14 @@ async def _geocode_event(
             candidates.insert(0, (event.location_name.strip(), event.country_code))
 
     geocoder = ctx.require_geocoder()
-    for name, code in candidates[:MAX_LOCATIONS]:
+    for name, code in candidates[: ctx.settings.EVENT_DESCRIBE_MAX_LOCATIONS]:
         effective = code or event.country_code
-        # The geocoder shares one cache session, so serialize cache access.
-        async with _GEOCODE_LOCK:
-            geocoded = await geocoder.geocode(name, country_code=effective)
+        geocoded = await _geocode_locked(
+            geocoder,
+            name,
+            country_code=effective,
+            lock=lock,
+        )
         if geocoded is None:
             stats.add("geocode_miss")
             continue
@@ -566,7 +664,9 @@ async def _geocode_event(
 
 
 def _member_locations(
-    members: Sequence[MemberRecord],
+    members: Sequence[DescribeMember],
+    *,
+    max_locations: int,
 ) -> list[dict[str, object]]:
     merged: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -590,6 +690,6 @@ def _member_locations(
                     ),
                 }
             )
-            if len(merged) == MAX_LOCATIONS:
+            if len(merged) == max_locations:
                 return merged
     return merged
