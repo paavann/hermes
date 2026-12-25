@@ -58,6 +58,8 @@ def _member(
     published_at: datetime | None = NOW,
     fact: str | None = "An explosion struck the market.",
     locations: tuple[dict[str, object], ...] = (),
+    entities: tuple[dict[str, object], ...] = (),
+    scale_facts: tuple[tuple[str, object], ...] = (),
 ) -> LabeledMember:
     return LabeledMember(
         event_id=event_id or uuid.uuid4(),
@@ -66,8 +68,8 @@ def _member(
         source_name="Example",
         published_at=published_at,
         fact=fact,
-        scale_facts=(),
-        entities=(),
+        scale_facts=scale_facts,
+        entities=entities,
         locations=locations,
     )
 
@@ -104,6 +106,32 @@ class TestOnePerFamily:
         second = _member(article_id=uuid.UUID(int=2))
 
         assert _one_per_family([first, second]) == [first, second]
+
+    def test_prefers_richer_member_within_family_and_keeps_chronological_order(
+        self,
+    ) -> None:
+        family_a = uuid.uuid4()
+        family_b = uuid.uuid4()
+        early_stub = _member(
+            family_id=family_a,
+            published_at=NOW.replace(hour=8),
+            fact="Explosion reported.",
+        )
+        middle_other = _member(
+            family_id=family_b,
+            published_at=NOW.replace(hour=9),
+            fact="Witnesses heard blasts.",
+        )
+        later_rich = _member(
+            family_id=family_a,
+            published_at=NOW.replace(hour=10),
+            fact="Explosion struck central market, killing three.",
+            locations=({"name": "Kyiv", "country_code": "UA"},),
+        )
+
+        selected = _one_per_family([early_stub, middle_other, later_rich])
+
+        assert selected == [middle_other, later_rich]
 
 
 class TestApplyDescription:
@@ -596,3 +624,132 @@ class TestDescribeStageFlow:
             _settings(EVENT_DESCRIBE_MAX_FAMILIES=2),
         )
         assert len(payload.facts) == 2
+
+    def test_build_facts_skips_blank_facts_before_family_dedup(self) -> None:
+        event_id = uuid.uuid4()
+        family = uuid.uuid4()
+        early_blank = _member(
+            event_id=event_id,
+            family_id=family,
+            published_at=NOW.replace(hour=8),
+            fact="   ",
+        )
+        later_valid = _member(
+            event_id=event_id,
+            family_id=family,
+            published_at=NOW.replace(hour=10),
+            fact="Explosion struck the port.",
+        )
+        item = EventWithMembers(
+            event=EventSnapshot(
+                id=event_id,
+                category="CONFLICT",
+                ai_headline="Initial",
+                ai_summary=None,
+                impact_level=ImpactLevel.MODERATE,
+                scope=EventScope.COUNTRY,
+                importance_score=50.0,
+                has_location=False,
+                location_name=None,
+                country_code=None,
+            ),
+            members=(early_blank, later_valid),
+        )
+
+        facts = _build_facts([item])
+
+        assert len(facts) == 1
+        assert facts[0].members == (later_valid,)
+
+    def test_build_facts_ranks_unscored_events_by_impact_and_family_count(self) -> None:
+        low_scored_id = uuid.uuid4()
+        new_critical_id = uuid.uuid4()
+        new_minor_id = uuid.uuid4()
+
+        def _snapshot(
+            event_id: uuid.UUID,
+            *,
+            score: float,
+            impact: ImpactLevel,
+        ) -> EventSnapshot:
+            return EventSnapshot(
+                id=event_id,
+                category="CONFLICT",
+                ai_headline="Headline",
+                ai_summary=None,
+                impact_level=impact,
+                scope=EventScope.COUNTRY,
+                importance_score=score,
+                has_location=False,
+                location_name=None,
+                country_code=None,
+            )
+
+        items = [
+            EventWithMembers(
+                event=_snapshot(new_minor_id, score=0.0, impact=ImpactLevel.MINOR),
+                members=(_member(event_id=new_minor_id, fact="Minor"),),
+            ),
+            EventWithMembers(
+                event=_snapshot(low_scored_id, score=10.0, impact=ImpactLevel.MINOR),
+                members=(_member(event_id=low_scored_id, fact="Scored minor"),),
+            ),
+            EventWithMembers(
+                event=_snapshot(
+                    new_critical_id,
+                    score=0.0,
+                    impact=ImpactLevel.CRITICAL,
+                ),
+                members=(
+                    _member(event_id=new_critical_id, fact="Critical 1"),
+                    _member(event_id=new_critical_id, fact="Critical 2"),
+                ),
+            ),
+        ]
+
+        facts = _build_facts(items)
+
+        assert [item.event.id for item in facts] == [
+            new_critical_id,
+            new_minor_id,
+            low_scored_id,
+        ]
+
+    def test_describe_input_keeps_earliest_and_most_recent_families(self) -> None:
+        event = _EventDraft.from_snapshot(
+            EventSnapshot(
+                id=uuid.uuid4(),
+                category="CONFLICT",
+                ai_headline="Initial",
+                ai_summary=None,
+                impact_level=ImpactLevel.MODERATE,
+                scope=EventScope.COUNTRY,
+                importance_score=50.0,
+                has_location=False,
+                location_name=None,
+                country_code=None,
+            )
+        )
+        item = _EventFacts(
+            event=event,
+            members=tuple(
+                _member(
+                    fact=f"Fact {idx}",
+                    published_at=NOW.replace(hour=idx + 1),
+                )
+                for idx in range(5)
+            ),
+            hash="h",
+        )
+
+        payload = _describe_input(
+            0,
+            item,
+            _settings(EVENT_DESCRIBE_MAX_FAMILIES=3),
+        )
+
+        assert [entry.fact for entry in payload.facts] == [
+            "Fact 0",
+            "Fact 3",
+            "Fact 4",
+        ]

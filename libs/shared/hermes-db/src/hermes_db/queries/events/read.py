@@ -52,8 +52,6 @@ class EventSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class EventWithMembers:
-    """Event snapshot paired with its current labeled members."""
-
     event: EventSnapshot
     members: tuple[LabeledMember, ...]
 

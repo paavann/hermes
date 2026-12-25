@@ -73,8 +73,6 @@ class VerificationMember(BaseModel):
 
 
 class LabeledMember(BaseModel):
-    """Current event member joined with source attribution and latest article label."""
-
     model_config = ConfigDict(from_attributes=True, frozen=True)
 
     event_id: uuid.UUID

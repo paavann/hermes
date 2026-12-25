@@ -101,9 +101,9 @@ class DescribeStage:
         )
         semaphore = asyncio.Semaphore(settings.EVENT_DESCRIBE_CONCURRENCY)
         geocode_lock = asyncio.Lock()
-        exhausted_ids = False
 
         rounds = 0
+        exhausted_ids = False
         while rounds < settings.EVENT_DESCRIBE_MAX_ROUNDS:
             if ctx.budget.remaining_llm_calls <= 0:
                 stats.add("budget_exhausted")
@@ -133,9 +133,6 @@ class DescribeStage:
             facts = _build_facts(batch_items)
             stats.add("loaded", len(facts))
             if not facts:
-                if len(batch_items) < current_limit:
-                    exhausted_ids = True
-                    break
                 continue
 
             batches = [
@@ -322,14 +319,23 @@ def _material_state(event: _EventDraft) -> tuple[object, ...]:
     )
 
 
+_UNSCORED_PRIORITY: dict[ImpactLevel, float] = {
+    ImpactLevel.CRITICAL: 70.0,
+    ImpactLevel.MAJOR: 55.0,
+    ImpactLevel.MODERATE: 40.0,
+    ImpactLevel.MINOR: 25.0,
+}
+
+
 def _build_facts(items: Sequence[EventWithMembers]) -> list[_EventFacts]:
     facts: list[_EventFacts] = []
     for item in items:
-        event_members = [
-            member for member in _one_per_family(item.members) if member.fact
+        fact_members = [
+            member for member in item.members if member.fact and member.fact.strip()
         ]
-        if not event_members:
+        if not fact_members:
             continue
+        event_members = _one_per_family(fact_members)
         facts.append(
             _EventFacts(
                 event=_EventDraft.from_snapshot(item.event),
@@ -337,29 +343,52 @@ def _build_facts(items: Sequence[EventWithMembers]) -> list[_EventFacts]:
                 hash=member_hash([member.article_id for member in event_members]),
             )
         )
-    facts.sort(key=lambda item: (-item.event.importance_score, item.event.id))
+
+    def _priority_key(fact: _EventFacts) -> tuple[float, int, float, uuid.UUID]:
+        score = fact.event.importance_score
+        if score <= 0:
+            score = _UNSCORED_PRIORITY.get(fact.event.impact_level, 25.0) + (
+                min(len(fact.members), 5) * 3.0
+            )
+        latest = max(
+            (m.published_at for m in fact.members if m.published_at is not None),
+            default=None,
+        )
+        return (
+            -score,
+            -len(fact.members),
+            -(latest.timestamp() if latest is not None else 0.0),
+            fact.event.id,
+        )
+
+    facts.sort(key=_priority_key)
     return facts
 
 
 def _one_per_family(members: Sequence[LabeledMember]) -> list[LabeledMember]:
-    """Keep the earliest member of each syndication family."""
-    seen: set[uuid.UUID] = set()
-    selected: list[LabeledMember] = []
+    best_by_family: dict[uuid.UUID, LabeledMember] = {}
     ordered = sorted(
         members,
-        key=lambda member: (
-            member.published_at is None,
-            member.published_at or datetime.min.replace(tzinfo=UTC),
-            member.article_id,
+        key=lambda m: (
+            not (m.fact and m.fact.strip()),
+            -(bool(m.locations) + bool(m.entities) + bool(m.scale_facts)),
+            -len((m.fact or "").strip()),
+            m.published_at is None,
+            m.published_at or datetime.min.replace(tzinfo=UTC),
+            m.article_id,
         ),
     )
     for member in ordered:
-        key = member.family_id or member.article_id
-        if key in seen:
-            continue
-        seen.add(key)
-        selected.append(member)
-    return selected
+        best_by_family.setdefault(member.family_id or member.article_id, member)
+
+    return sorted(
+        best_by_family.values(),
+        key=lambda m: (
+            m.published_at is None,
+            m.published_at or datetime.min.replace(tzinfo=UTC),
+            m.article_id,
+        ),
+    )
 
 
 def _describe_input(
@@ -367,6 +396,14 @@ def _describe_input(
     item: _EventFacts,
     settings: Settings,
 ) -> DescribeEventInput:
+    max_families = settings.EVENT_DESCRIBE_MAX_FAMILIES
+    members = item.members
+    if len(members) > max_families:
+        if max_families == 1:
+            members = members[-1:]
+        else:
+            # Keep the initial report plus the newest updates across the timeline.
+            members = (members[0], *members[-(max_families - 1) :])
     return DescribeEventInput(
         index=index,
         category=item.event.category,
@@ -395,7 +432,7 @@ def _describe_input(
                     if isinstance(value, (str, int, float, bool))
                 },
             )
-            for member in item.members[: settings.EVENT_DESCRIBE_MAX_FAMILIES]
+            for member in members
         ],
     )
 
