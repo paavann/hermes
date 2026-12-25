@@ -5,14 +5,12 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
 from hermes_ai import (
     DescribeEventInput,
-    DescribeExtractor,
     DescribeMemberFact,
     EventDescription,
+    EventDescriptionBatchResponse,
     GeocodingResult,
-    GeocodingService,
 )
 from hermes_db.enums import EventScope, EventStatus, ImpactLevel
 from hermes_db.queries.events import read, write
@@ -30,18 +28,6 @@ from hermes_worker.jobs.stages.types import StageName, StageStats
 
 
 logger = logging.getLogger(__name__)
-
-
-class _DescribeTarget(Protocol):
-    ai_headline: str
-    ai_summary: str | None
-    impact_level: ImpactLevel
-    scope: EventScope
-    location_name: str | None
-    country_code: str | None
-    locations: list[dict[str, object]]
-    actors: list[dict[str, object]]
-    location: str | None
 
 
 @dataclass(slots=True)
@@ -100,7 +86,7 @@ class DescribeStage:
             * settings.EVENT_DESCRIBE_WINDOW_MULTIPLIER
         )
         semaphore = asyncio.Semaphore(settings.EVENT_DESCRIBE_CONCURRENCY)
-        geocode_lock = asyncio.Lock()
+        geocode_cache: dict[tuple[str, str | None], GeocodingResult | None] = {}
 
         rounds = 0
         exhausted_ids = False
@@ -133,6 +119,9 @@ class DescribeStage:
             facts = _build_facts(batch_items)
             stats.add("loaded", len(facts))
             if not facts:
+                if len(batch_items) < current_limit:
+                    exhausted_ids = True
+                    break
                 continue
 
             batches = [
@@ -148,30 +137,52 @@ class DescribeStage:
 
             ctx.budget.reserve_llm_calls(len(batches))
             stats.add("describe_calls", len(batches))
-            describer = ctx.require_ai().describer
-            await asyncio.gather(
-                *(
-                    self._run_limited_batch(
-                        semaphore,
+            ctx.require_ai()
+
+            async def _describe_one(
+                batch: Sequence[_EventFacts],
+            ) -> tuple[Sequence[_EventFacts], EventDescriptionBatchResponse | None]:
+                inputs = [
+                    _describe_input(index, item, settings)
+                    for index, item in enumerate(batch)
+                ]
+                async with semaphore:
+                    return batch, await ctx.require_ai().describer.describe(inputs)
+
+            tasks = [asyncio.create_task(_describe_one(batch)) for batch in batches]
+            try:
+                for done in asyncio.as_completed(tasks):
+                    batch, response = await done
+                    await self._process_batch(
                         ctx,
-                        describer,
                         batch,
+                        response,
                         stats,
-                        geocode_lock=geocode_lock,
+                        geocode_cache=geocode_cache,
                     )
-                    for batch in batches
-                )
-            )
+            finally:
+                pending_tasks = [task for task in tasks if not task.done()]
+                for task in pending_tasks:
+                    task.cancel()
+                if pending_tasks:
+                    await asyncio.gather(*pending_tasks, return_exceptions=True)
+
             if len(batch_items) < current_limit and available == len(batches):
                 exhausted_ids = True
                 break
 
         if rounds >= settings.EVENT_DESCRIBE_MAX_ROUNDS:
             stats.add("max_rounds")
-        if exhausted_ids or (
-            stats.counters.get("describe_failed", 0) == 0
-            and stats.counters.get("budget_exhausted", 0) == 0
-            and stats.counters.get("max_rounds", 0) == 0
+        has_unhashed = (
+            stats.counters.get("describe_failed", 0) > 0
+            or stats.counters.get("described_fallback", 0) > 0
+        )
+        if not has_unhashed and (
+            exhausted_ids
+            or (
+                stats.counters.get("budget_exhausted", 0) == 0
+                and stats.counters.get("max_rounds", 0) == 0
+            )
         ):
             stats.add("pending_remaining", 0)
         else:
@@ -184,47 +195,23 @@ class DescribeStage:
             stats.add("pending_remaining", pending)
         return stats
 
-    async def _run_limited_batch(
-        self,
-        semaphore: asyncio.Semaphore,
-        ctx: JobContext,
-        describer: DescribeExtractor,
-        batch: Sequence[_EventFacts],
-        stats: StageStats,
-        *,
-        geocode_lock: asyncio.Lock,
-    ) -> None:
-        async with semaphore:
-            await self._describe_batch(
-                ctx,
-                describer,
-                batch,
-                stats,
-                geocode_lock=geocode_lock,
-            )
-
     @staticmethod
-    async def _describe_batch(
+    async def _process_batch(
         ctx: JobContext,
-        describer: DescribeExtractor,
         facts: Sequence[_EventFacts],
+        response: EventDescriptionBatchResponse | None,
         stats: StageStats,
         *,
-        geocode_lock: asyncio.Lock | None = None,
+        geocode_cache: dict[tuple[str, str | None], GeocodingResult | None]
+        | None = None,
     ) -> None:
-        settings = ctx.settings
-        inputs = [
-            _describe_input(index, item, settings)
-            for index, item in enumerate(facts)
-        ]
-        response = await describer.describe(inputs)
         if response is None:
             stats.add("describe_failed")
             return
 
+        settings = ctx.settings
         by_index = {
-            description.index: description
-            for description in response.descriptions
+            description.index: description for description in response.descriptions
         }
         now = datetime.now(UTC)
         updates: list[EventUpdate] = []
@@ -249,7 +236,7 @@ class DescribeStage:
                     ctx,
                     event,
                     stats,
-                    lock=geocode_lock,
+                    cache=geocode_cache,
                 )
                 if not geocoded and (
                     description is not None
@@ -270,7 +257,7 @@ class DescribeStage:
                     ctx,
                     event,
                     stats,
-                    lock=geocode_lock,
+                    cache=geocode_cache,
                 )
 
             values: EventValues = {
@@ -282,9 +269,10 @@ class DescribeStage:
                 "location_name": event.location_name,
                 "country_code": event.country_code,
                 "actors": event.actors,
-                "member_hash": item.hash,
                 "last_updated_at": now,
             }
+            if description is not None:
+                values["member_hash"] = item.hash
             if event.location is not None:
                 values["location"] = event.location
             elif event.clear_location:
@@ -312,11 +300,32 @@ def _material_state(event: _EventDraft) -> tuple[object, ...]:
         event.scope,
         event.location_name,
         event.country_code,
-        [dict(loc) for loc in event.locations],
-        [dict(actor) for actor in event.actors],
+        tuple(event.locations),
+        tuple(event.actors),
         event.location,
         event.clear_location,
     )
+
+
+def _country_code(value: object) -> str | None:
+    if isinstance(value, str) and len(value) == 2:
+        return value.upper()
+    return None
+
+
+def _set_primary_location(
+    event: _EventDraft,
+    locations: list[dict[str, object]],
+) -> None:
+    event.locations = locations
+    if not locations:
+        return
+    name = locations[0]["name"]
+    if isinstance(name, str):
+        event.location_name = name
+    code = _country_code(locations[0]["country_code"])
+    if code is not None:
+        event.country_code = code
 
 
 _UNSCORED_PRIORITY: dict[ImpactLevel, float] = {
@@ -402,7 +411,6 @@ def _describe_input(
         if max_families == 1:
             members = members[-1:]
         else:
-            # Keep the initial report plus the newest updates across the timeline.
             members = (members[0], *members[-(max_families - 1) :])
     return DescribeEventInput(
         index=index,
@@ -438,7 +446,7 @@ def _describe_input(
 
 
 def _apply_description(
-    event: _DescribeTarget,
+    event: _EventDraft,
     description: EventDescription,
     members: Sequence[LabeledMember],
     settings: Settings,
@@ -450,11 +458,7 @@ def _apply_description(
     locations = [
         {
             "name": location.name[:255],
-            "country_code": (
-                location.country_code.upper()
-                if location.country_code is not None
-                else None
-            ),
+            "country_code": _country_code(location.country_code),
         }
         for location in description.locations[: settings.EVENT_DESCRIBE_MAX_LOCATIONS]
         if location.name.strip()
@@ -464,14 +468,7 @@ def _apply_description(
             members,
             max_locations=settings.EVENT_DESCRIBE_MAX_LOCATIONS,
         )
-    event.locations = locations
-    if locations:
-        name = locations[0]["name"]
-        if isinstance(name, str):
-            event.location_name = name
-        code = locations[0]["country_code"]
-        if isinstance(code, str) and len(code) == 2:
-            event.country_code = code
+    _set_primary_location(event, locations)
 
     actors: list[dict[str, object]] = []
     seen_actors: set[tuple[str, str]] = set()
@@ -491,9 +488,7 @@ def _apply_description(
                 "location_name": (
                     actor.location_name[:160] if actor.location_name else None
                 ),
-                "country_code": (
-                    actor.country_code.upper() if actor.country_code else None
-                ),
+                "country_code": _country_code(actor.country_code),
                 "latitude": None,
                 "longitude": None,
             }
@@ -502,7 +497,7 @@ def _apply_description(
 
 
 def _apply_fallback(
-    event: _DescribeTarget,
+    event: _EventDraft,
     item: _EventFacts,
     settings: Settings,
 ) -> None:
@@ -519,14 +514,8 @@ def _apply_fallback(
         max_locations=settings.EVENT_DESCRIBE_MAX_LOCATIONS,
     )
     if locations:
-        event.locations = locations
-        name = locations[0]["name"]
-        if isinstance(name, str):
-            event.location_name = name
-        code = locations[0]["country_code"]
-        if isinstance(code, str) and len(code) == 2:
-            event.country_code = code
-    if not getattr(event, "actors", None):
+        _set_primary_location(event, locations)
+    if not event.actors:
         event.actors = _member_actors(
             item.members,
             max_actors=settings.EVENT_DESCRIBE_MAX_ACTORS,
@@ -535,7 +524,7 @@ def _apply_fallback(
 
 def _actor_query_target(
     actor: dict[str, object],
-    event: _DescribeTarget,
+    event: _EventDraft,
 ) -> tuple[str, str | None] | None:
     """Return a clean geocoding query for cross-border actor origins."""
     raw_loc = actor.get("location_name")
@@ -552,13 +541,8 @@ def _actor_query_target(
     )
     if loc_name is None:
         return None
-    raw_cc = actor.get("country_code")
-    actor_cc = raw_cc.upper() if isinstance(raw_cc, str) and len(raw_cc) == 2 else None
-    event_cc = (
-        event.country_code.upper()
-        if isinstance(event.country_code, str) and len(event.country_code) == 2
-        else None
-    )
+    actor_cc = _country_code(actor.get("country_code"))
+    event_cc = _country_code(event.country_code)
     event_loc = (event.location_name or "").strip().casefold()
     same_country = actor_cc is not None and event_cc is not None and actor_cc == event_cc
     same_place = bool(event_loc) and loc_name.casefold() == event_loc
@@ -567,68 +551,49 @@ def _actor_query_target(
     return loc_name[:160], actor_cc
 
 
-async def _geocode_locked(
-    geocoder: GeocodingService,
-    name: str,
-    *,
-    country_code: str | None,
-    lock: asyncio.Lock | None,
-) -> GeocodingResult | None:
-    if lock is None:
-        return await geocoder.geocode(name, country_code=country_code)
-    # GeocodingService shares one cache session across batches, so serialize access.
-    async with lock:
-        return await geocoder.geocode(name, country_code=country_code)
-
-
 async def _geocode_actors(
     ctx: JobContext,
-    event: _DescribeTarget,
+    event: _EventDraft,
     stats: StageStats,
     *,
-    lock: asyncio.Lock | None = None,
+    cache: dict[tuple[str, str | None], GeocodingResult | None] | None = None,
 ) -> None:
-    """Populate external actor coordinates exclusively from GeocodingService."""
     if not event.actors:
         return
     geocoder = ctx.require_geocoder()
     max_lookups = ctx.settings.EVENT_DESCRIBE_MAX_ACTOR_GEOCODES
-    local_cache: dict[tuple[str, str | None], GeocodingResult | None] = {}
+    resolved = cache if cache is not None else {}
+    counted: set[tuple[str, str | None]] = set()
     lookups = 0
     updated: list[dict[str, object]] = []
 
     for actor in event.actors:
         entry = dict(actor)
+        entry["latitude"] = None
+        entry["longitude"] = None
         target = _actor_query_target(entry, event)
-        if target is None:
-            entry["latitude"] = None
-            entry["longitude"] = None
-            updated.append(entry)
-            continue
-        if target not in local_cache:
-            if lookups >= max_lookups:
-                entry["latitude"] = None
-                entry["longitude"] = None
-                updated.append(entry)
-                continue
-            lookups += 1
-            geocoded = await _geocode_locked(
-                geocoder,
-                target[0],
-                country_code=target[1],
-                lock=lock,
-            )
-            local_cache[target] = geocoded
-            stats.add("actor_geocoded" if geocoded is not None else "actor_geocode_miss")
-        result = local_cache[target]
-        if result is not None:
-            entry["latitude"] = result.latitude
-            entry["longitude"] = result.longitude
-            if not entry.get("location_name"):
-                entry["location_name"] = target[0]
-        else:
-            entry["latitude"] = None
-            entry["longitude"] = None
+        if target is not None:
+            cache_key = (target[0].casefold(), target[1])
+            if cache_key not in resolved:
+                if lookups >= max_lookups:
+                    updated.append(entry)
+                    continue
+                lookups += 1
+                resolved[cache_key] = await geocoder.geocode(
+                    target[0],
+                    country_code=target[1],
+                )
+            result = resolved[cache_key]
+            if cache_key not in counted:
+                counted.add(cache_key)
+                stats.add(
+                    "actor_geocoded" if result is not None else "actor_geocode_miss"
+                )
+            if result is not None:
+                entry["latitude"] = result.latitude
+                entry["longitude"] = result.longitude
+                if not entry.get("location_name"):
+                    entry["location_name"] = target[0]
         updated.append(entry)
 
     event.actors = updated
@@ -672,43 +637,42 @@ def _member_actors(
 
 async def _geocode_event(
     ctx: JobContext,
-    event: _DescribeTarget,
+    event: _EventDraft,
     stats: StageStats,
     *,
-    lock: asyncio.Lock | None = None,
+    cache: dict[tuple[str, str | None], GeocodingResult | None] | None = None,
 ) -> bool:
-    """Resolve the first locatable candidate through the shared geocoder."""
     candidates: list[tuple[str, str | None]] = []
     seen: set[str] = set()
     for location in event.locations:
         name = location.get("name")
         if not isinstance(name, str) or not name.strip():
             continue
-        key = name.strip().casefold()
+        cleaned = name.strip()
+        key = cleaned.casefold()
         if key in seen:
             continue
         seen.add(key)
-        code = location.get("country_code")
-        candidates.append(
-            (
-                name.strip(),
-                code.upper() if isinstance(code, str) and len(code) == 2 else None,
-            )
-        )
-    if event.location_name:
-        key = event.location_name.strip().casefold()
-        if key and key not in seen:
-            candidates.insert(0, (event.location_name.strip(), event.country_code))
+        candidates.append((cleaned, _country_code(location.get("country_code"))))
+    if event.location_name and event.location_name.strip():
+        cleaned = event.location_name.strip()
+        if cleaned.casefold() not in seen:
+            candidates.insert(0, (cleaned, event.country_code))
+
+    if not candidates:
+        return False
 
     geocoder = ctx.require_geocoder()
+    resolved = cache if cache is not None else {}
     for name, code in candidates[: ctx.settings.EVENT_DESCRIBE_MAX_LOCATIONS]:
         effective = code or event.country_code
-        geocoded = await _geocode_locked(
-            geocoder,
-            name,
-            country_code=effective,
-            lock=lock,
-        )
+        cache_key = (name.casefold(), _country_code(effective))
+        if cache_key not in resolved:
+            resolved[cache_key] = await geocoder.geocode(
+                name,
+                country_code=effective,
+            )
+        geocoded = resolved[cache_key]
         if geocoded is None:
             stats.add("geocode_miss")
             continue
@@ -737,15 +701,10 @@ def _member_locations(
             if key in seen:
                 continue
             seen.add(key)
-            code = location.get("country_code")
             merged.append(
                 {
                     "name": name.strip()[:255],
-                    "country_code": (
-                        code.upper()
-                        if isinstance(code, str) and len(code) == 2
-                        else None
-                    ),
+                    "country_code": _country_code(location.get("country_code")),
                 }
             )
             if len(merged) == max_locations:

@@ -134,15 +134,40 @@ class TestOnePerFamily:
         assert selected == [middle_other, later_rich]
 
 
+def _draft(
+    *,
+    ai_headline: str = "Headline",
+    location_name: str | None = None,
+    country_code: str | None = None,
+    locations: list[dict[str, object]] | None = None,
+    actors: list[dict[str, object]] | None = None,
+    location: str | None = None,
+) -> _EventDraft:
+    return _EventDraft(
+        id=uuid.uuid4(),
+        category="CONFLICT",
+        ai_headline=ai_headline,
+        ai_summary=None,
+        impact_level=ImpactLevel.MODERATE,
+        scope=EventScope.COUNTRY,
+        importance_score=50.0,
+        has_location=location is not None,
+        location_name=location_name,
+        country_code=country_code,
+        locations=locations or [],
+        actors=actors or [],
+        location=location,
+    )
+
+
 class TestApplyDescription:
     def test_sets_headline_summary_impact_scope_and_locations(self) -> None:
-        event = MagicMock()
-        event.locations = []
-        event.country_code = None
+        event = _draft()
 
         _apply_description(event, _description(), (), _settings())
 
         assert event.ai_headline == "Explosion strikes central Kyiv market"
+        assert event.ai_summary is not None
         assert event.ai_summary.startswith("An explosion struck")
         assert event.impact_level == ImpactLevel.MAJOR
         assert event.scope == EventScope.CITY
@@ -158,8 +183,7 @@ class TestApplyDescription:
             EVENT_DESCRIBE_MAX_HEADLINE_CHARS=40,
             EVENT_DESCRIBE_MAX_SUMMARY_CHARS=60,
         )
-        event = MagicMock()
-        event.locations = []
+        event = _draft()
         description = _description(
             headline="H" * 120,
             summary="S" * 900,
@@ -168,13 +192,15 @@ class TestApplyDescription:
         _apply_description(event, description, (), settings)
 
         assert len(event.ai_headline) == 40
+        assert event.ai_summary is not None
         assert len(event.ai_summary) == 60
 
     def test_keeps_previous_location_when_description_has_none(self) -> None:
-        event = MagicMock()
-        event.location_name = "Kyiv"
-        event.country_code = "UA"
-        event.locations = [{"name": "Kyiv", "country_code": "UA"}]
+        event = _draft(
+            location_name="Kyiv",
+            country_code="UA",
+            locations=[{"name": "Kyiv", "country_code": "UA"}],
+        )
 
         _apply_description(event, _description(locations=[]), (), _settings())
 
@@ -184,10 +210,7 @@ class TestApplyDescription:
 
 class TestApplyFallback:
     def test_uses_member_facts_and_locations(self) -> None:
-        event = MagicMock()
-        event.ai_headline = "Old headline"
-        event.locations = []
-        event.country_code = None
+        event = _draft(ai_headline="Old headline")
         item = _EventFacts(
             event=event,
             members=(
@@ -207,9 +230,7 @@ class TestApplyFallback:
         assert event.country_code == "UA"
 
     def test_keeps_existing_headline_without_facts(self) -> None:
-        event = MagicMock()
-        event.ai_headline = "Existing headline"
-        event.locations = []
+        event = _draft(ai_headline="Existing headline")
         item = _EventFacts(event=event, members=(), hash="hash")
 
         _apply_fallback(event, item, _settings())
@@ -270,10 +291,11 @@ class TestGeocodeEvent:
                 )
             )
             ctx = _context(geocoder)
-            event = MagicMock()
-            event.location_name = "Kyiv, Ukraine"
-            event.country_code = "UA"
-            event.locations = [{"name": "Kyiv, Ukraine", "country_code": "UA"}]
+            event = _draft(
+                location_name="Kyiv, Ukraine",
+                country_code="UA",
+                locations=[{"name": "Kyiv, Ukraine", "country_code": "UA"}],
+            )
             stats = StageStats()
 
             geocoded = await _geocode_event(ctx, event, stats)
@@ -301,13 +323,14 @@ class TestGeocodeEvent:
                 ]
             )
             ctx = _context(geocoder)
-            event = MagicMock()
-            event.location_name = "Benghazi naval base"
-            event.country_code = "LY"
-            event.locations = [
-                {"name": "Benghazi naval base", "country_code": "LY"},
-                {"name": "Benghazi", "country_code": "LY"},
-            ]
+            event = _draft(
+                location_name="Benghazi naval base",
+                country_code="LY",
+                locations=[
+                    {"name": "Benghazi naval base", "country_code": "LY"},
+                    {"name": "Benghazi", "country_code": "LY"},
+                ],
+            )
             stats = StageStats()
 
             geocoded = await _geocode_event(ctx, event, stats)
@@ -324,11 +347,11 @@ class TestGeocodeEvent:
             geocoder = MagicMock()
             geocoder.geocode = AsyncMock(return_value=None)
             ctx = _context(geocoder)
-            event = MagicMock()
-            event.location_name = "Nowhere"
-            event.country_code = None
-            event.locations = [{"name": "Nowhere", "country_code": None}]
-            event.location = "SRID=4326;POINT(1 1)"
+            event = _draft(
+                location_name="Nowhere",
+                locations=[{"name": "Nowhere", "country_code": None}],
+                location="SRID=4326;POINT(1 1)",
+            )
             stats = StageStats()
 
             geocoded = await _geocode_event(ctx, event, stats)
@@ -344,10 +367,7 @@ class TestGeocodeEvent:
             geocoder = MagicMock()
             geocoder.geocode = AsyncMock()
             ctx = _context(geocoder)
-            event = MagicMock()
-            event.location_name = None
-            event.country_code = None
-            event.locations = []
+            event = _draft()
             stats = StageStats()
 
             geocoded = await _geocode_event(ctx, event, stats)
@@ -371,10 +391,7 @@ class TestActorsSeparationAndGeocoding:
                 )
             )
             ctx = _context(geocoder)
-            event = MagicMock()
-            event.locations = []
-            event.location_name = None
-            event.country_code = None
+            event = _draft()
 
             desc = _description(
                 headline="Israeli air strikes kill eight in Gaza Strip",
@@ -753,3 +770,239 @@ class TestDescribeStageFlow:
             "Fact 3",
             "Fact 4",
         ]
+
+    def test_reuses_geocode_cache_across_batches_without_concurrent_geocoding(
+        self,
+    ) -> None:
+        async def _test() -> None:
+            events = [
+                EventWithMembers(
+                    event=EventSnapshot(
+                        id=uuid.uuid4(),
+                        category="CONFLICT",
+                        ai_headline="Initial",
+                        ai_summary=None,
+                        impact_level=ImpactLevel.MODERATE,
+                        scope=EventScope.COUNTRY,
+                        importance_score=50.0 - idx,
+                        has_location=False,
+                        location_name=None,
+                        country_code=None,
+                    ),
+                    members=(_member(fact=f"Fact {idx}"),),
+                )
+                for idx in range(2)
+            ]
+
+            describer = MagicMock()
+            describer.describe = AsyncMock(
+                return_value=EventDescriptionBatchResponse(
+                    descriptions=[
+                        _description(
+                            locations=[
+                                LabelLocation(name="Kyiv, Ukraine", country_code="UA")
+                            ],
+                            actors=[
+                                EventActor(
+                                    name="Israel",
+                                    kind=EventActorKind.STATE,
+                                    role=EventActorRole.ACTOR,
+                                    location_name="Israel",
+                                    country_code="IL",
+                                )
+                            ],
+                        )
+                    ]
+                )
+            )
+            ai = MagicMock()
+            ai.describer = describer
+
+            active_geocodes = 0
+            max_concurrent_geocodes = 0
+            geocode_calls: list[tuple[str, str | None]] = []
+
+            async def _fake_geocode(
+                name: str,
+                *,
+                country_code: str | None = None,
+            ) -> GeocodingResult:
+                nonlocal active_geocodes, max_concurrent_geocodes
+                active_geocodes += 1
+                max_concurrent_geocodes = max(max_concurrent_geocodes, active_geocodes)
+                await asyncio.sleep(0)
+                geocode_calls.append((name, country_code))
+                active_geocodes -= 1
+                return GeocodingResult(
+                    latitude=50.45,
+                    longitude=30.52,
+                    display_name=name,
+                )
+
+            geocoder = MagicMock()
+            geocoder.geocode = AsyncMock(side_effect=_fake_geocode)
+
+            def make_session() -> AsyncMock:
+                session = AsyncMock()
+                cm = AsyncMock()
+                cm.__aenter__ = AsyncMock(return_value=session)
+                cm.__aexit__ = AsyncMock(return_value=False)
+                return cm
+
+            ctx = JobContext(
+                settings=_settings(
+                    EVENT_DESCRIBE_BATCH_SIZE=1,
+                    EVENT_DESCRIBE_CONCURRENCY=2,
+                ),
+                engine=MagicMock(),
+                session_factory=make_session,  # type: ignore[arg-type]
+                identity=WorkerId(hostname="host", pid=1),
+                budget=LlmBudget(max_llm_calls=5),
+                ai=ai,  # type: ignore[arg-type]
+                geocoder=geocoder,  # type: ignore[arg-type]
+            )
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.get_events_with_members",
+                    new=AsyncMock(return_value=events),
+                ),
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.write.update_events",
+                    new=AsyncMock(),
+                ),
+            ):
+                stats = await DescribeStage().run(ctx)
+
+            assert max_concurrent_geocodes == 1
+            assert geocode_calls == [
+                ("Kyiv, Ukraine", "UA"),
+                ("Israel", "IL"),
+            ]
+            assert stats.counters["geocoded"] == 2
+            assert stats.counters["actor_geocoded"] == 2
+
+        asyncio.run(_test())
+
+    def test_fallback_leaves_member_hash_unset_and_counts_pending(self) -> None:
+        async def _test() -> None:
+            event_id = uuid.uuid4()
+            event = EventWithMembers(
+                event=EventSnapshot(
+                    id=event_id,
+                    category="CONFLICT",
+                    ai_headline="Initial",
+                    ai_summary=None,
+                    impact_level=ImpactLevel.MODERATE,
+                    scope=EventScope.COUNTRY,
+                    importance_score=50.0,
+                    has_location=False,
+                    location_name=None,
+                    country_code=None,
+                ),
+                members=(_member(event_id=event_id, fact="Explosion struck port."),),
+            )
+            describer = MagicMock()
+            describer.describe = AsyncMock(
+                return_value=EventDescriptionBatchResponse(descriptions=[])
+            )
+            ai = MagicMock()
+            ai.describer = describer
+
+            def make_session() -> AsyncMock:
+                session = AsyncMock()
+                cm = AsyncMock()
+                cm.__aenter__ = AsyncMock(return_value=session)
+                cm.__aexit__ = AsyncMock(return_value=False)
+                return cm
+
+            ctx = JobContext(
+                settings=_settings(),
+                engine=MagicMock(),
+                session_factory=make_session,  # type: ignore[arg-type]
+                identity=WorkerId(hostname="host", pid=1),
+                budget=LlmBudget(max_llm_calls=5),
+                ai=ai,  # type: ignore[arg-type]
+                geocoder=MagicMock(),  # type: ignore[arg-type]
+            )
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.get_events_with_members",
+                    new=AsyncMock(return_value=[event]),
+                ),
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.count_events",
+                    new=AsyncMock(return_value=1),
+                ) as count_events,
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.write.update_events",
+                    new=AsyncMock(),
+                ) as save_updates,
+            ):
+                stats = await DescribeStage().run(ctx)
+
+            updates = save_updates.await_args.args[1]
+            assert "member_hash" not in updates[0].values
+            assert updates[0].values["ai_headline"] == "Explosion struck port."
+            count_events.assert_awaited_once()
+            assert stats.counters["described_fallback"] == 1
+            assert stats.counters["pending_remaining"] == 1
+
+        asyncio.run(_test())
+
+    def test_empty_facts_with_short_batch_exits_without_extra_query(self) -> None:
+        async def _test() -> None:
+            event_id = uuid.uuid4()
+            event = EventWithMembers(
+                event=EventSnapshot(
+                    id=event_id,
+                    category="CONFLICT",
+                    ai_headline="Initial",
+                    ai_summary=None,
+                    impact_level=ImpactLevel.MODERATE,
+                    scope=EventScope.COUNTRY,
+                    importance_score=50.0,
+                    has_location=False,
+                    location_name=None,
+                    country_code=None,
+                ),
+                members=(_member(event_id=event_id, fact="   "),),
+            )
+
+            def make_session() -> AsyncMock:
+                session = AsyncMock()
+                cm = AsyncMock()
+                cm.__aenter__ = AsyncMock(return_value=session)
+                cm.__aexit__ = AsyncMock(return_value=False)
+                return cm
+
+            ctx = JobContext(
+                settings=_settings(),
+                engine=MagicMock(),
+                session_factory=make_session,  # type: ignore[arg-type]
+                identity=WorkerId(hostname="host", pid=1),
+                budget=LlmBudget(max_llm_calls=5),
+            )
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.get_events_with_members",
+                    new=AsyncMock(return_value=[event]),
+                ) as load_batch,
+                patch(
+                    "hermes_worker.jobs.stages.events.describe.read.count_events",
+                    new=AsyncMock(),
+                ) as count_events,
+            ):
+                stats = await DescribeStage().run(ctx)
+
+            load_batch.assert_awaited_once()
+            count_events.assert_not_awaited()
+            assert stats.counters == {
+                "candidates": 1,
+                "loaded": 0,
+                "pending_remaining": 0,
+            }
+
+        asyncio.run(_test())

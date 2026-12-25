@@ -480,7 +480,6 @@ async def count_events(
     include_merged: bool = False,
     unhashed_only: bool = False,
 ) -> int:
-    """Count events matching status, merge state, and member_hash filters."""
     if statuses is not None and not statuses:
         return 0
     clauses = event_filter_clauses(
