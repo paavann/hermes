@@ -5,7 +5,6 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
 
 from sqlalchemy import select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,9 +50,13 @@ VERIFY_VALUE: dict[VerificationStatus, float] = {
     VerificationStatus.CONFLICTING: 0.5,
     VerificationStatus.UNVERIFIED: 0.0,
 }
-HALF_LIFE_CRITICAL_HOURS = 18.0
-HALF_LIFE_MAJOR_HOURS = 36.0
-HALF_LIFE_DEFAULT_HOURS = 96.0
+HALF_LIFE_HOURS: dict[ImpactLevel, float] = {
+    ImpactLevel.CRITICAL: 72.0,
+    ImpactLevel.MAJOR: 54.0,
+    ImpactLevel.MODERATE: 36.0,
+    ImpactLevel.MINOR: 24.0,
+}
+HALF_LIFE_DEFAULT_HOURS = 36.0
 
 PRIMARY_THRESHOLD = 50.0
 FILLER_THRESHOLD = 22.0
@@ -87,15 +90,6 @@ def _component(value: float, weight: float) -> dict[str, object]:
     }
 
 
-class ScoreMemberProtocol(Protocol):
-    article_id: uuid.UUID
-    family_id: uuid.UUID | None
-    source_credibility: CredibilityTier | None
-    article_type: ArticleType | None
-    consequence: int | None
-    specificity: int | None
-
-
 @dataclass(frozen=True, slots=True)
 class ScoreMember:
     event_id: uuid.UUID
@@ -107,7 +101,7 @@ class ScoreMember:
     specificity: int | None
 
 
-def _family_credibility(members: Sequence[ScoreMemberProtocol]) -> list[float]:
+def _family_credibility(members: Sequence[ScoreMember]) -> list[float]:
     best: dict[str, float] = {}
     for member in members:
         key = (
@@ -125,7 +119,7 @@ def _family_credibility(members: Sequence[ScoreMemberProtocol]) -> list[float]:
     return list(best.values())
 
 
-def _quality(members: Sequence[ScoreMemberProtocol]) -> float:
+def _quality(members: Sequence[ScoreMember]) -> float:
     specificity = max((member.specificity or 3) for member in members)
     consequence = max((member.consequence or 3) for member in members)
     raw = 1.0 - 0.15 * (5 - specificity) - 0.10 * (5 - consequence)
@@ -146,16 +140,12 @@ def _age_hours(
 
 
 def _half_life(impact: ImpactLevel) -> float:
-    if impact == ImpactLevel.CRITICAL:
-        return HALF_LIFE_CRITICAL_HOURS
-    if impact == ImpactLevel.MAJOR:
-        return HALF_LIFE_MAJOR_HOURS
-    return HALF_LIFE_DEFAULT_HOURS
+    return HALF_LIFE_HOURS.get(impact, HALF_LIFE_DEFAULT_HOURS)
 
 
 def compute_score(
     *,
-    members: Sequence[ScoreMemberProtocol],
+    members: Sequence[ScoreMember],
     impact: ImpactLevel,
     verification: VerificationStatus,
     latest_published_at: datetime | None,
@@ -425,10 +415,8 @@ async def _score_members_by_event(
 async def rescore_page(
     session: AsyncSession,
     states: Sequence[EventScoreState],
-    *,
     now: datetime,
 ) -> list[ScoreResult]:
-    """Recompute and bulk-persist importance scores for a page of active events."""
     if not states:
         return []
     members_by_event = await _score_members_by_event(

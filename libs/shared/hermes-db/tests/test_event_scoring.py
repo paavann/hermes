@@ -122,11 +122,27 @@ def test_base_combines_strength_impact_verification_and_quality() -> None:
 
 def test_freshness_decays_with_impact_specific_half_life() -> None:
     members = [_member()]
-    published = NOW - timedelta(hours=18)
+    published = NOW - timedelta(hours=36)
 
     critical = compute_score(
         members=members,
         impact=ImpactLevel.CRITICAL,
+        verification=VerificationStatus.CONFIRMED,
+        latest_published_at=published,
+        event_time=published,
+        now=NOW,
+    )
+    major = compute_score(
+        members=members,
+        impact=ImpactLevel.MAJOR,
+        verification=VerificationStatus.CONFIRMED,
+        latest_published_at=published,
+        event_time=published,
+        now=NOW,
+    )
+    moderate = compute_score(
+        members=members,
+        impact=ImpactLevel.MODERATE,
         verification=VerificationStatus.CONFIRMED,
         latest_published_at=published,
         event_time=published,
@@ -141,10 +157,13 @@ def test_freshness_decays_with_impact_specific_half_life() -> None:
         now=NOW,
     )
 
-    assert critical.half_life_hours == 18.0
-    assert round(critical.freshness, 4) == 0.3679
-    assert minor.half_life_hours == 96.0
-    assert minor.freshness > critical.freshness
+    assert critical.half_life_hours == 72.0
+    assert major.half_life_hours == 54.0
+    assert moderate.half_life_hours == 36.0
+    assert minor.half_life_hours == 24.0
+    assert round(critical.freshness, 4) == 0.6065
+    assert critical.freshness > major.freshness > moderate.freshness > minor.freshness
+    assert critical.score > major.score > moderate.score > minor.score
 
 
 def test_single_source_is_capped() -> None:

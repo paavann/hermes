@@ -1,13 +1,12 @@
-from __future__ import annotations
 from datetime import UTC, datetime
+
 from hermes_db.queries.events import scoring
+
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 
 
 class ScoreStage:
-    """Recompute the single importance score for every active event."""
-
     name = StageName.SCORE
 
     async def run(self, ctx: JobContext) -> StageStats:
