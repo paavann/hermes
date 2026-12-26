@@ -14,7 +14,7 @@ from hermes_db.enums import (
 from hermes_db.queries.events import (
     EventAssessment,
     EventState,
-    MemberSignal,
+    MemberAttributes,
     membership,
     read,
     write,
@@ -88,7 +88,7 @@ def _component(value: float, weight: float) -> dict[str, object]:
     }
 
 
-def _family_credibility(members: Sequence[MemberSignal]) -> list[float]:
+def _family_credibility(members: Sequence[MemberAttributes]) -> list[float]:
     best: dict[str, float] = {}
     for member in members:
         key = (
@@ -108,14 +108,13 @@ def _family_credibility(members: Sequence[MemberSignal]) -> list[float]:
 
 def compute_score(
     *,
-    members: Sequence[MemberSignal],
+    members: Sequence[MemberAttributes],
     impact: ImpactLevel,
     verification: VerificationStatus,
     latest_published_at: datetime | None,
     event_time: datetime | None,
     now: datetime,
 ) -> ScoreResult:
-    """Compute the single explainable importance score from event signals."""
     half_life = HALF_LIFE_HOURS.get(impact, HALF_LIFE_DEFAULT_HOURS)
     impact_value = IMPACT_VALUE.get(impact, 0.0)
     verify_value = VERIFY_VALUE.get(verification, 0.0)
@@ -246,14 +245,14 @@ def select_tier(
     return SelectionTier.DROP, "initial_drop"
 
 
-async def rescore_page(
+async def rescore_events(
     session: AsyncSession,
     states: Sequence[EventState],
     now: datetime,
 ) -> list[ScoreResult]:
     if not states:
         return []
-    signals_by_event = await membership.member_signals(
+    members_by_event = await membership.member_attributes(
         session,
         [state.id for state in states],
     )
@@ -261,7 +260,7 @@ async def rescore_page(
     assessments: list[EventAssessment] = []
     for state in states:
         result = compute_score(
-            members=signals_by_event.get(state.id, ()),
+            members=members_by_event.get(state.id, ()),
             impact=state.impact_level,
             verification=state.verification_status,
             latest_published_at=state.latest_published_at,
@@ -303,5 +302,5 @@ async def rescore(
     state = await read.get_event_state(session, event_id)
     if state is None:
         return None
-    results = await rescore_page(session, [state], now=now)
+    results = await rescore_events(session, [state], now=now)
     return results[0]

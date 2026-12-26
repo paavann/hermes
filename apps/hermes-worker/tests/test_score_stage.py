@@ -56,7 +56,7 @@ def test_score_stage_pages_until_short_page() -> None:
             read_mod.active_event_states = AsyncMock(
                 side_effect=[first_page, second_page]
             )
-            scoring_mod.rescore_page = AsyncMock(
+            scoring_mod.rescore_events = AsyncMock(
                 side_effect=[
                     [
                         MagicMock(capped=False, breaking_override=False),
@@ -70,7 +70,7 @@ def test_score_stage_pages_until_short_page() -> None:
 
         assert stats.counters["scored"] == 3
         assert read_mod.active_event_states.await_count == 2
-        assert scoring_mod.rescore_page.await_count == 2
+        assert scoring_mod.rescore_events.await_count == 2
         assert session.commit.await_count == 2
 
         first_call, second_call = read_mod.active_event_states.await_args_list
@@ -93,7 +93,7 @@ def test_score_stage_counts_capped_and_breaking() -> None:
             ) as scoring_mod,
         ):
             read_mod.active_event_states = AsyncMock(return_value=[_state()])
-            scoring_mod.rescore_page = AsyncMock(
+            scoring_mod.rescore_events = AsyncMock(
                 return_value=[MagicMock(capped=True, breaking_override=True)]
             )
 
@@ -121,14 +121,14 @@ def test_score_stage_with_no_events_is_idempotent() -> None:
             ) as scoring_mod,
         ):
             read_mod.active_event_states = AsyncMock(return_value=[])
-            scoring_mod.rescore_page = AsyncMock(return_value=[])
+            scoring_mod.rescore_events = AsyncMock(return_value=[])
 
             first = await ScoreStage().run(ctx)
             second = await ScoreStage().run(ctx)
 
         assert first.counters == {}
         assert second.counters == {}
-        assert scoring_mod.rescore_page.await_count == 0
+        assert scoring_mod.rescore_events.await_count == 0
         assert session.commit.await_count == 0
 
     asyncio.run(_test())

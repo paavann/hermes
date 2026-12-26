@@ -17,9 +17,9 @@ from hermes_db.queries.events.lifecycle import LifecycleResult
 from hermes_db.queries.events.membership import (
     EventAggregate,
     LabeledMember,
-    MemberSignal,
+    MemberAttributes,
     VerificationMember,
-    member_signals,
+    member_attributes,
 )
 from hermes_db.queries.events.merge import EventPairState
 from hermes_db.queries.events.read import (
@@ -72,8 +72,8 @@ __all__ = [
     "LifecycleResult",
     "MapEventRow",
     "MapRelationshipView",
+    "MemberAttributes",
     "MemberEvidence",
-    "MemberSignal",
     "RelationshipAnchorEvent",
     "RelationshipDirection",
     "VerificationMember",
@@ -87,8 +87,8 @@ __all__ = [
     "get_event_state",
     "get_events_with_members",
     "lifecycle",
+    "member_attributes",
     "member_hash",
-    "member_signals",
     "membership",
     "merge",
     "read",

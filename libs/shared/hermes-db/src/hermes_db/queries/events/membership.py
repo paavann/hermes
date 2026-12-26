@@ -127,8 +127,8 @@ class MemberAssignment:
 
 
 @dataclass(frozen=True, slots=True)
-class MemberSignal:
-    """Per-member credibility and quality signals grouped per event."""
+class MemberAttributes:
+    """Lightweight source and label attributes for current event members."""
 
     event_id: uuid.UUID
     article_id: uuid.UUID
@@ -182,10 +182,11 @@ async def verification_members(
     return [VerificationMember.model_validate(row) for row in rows]
 
 
-async def member_signals(
+async def member_attributes(
     session: AsyncSession,
     event_ids: Sequence[uuid.UUID],
-) -> dict[uuid.UUID, list[MemberSignal]]:
+) -> dict[uuid.UUID, list[MemberAttributes]]:
+    """Load lightweight source and label attributes grouped by event ID."""
     if not event_ids:
         return {}
     latest_label = latest_label_lateral(
@@ -210,10 +211,10 @@ async def member_signals(
         .where(EventMember.event_id.in_(event_ids))
         .where(EventMember.is_current.is_(True))
     )
-    grouped: dict[uuid.UUID, list[MemberSignal]] = {}
+    grouped: dict[uuid.UUID, list[MemberAttributes]] = {}
     for row in (await session.execute(stmt)).all():
         grouped.setdefault(row.event_id, []).append(
-            MemberSignal(
+            MemberAttributes(
                 event_id=row.event_id,
                 article_id=row.article_id,
                 family_id=row.family_id,

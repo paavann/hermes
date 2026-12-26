@@ -13,12 +13,12 @@ from hermes_db.enums import (
     SelectionTier,
     VerificationStatus,
 )
-from hermes_db.queries.events import EventAssessment, EventState, MemberSignal
+from hermes_db.queries.events import EventAssessment, EventState, MemberAttributes
 from hermes_worker.services.event_scoring import (
     SCORE_VERSION,
     compute_score,
     rescore,
-    rescore_page,
+    rescore_events,
     select_tier,
 )
 
@@ -34,8 +34,8 @@ def _member(
     article_type: ArticleType | None = ArticleType.DEVELOPMENT,
     consequence: int | None = 5,
     specificity: int | None = 5,
-) -> MemberSignal:
-    return MemberSignal(
+) -> MemberAttributes:
+    return MemberAttributes(
         event_id=uuid.uuid4(),
         article_id=article_id or uuid.uuid4(),
         family_id=family_id,
@@ -411,7 +411,7 @@ def test_select_tier_filler_transitions() -> None:
     )
 
 
-def test_rescore_page_loads_member_signals_and_writes_assessments() -> None:
+def test_rescore_events_loads_member_attributes_and_writes_assessments() -> None:
     async def _run() -> None:
         session = object()
         state_one = _state(
@@ -422,24 +422,24 @@ def test_rescore_page_loads_member_signals_and_writes_assessments() -> None:
             impact=ImpactLevel.MINOR,
             verification=VerificationStatus.UNVERIFIED,
         )
-        sig = _member(family_id=uuid.uuid4(), credibility=CredibilityTier.TIER_1)
+        member = _member(family_id=uuid.uuid4(), credibility=CredibilityTier.TIER_1)
 
         with (
             patch(
-                "hermes_worker.services.event_scoring.membership.member_signals",
-                new=AsyncMock(return_value={state_one.id: [sig]}),
-            ) as mock_signals,
+                "hermes_worker.services.event_scoring.membership.member_attributes",
+                new=AsyncMock(return_value={state_one.id: [member]}),
+            ) as mock_attrs,
             patch(
                 "hermes_worker.services.event_scoring.write.write_event_assessments",
                 new=AsyncMock(),
             ) as mock_write,
         ):
-            empty = await rescore_page(session, (), now=NOW)  # type: ignore[arg-type]
+            empty = await rescore_events(session, (), now=NOW)  # type: ignore[arg-type]
             assert empty == []
-            mock_signals.assert_not_awaited()
+            mock_attrs.assert_not_awaited()
             mock_write.assert_not_awaited()
 
-            results = await rescore_page(
+            results = await rescore_events(
                 session,  # type: ignore[arg-type]
                 [state_one, state_two],
                 now=NOW,
@@ -448,7 +448,7 @@ def test_rescore_page_loads_member_signals_and_writes_assessments() -> None:
         assert len(results) == 2
         assert results[0].score > 0
         assert results[1].score == 0.0
-        mock_signals.assert_awaited_once_with(session, [state_one.id, state_two.id])
+        mock_attrs.assert_awaited_once_with(session, [state_one.id, state_two.id])
         mock_write.assert_awaited_once()
         written: list[EventAssessment] = mock_write.await_args.args[1]
         assert [item.event_id for item in written] == [state_one.id, state_two.id]
@@ -472,16 +472,16 @@ def test_rescore_loads_single_event_state_and_handles_missing() -> None:
                 new=AsyncMock(side_effect=[None, present]),
             ) as mock_get,
             patch(
-                "hermes_worker.services.event_scoring.rescore_page",
+                "hermes_worker.services.event_scoring.rescore_events",
                 new=AsyncMock(return_value=["sentinel"]),
-            ) as mock_page,
+            ) as mock_events,
         ):
             assert await rescore(session, missing_id, now=NOW) is None  # type: ignore[arg-type]
-            mock_page.assert_not_awaited()
+            mock_events.assert_not_awaited()
 
             found = await rescore(session, present.id, now=NOW)  # type: ignore[arg-type]
             assert found == "sentinel"
-            mock_page.assert_awaited_once_with(session, [present], now=NOW)
+            mock_events.assert_awaited_once_with(session, [present], now=NOW)
             assert mock_get.await_count == 2
 
     asyncio.run(_run())

@@ -23,7 +23,7 @@ class ScoreStage:
                 )
                 if not states:
                     break
-                results = await event_scoring.rescore_page(session, states, now=now)
+                results = await event_scoring.rescore_events(session, states, now=now)
                 for result in results:
                     stats.add("scored")
                     if result.capped:

@@ -505,13 +505,13 @@ def test_assign_members_persists_membership_and_clears_claims() -> None:
     asyncio.run(run_integration())
 
 
-def test_member_signals_queries_lean_columns_with_lateral_join() -> None:
+def test_member_attributes_queries_lean_columns_with_lateral_join() -> None:
     from conftest import make_uuid
 
-    from hermes_db.queries.events.membership import MemberSignal, member_signals
+    from hermes_db.queries.events.membership import MemberAttributes, member_attributes
 
     empty_session = make_async_session()
-    assert asyncio.run(member_signals(empty_session, ())) == {}
+    assert asyncio.run(member_attributes(empty_session, ())) == {}
     empty_session.execute.assert_not_awaited()
 
     event_id = make_uuid()
@@ -528,11 +528,11 @@ def test_member_signals_queries_lean_columns_with_lateral_join() -> None:
     )
     session = make_async_session(execute_all=[row])
 
-    grouped = asyncio.run(member_signals(session, [event_id]))
+    grouped = asyncio.run(member_attributes(session, [event_id]))
 
     assert grouped == {
         event_id: [
-            MemberSignal(
+            MemberAttributes(
                 event_id=event_id,
                 article_id=article_id,
                 family_id=family_id,
