@@ -421,3 +421,98 @@ class TestUpsertAndRead:
         counts = run(relationships.counts_for_events(session, [a, b]))
 
         assert counts == {a: 2, b: 1}
+
+
+class TestBulkUpsertAndLiveMergeEvents:
+    def test_upsert_relationships_rejects_self_loop_and_skips_empty(self):
+        session = make_async_session()
+        run(relationships.upsert_relationships(session, (), now=NOW))
+        session.execute.assert_not_awaited()
+
+        same_id = make_uuid()
+        with pytest.raises(ValueError, match="distinct"):
+            run(
+                relationships.upsert_relationships(
+                    session,
+                    [
+                        relationships.RelationshipWrite(
+                            source_event_id=same_id,
+                            target_event_id=same_id,
+                            relationship_type=EventRelationshipType.RELATED,
+                            confidence=0.8,
+                            rationale="Self",
+                            pair_hash="h",
+                        )
+                    ],
+                    now=NOW,
+                )
+            )
+
+    def test_upsert_relationships_dedups_pairs_in_one_on_conflict_statement(self):
+        src = make_uuid()
+        tgt = make_uuid()
+        session = make_async_session()
+
+        run(
+            relationships.upsert_relationships(
+                session,
+                [
+                    relationships.RelationshipWrite(
+                        source_event_id=src,
+                        target_event_id=tgt,
+                        relationship_type=EventRelationshipType.RELATED,
+                        confidence=0.7,
+                        rationale="First",
+                        pair_hash="h1",
+                    ),
+                    relationships.RelationshipWrite(
+                        source_event_id=tgt,
+                        target_event_id=src,
+                        relationship_type=EventRelationshipType.CAUSED,
+                        confidence=1.2,
+                        rationale="  Reversed   winner  ",
+                        pair_hash="h2",
+                    ),
+                ],
+                now=NOW,
+            )
+        )
+
+        assert session.execute.await_count == 1
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        assert "ON CONFLICT (least(source_event_id, target_event_id)" in sql
+        assert "DO UPDATE SET" in sql
+        assert stmt.compile(dialect=postgresql.dialect()).params["confidence_m0"] == 1.0
+        assert (
+            stmt.compile(dialect=postgresql.dialect()).params["rationale_m0"]
+            == "Reversed winner"
+        )
+
+    def test_live_merge_events_loads_single_batch_by_id(self):
+        from hermes_db.enums import EventStatus, ImpactLevel, SelectionTier
+
+        assert run(relationships.live_merge_events(make_async_session(), ())) == {}
+
+        ev_id = make_uuid()
+        tid = make_uuid()
+        row = SimpleNamespace(
+            id=ev_id,
+            status=EventStatus.ACTIVE,
+            merged_into_id=None,
+            selection_tier=SelectionTier.PRIMARY,
+            thread_id=tid,
+            article_count=4,
+            importance_score=72.0,
+            first_reported_at=NOW.replace(tzinfo=None),
+            impact_level=ImpactLevel.MAJOR,
+            event_time=None,
+        )
+        session = make_async_session(execute_all=[row])
+
+        result = run(relationships.live_merge_events(session, [ev_id, ev_id]))
+
+        assert session.execute.await_count == 1
+        assert result[ev_id].thread_id == tid
+        assert result[ev_id].first_reported_at == NOW
+        assert result[ev_id].impact_level == ImpactLevel.MAJOR

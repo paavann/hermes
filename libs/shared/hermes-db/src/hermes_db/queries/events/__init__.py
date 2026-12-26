@@ -39,6 +39,8 @@ from hermes_db.queries.events.relationships import (
     MapRelationshipView,
     RelationshipAnchorEvent,
     RelationshipDirection,
+    RelationshipMergeEvent,
+    RelationshipWrite,
     canonical_pair_key,
 )
 from hermes_db.queries.events.verification import (
@@ -77,6 +79,8 @@ __all__ = [
     "MergeRedirect",
     "RelationshipAnchorEvent",
     "RelationshipDirection",
+    "RelationshipMergeEvent",
+    "RelationshipWrite",
     "VerificationMember",
     "VerificationResult",
     "active_event_states",

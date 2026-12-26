@@ -9,10 +9,16 @@ from typing import Literal
 from geoalchemy2.functions import ST_X, ST_Y
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from sqlalchemy import Uuid, and_, column, func, or_, select, true, values
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from hermes_db.enums import EventRelationshipType, EventStatus, SelectionTier
+from hermes_db.enums import (
+    EventRelationshipType,
+    EventStatus,
+    ImpactLevel,
+    SelectionTier,
+)
 from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.models.events.event import Event
 from hermes_db.models.events.event_member import EventMember
@@ -71,6 +77,34 @@ class RelationshipAnchorEvent(BaseModel):
             )
             object.__setattr__(self, "actor_keys", keys)
         return self
+
+
+@dataclass(frozen=True, slots=True)
+class RelationshipWrite:
+    """Validated edge payload for bulk relationship persistence."""
+
+    source_event_id: uuid.UUID
+    target_event_id: uuid.UUID
+    relationship_type: EventRelationshipType
+    confidence: float
+    rationale: str
+    pair_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class RelationshipMergeEvent:
+    """Live Event fields required for relationship-stage incident merging."""
+
+    id: uuid.UUID
+    status: EventStatus
+    merged_into_id: uuid.UUID | None
+    selection_tier: SelectionTier
+    thread_id: uuid.UUID | None
+    article_count: int
+    importance_score: float
+    first_reported_at: datetime
+    impact_level: ImpactLevel
+    event_time: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,7 +355,6 @@ async def pair_cosine_similarities(
     session: AsyncSession,
     pair_keys: Sequence[tuple[uuid.UUID, uuid.UUID]],
 ) -> dict[tuple[uuid.UUID, uuid.UUID], float]:
-    """Compute pgvector cosine similarities in SQL for explicit event pairs."""
     if not pair_keys:
         return {}
     unique_pairs = list(dict.fromkeys(pair_keys))
@@ -389,6 +422,16 @@ async def existing_pair_hashes(
     return hashes
 
 
+def _clean_relationship_fields(
+    confidence: float,
+    rationale: str,
+) -> tuple[float, str]:
+    return (
+        max(0.0, min(1.0, float(confidence))),
+        " ".join(rationale.split())[:300],
+    )
+
+
 async def upsert_relationship(
     session: AsyncSession,
     *,
@@ -403,8 +446,10 @@ async def upsert_relationship(
     if source_event_id == target_event_id:
         raise ValueError("source_event_id and target_event_id must be distinct.")
 
-    cleaned_rationale = " ".join(rationale.split())[:300]
-    clamped_confidence = max(0.0, min(1.0, float(confidence)))
+    clamped_confidence, cleaned_rationale = _clean_relationship_fields(
+        confidence,
+        rationale,
+    )
 
     stmt = select(EventRelationship).where(
         or_(
@@ -441,6 +486,100 @@ async def upsert_relationship(
     session.add(relationship)
     await session.flush()
     return relationship
+
+
+async def upsert_relationships(
+    session: AsyncSession,
+    entries: Sequence[RelationshipWrite],
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Bulk-upsert directed event relationships on the unordered pair key."""
+    if not entries:
+        return
+    moment = ensure_utc(now) if now is not None else datetime.now(UTC)
+    deduped: dict[tuple[uuid.UUID, uuid.UUID], dict[str, object]] = {}
+    for entry in entries:
+        if entry.source_event_id == entry.target_event_id:
+            raise ValueError("source_event_id and target_event_id must be distinct.")
+        confidence, rationale = _clean_relationship_fields(
+            entry.confidence,
+            entry.rationale,
+        )
+        key = canonical_pair_key(entry.source_event_id, entry.target_event_id)
+        deduped[key] = {
+            "id": uuid.uuid4(),
+            "source_event_id": entry.source_event_id,
+            "target_event_id": entry.target_event_id,
+            "relationship_type": entry.relationship_type,
+            "confidence": confidence,
+            "rationale": rationale,
+            "pair_hash": entry.pair_hash,
+        }
+
+    stmt = pg_insert(EventRelationship).values(list(deduped.values()))
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[
+            func.least(
+                EventRelationship.source_event_id,
+                EventRelationship.target_event_id,
+            ),
+            func.greatest(
+                EventRelationship.source_event_id,
+                EventRelationship.target_event_id,
+            ),
+        ],
+        set_={
+            "source_event_id": stmt.excluded.source_event_id,
+            "target_event_id": stmt.excluded.target_event_id,
+            "relationship_type": stmt.excluded.relationship_type,
+            "confidence": stmt.excluded.confidence,
+            "rationale": stmt.excluded.rationale,
+            "pair_hash": stmt.excluded.pair_hash,
+            "updated_at": moment,
+        },
+    )
+    await session.execute(stmt)
+
+
+async def live_merge_events(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, RelationshipMergeEvent]:
+    """Load live guard and survivor-selection columns for merge candidates."""
+    unique_ids = list(dict.fromkeys(event_ids))
+    if not unique_ids:
+        return {}
+    stmt = select(
+        Event.id,
+        Event.status,
+        Event.merged_into_id,
+        Event.selection_tier,
+        Event.thread_id,
+        Event.article_count,
+        Event.importance_score,
+        Event.first_reported_at,
+        Event.impact_level,
+        Event.event_time,
+    ).where(Event.id.in_(unique_ids))
+    rows = (await session.execute(stmt)).all()
+    return {
+        row.id: RelationshipMergeEvent(
+            id=row.id,
+            status=row.status,
+            merged_into_id=row.merged_into_id,
+            selection_tier=row.selection_tier,
+            thread_id=row.thread_id,
+            article_count=row.article_count,
+            importance_score=float(row.importance_score),
+            first_reported_at=ensure_utc(row.first_reported_at),
+            impact_level=row.impact_level,
+            event_time=(
+                ensure_utc(row.event_time) if row.event_time is not None else None
+            ),
+        )
+        for row in rows
+    }
 
 
 async def relationships_for_event(
