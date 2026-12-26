@@ -289,7 +289,7 @@ class TestThreadRun:
 
     def test_groups_unmatched_events_into_new_thread(self) -> None:
         async def _test() -> None:
-            ctx, _session = _context(_settings())
+            ctx, session = _context(_settings())
             first = _snapshot(importance=80.0)
             second = _snapshot(importance=60.0)
             thread = MagicMock()
@@ -300,7 +300,7 @@ class TestThreadRun:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[first, second])
                 service.batch_ranked_candidates = AsyncMock(return_value={})
-                service.create_thread = AsyncMock(return_value=thread)
+                service.create_threads = AsyncMock(return_value=[thread])
                 service.assign_events = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)
@@ -312,14 +312,16 @@ class TestThreadRun:
                 (first.id, thread.id),
                 (second.id, thread.id),
             ]
-            created_name = service.create_thread.await_args.args[0]
-            assert created_name.startswith("Kyiv — ")
+            created_specs = service.create_threads.await_args.args[0]
+            assert len(created_specs) == 1
+            assert created_specs[0].name.startswith("Kyiv — ")
+            assert session.commit.await_count == 1
 
         asyncio.run(_test())
 
     def test_unmatched_events_without_shared_entities_are_not_grouped(self) -> None:
         async def _test() -> None:
-            ctx, _session = _context(_settings())
+            ctx, session = _context(_settings())
             first = _snapshot(entities=frozenset({"kyiv"}))
             second = _snapshot(entities=frozenset({"odesa"}))
 
@@ -327,12 +329,83 @@ class TestThreadRun:
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(return_value=[first, second])
                 service.batch_ranked_candidates = AsyncMock(return_value={})
-                service.create_thread = AsyncMock()
+                service.create_threads = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)
 
             assert stats.counters["unmatched"] == 2
             assert stats.counters.get("threads_created") is None
-            service.create_thread.assert_not_awaited()
+            service.create_threads.assert_not_awaited()
+            session.commit.assert_not_awaited()
+
+        asyncio.run(_test())
+
+    def test_persists_auto_llm_and_created_threads_in_single_commit(self) -> None:
+        async def _test() -> None:
+            auto_ev = _snapshot(entities=frozenset({"auto"}))
+            gray_ev = _snapshot(entities=frozenset({"gray"}))
+            new_a = _snapshot(importance=80.0, entities=frozenset({"alpha"}))
+            new_b = _snapshot(importance=60.0, entities=frozenset({"alpha"}))
+            auto_match = _match(score=0.90)
+            gray_match = _match(score=0.76)
+
+            threads_ai = MagicMock()
+            threads_ai.prompt_version = "thread-v1"
+            threads_ai.model_name = "test-model"
+            threads_ai.assign = AsyncMock(
+                return_value=ThreadAssignmentResponse(
+                    decisions=[
+                        ThreadAssignment(
+                            index=0,
+                            decision=ThreadDecision.SAME,
+                            confidence=0.9,
+                        )
+                    ]
+                )
+            )
+            ai = MagicMock()
+            ai.threads = threads_ai
+            ctx, session = _context(_settings(), ai=ai)
+            created_thread = MagicMock()
+            created_thread.id = uuid.uuid4()
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.thread.ThreadService"
+                ) as service_cls,
+                patch(
+                    "hermes_worker.jobs.stages.events.thread.ClusterDecisionService"
+                ) as cache_cls,
+            ):
+                service = service_cls.return_value
+                service.unthreaded_events = AsyncMock(
+                    return_value=[auto_ev, gray_ev, new_a, new_b]
+                )
+                service.batch_ranked_candidates = AsyncMock(
+                    return_value={
+                        auto_ev.id: [auto_match],
+                        gray_ev.id: [gray_match],
+                    }
+                )
+                service.create_threads = AsyncMock(return_value=[created_thread])
+                service.assign_events = AsyncMock()
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
+
+                stats = await ThreadStage().run(ctx)
+
+            assert stats.counters["assigned_auto"] == 1
+            assert stats.counters["assigned_llm"] == 1
+            assert stats.counters["threads_created"] == 1
+            service.create_threads.assert_awaited_once()
+            service.assign_events.assert_awaited_once()
+            assert service.assign_events.await_args.args[0] == [
+                (auto_ev.id, auto_match.candidate.id),
+                (gray_ev.id, gray_match.candidate.id),
+                (new_a.id, created_thread.id),
+                (new_b.id, created_thread.id),
+            ]
+            cache_cls.return_value.save_many.assert_awaited_once()
+            assert session.commit.await_count == 1
 
         asyncio.run(_test())

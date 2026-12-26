@@ -498,7 +498,7 @@ class TestReconcileRun:
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
                 scoring_mod.rescore_events = AsyncMock(return_value=[])
-                thread_cls.return_value.recompute = AsyncMock()
+                thread_cls.return_value.recompute_many = AsyncMock(return_value=[])
 
                 stats = await ReconcileStage().run(ctx)
 
@@ -508,7 +508,10 @@ class TestReconcileRun:
                 (ev_mid.id, ev_survivor.id),
                 (ev_outer.id, ev_survivor.id),
             }
-            assert thread_cls.return_value.recompute.await_count == 2
+            thread_cls.return_value.recompute_many.assert_awaited_once_with(
+                sorted([thread_a, thread_b]),
+                now=merge_mod.apply_merges.await_args.kwargs["now"],
+            )
             assert session.commit.await_count == 1
 
         asyncio.run(_test())

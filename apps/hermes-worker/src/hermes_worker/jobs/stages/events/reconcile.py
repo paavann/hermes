@@ -311,9 +311,10 @@ async def _persist_reconciliation(
                     if thread_id is not None
                 }
                 if affected_threads:
-                    thread_service = ThreadService(session)
-                    for thread_id in sorted(affected_threads):
-                        await thread_service.recompute(thread_id, now=now)
+                    await ThreadService(session).recompute_many(
+                        sorted(affected_threads),
+                        now=now,
+                    )
                 stats.add("merged", len(applied))
                 noop = len(redirects) - len(applied)
                 if noop:
