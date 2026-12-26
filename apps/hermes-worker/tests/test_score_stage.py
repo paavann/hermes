@@ -45,10 +45,17 @@ def test_score_stage_pages_until_short_page() -> None:
         first_page = [_state(), _state()]
         second_page = [_state()]
 
-        with patch(
-            "hermes_worker.jobs.stages.events.score.scoring"
-        ) as scoring_mod:
-            scoring_mod.active_states = AsyncMock(side_effect=[first_page, second_page])
+        with (
+            patch(
+                "hermes_worker.jobs.stages.events.score.read"
+            ) as read_mod,
+            patch(
+                "hermes_worker.jobs.stages.events.score.event_scoring"
+            ) as scoring_mod,
+        ):
+            read_mod.active_event_states = AsyncMock(
+                side_effect=[first_page, second_page]
+            )
             scoring_mod.rescore_page = AsyncMock(
                 side_effect=[
                     [
@@ -62,11 +69,11 @@ def test_score_stage_pages_until_short_page() -> None:
             stats = await ScoreStage().run(ctx)
 
         assert stats.counters["scored"] == 3
-        assert scoring_mod.active_states.await_count == 2
+        assert read_mod.active_event_states.await_count == 2
         assert scoring_mod.rescore_page.await_count == 2
         assert session.commit.await_count == 2
 
-        first_call, second_call = scoring_mod.active_states.await_args_list
+        first_call, second_call = read_mod.active_event_states.await_args_list
         assert first_call.kwargs["after_id"] is None
         assert second_call.kwargs["after_id"] == first_page[-1].id
 
@@ -77,10 +84,15 @@ def test_score_stage_counts_capped_and_breaking() -> None:
     async def _test() -> None:
         ctx, _session = _context(_settings(EVENT_SCORE_PAGE_SIZE=10))
 
-        with patch(
-            "hermes_worker.jobs.stages.events.score.scoring"
-        ) as scoring_mod:
-            scoring_mod.active_states = AsyncMock(return_value=[_state()])
+        with (
+            patch(
+                "hermes_worker.jobs.stages.events.score.read"
+            ) as read_mod,
+            patch(
+                "hermes_worker.jobs.stages.events.score.event_scoring"
+            ) as scoring_mod,
+        ):
+            read_mod.active_event_states = AsyncMock(return_value=[_state()])
             scoring_mod.rescore_page = AsyncMock(
                 return_value=[MagicMock(capped=True, breaking_override=True)]
             )
@@ -100,10 +112,15 @@ def test_score_stage_with_no_events_is_idempotent() -> None:
     async def _test() -> None:
         ctx, session = _context(_settings())
 
-        with patch(
-            "hermes_worker.jobs.stages.events.score.scoring"
-        ) as scoring_mod:
-            scoring_mod.active_states = AsyncMock(return_value=[])
+        with (
+            patch(
+                "hermes_worker.jobs.stages.events.score.read"
+            ) as read_mod,
+            patch(
+                "hermes_worker.jobs.stages.events.score.event_scoring"
+            ) as scoring_mod,
+        ):
+            read_mod.active_event_states = AsyncMock(return_value=[])
             scoring_mod.rescore_page = AsyncMock(return_value=[])
 
             first = await ScoreStage().run(ctx)

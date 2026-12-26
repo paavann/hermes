@@ -388,3 +388,47 @@ def test_get_events_with_members_filters_explicit_event_ids() -> None:
     assert run(read.get_events_with_members(session, event_ids=[event_id])) == []
     sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
     assert "events.id IN" in sql
+
+
+def test_active_event_states_and_get_event_state() -> None:
+    from hermes_db.enums import SelectionTier, VerificationStatus
+
+    event_id = make_uuid()
+    after_id = make_uuid()
+    now = datetime(2026, 4, 15, 12, 0, tzinfo=UTC)
+    row = MagicMock()
+    row.tuple.return_value = (
+        event_id,
+        ImpactLevel.MAJOR,
+        VerificationStatus.CORROBORATED,
+        now,
+        None,
+        SelectionTier.PRIMARY,
+    )
+    session = make_async_session(execute_all=[row])
+
+    states = run(read.active_event_states(session, after_id=after_id, limit=25))
+
+    assert states == [
+        read.EventState(
+            id=event_id,
+            impact_level=ImpactLevel.MAJOR,
+            verification_status=VerificationStatus.CORROBORATED,
+            latest_published_at=now,
+            event_time=None,
+            selection_tier=SelectionTier.PRIMARY,
+        )
+    ]
+    list_sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "events.merged_into_id IS NULL" in list_sql
+    assert "events.id >" in list_sql
+    assert "ORDER BY events.id" in list_sql
+
+    single_session = make_async_session()
+    single_session.execute.return_value.first.return_value = row
+    assert run(read.get_event_state(single_session, event_id)) == states[0]
+
+    missing_session = make_async_session()
+    missing_session.execute.return_value.first.return_value = None
+    assert run(read.get_event_state(missing_session, event_id)) is None
+

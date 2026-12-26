@@ -386,7 +386,7 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.reconcile.scoring"
+                    "hermes_worker.jobs.stages.events.reconcile.event_scoring"
                 ) as scoring_mod,
             ):
                 merge_mod.recent_states = AsyncMock(return_value=[left, right])

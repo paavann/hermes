@@ -85,3 +85,47 @@ def test_update_events_skips_empty_patches_and_supports_version_only() -> None:
     assert session.execute.await_count == 1
     sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
     assert "events.version + " in sql
+
+
+def test_write_event_assessments_uses_single_values_update() -> None:
+    from hermes_db.enums import SelectionTier
+    from hermes_db.queries.events.write import EventAssessment, write_event_assessments
+
+    now = datetime(2026, 4, 15, 12, 0, tzinfo=UTC)
+    empty_session = make_async_session()
+    run(write_event_assessments(empty_session, (), score_version="score-v2", now=now))
+    empty_session.execute.assert_not_awaited()
+
+    session = make_async_session()
+    assessments = [
+        EventAssessment(
+            event_id=uuid.uuid4(),
+            importance_score=72.5,
+            score_breakdown={"score": 72.5},
+            selection_tier=SelectionTier.PRIMARY,
+            selection_reason="initial_primary",
+        ),
+        EventAssessment(
+            event_id=uuid.uuid4(),
+            importance_score=18.0,
+            score_breakdown={"score": 18.0},
+            selection_tier=SelectionTier.DROP,
+            selection_reason="initial_drop",
+        ),
+    ]
+
+    run(
+        write_event_assessments(
+            session,
+            assessments,
+            score_version="score-v2",
+            now=now,
+        )
+    )
+
+    assert session.execute.await_count == 1
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "UPDATE events SET" in sql
+    assert "FROM (VALUES" in sql
+    assert "event_assessments" in sql
+

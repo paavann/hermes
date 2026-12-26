@@ -217,7 +217,7 @@ class TestConsolidateRun:
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.consolidate.scoring"
+                    "hermes_worker.jobs.stages.events.consolidate.event_scoring"
                 ) as scoring_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.consolidate.ThreadService"

@@ -592,7 +592,7 @@ class TestRelationshipStageRun:
                     "hermes_worker.jobs.stages.events.relationship.merge"
                 ) as merge_mod,
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.scoring"
+                    "hermes_worker.jobs.stages.events.relationship.event_scoring"
                 ) as scoring_mod,
             ):
                 rel_mod.recent_anchor_events = AsyncMock(

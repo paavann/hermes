@@ -503,3 +503,49 @@ def test_assign_members_persists_membership_and_clears_claims() -> None:
             await engine.dispose()
 
     asyncio.run(run_integration())
+
+
+def test_member_signals_queries_lean_columns_with_lateral_join() -> None:
+    from conftest import make_uuid
+
+    from hermes_db.queries.events.membership import MemberSignal, member_signals
+
+    empty_session = make_async_session()
+    assert asyncio.run(member_signals(empty_session, ())) == {}
+    empty_session.execute.assert_not_awaited()
+
+    event_id = make_uuid()
+    article_id = make_uuid()
+    family_id = make_uuid()
+    row = MagicMock(
+        event_id=event_id,
+        article_id=article_id,
+        family_id=family_id,
+        source_credibility=CredibilityTier.TIER_1,
+        article_type=ArticleType.BREAKING,
+        consequence=4,
+        specificity=5,
+    )
+    session = make_async_session(execute_all=[row])
+
+    grouped = asyncio.run(member_signals(session, [event_id]))
+
+    assert grouped == {
+        event_id: [
+            MemberSignal(
+                event_id=event_id,
+                article_id=article_id,
+                family_id=family_id,
+                source_credibility=CredibilityTier.TIER_1,
+                article_type=ArticleType.BREAKING,
+                consequence=4,
+                specificity=5,
+            )
+        ]
+    }
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "LEFT OUTER JOIN LATERAL" in sql
+    assert "latest_label" in sql
+    assert "sources.credibility" in sql
+    assert "raw_text" not in sql
+

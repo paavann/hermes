@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hermes_ai import OccurrenceGroupAssignment, OccurrenceGroupInput, PairSide
 from hermes_db.enums import ClusterDecisionKind
-from hermes_db.queries.events import merge, scoring
+from hermes_db.queries.events import merge
 from hermes_db.queries.events.merge import EventPairState
 from hermes_db.services import (
     ClusterDecisionEntry,
@@ -17,6 +17,7 @@ from hermes_db.services import (
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
+from hermes_worker.services import event_scoring
 from hermes_worker.services.actors import actor_name_keys, format_actor_label
 
 
@@ -256,7 +257,7 @@ class ConsolidateStage:
                 state.stats.add("merged")
 
             if merged:
-                await scoring.rescore(
+                await event_scoring.rescore(
                     session,
                     survivor.id,
                     now=state.now,

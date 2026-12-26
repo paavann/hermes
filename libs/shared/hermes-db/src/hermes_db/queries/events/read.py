@@ -4,6 +4,7 @@ import logging
 import uuid
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, cast
 
@@ -13,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
-from hermes_db.enums import EventScope, EventStatus, ImpactLevel, SelectionTier
+from hermes_db.enums import (
+    EventScope,
+    EventStatus,
+    ImpactLevel,
+    SelectionTier,
+    VerificationStatus,
+)
 from hermes_db.models.articles.article import Article
 from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.models.events.event import Event
@@ -22,6 +29,7 @@ from hermes_db.models.events.thread import Thread
 from hermes_db.models.source import Source
 from hermes_db.queries.events.membership import LabeledMember, latest_label_lateral
 from hermes_db.queries.events.relationships import counts_for_events
+from hermes_db.utils.datetime import ensure_utc
 
 
 logger = logging.getLogger(__name__)
@@ -54,6 +62,18 @@ class EventSnapshot:
 class EventWithMembers:
     event: EventSnapshot
     members: tuple[LabeledMember, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EventState:
+    """Compact event state row for tiering and priority evaluation."""
+
+    id: uuid.UUID
+    impact_level: ImpactLevel
+    verification_status: VerificationStatus
+    latest_published_at: datetime | None
+    event_time: datetime | None
+    selection_tier: SelectionTier
 
 
 class MapEventRow(Protocol):
@@ -491,3 +511,75 @@ async def count_events(
         await session.scalar(select(func.count()).select_from(Event).where(*clauses))
         or 0
     )
+
+
+def _event_state_select() -> Select[
+    tuple[
+        uuid.UUID,
+        ImpactLevel,
+        VerificationStatus,
+        datetime | None,
+        datetime | None,
+        SelectionTier,
+    ]
+]:
+    return select(
+        Event.id,
+        Event.impact_level,
+        Event.verification_status,
+        Event.latest_published_at,
+        Event.event_time,
+        Event.selection_tier,
+    )
+
+
+def _to_event_state(
+    row: tuple[
+        uuid.UUID,
+        ImpactLevel,
+        VerificationStatus,
+        datetime | None,
+        datetime | None,
+        SelectionTier,
+    ],
+) -> EventState:
+    event_id, impact, verification, latest_pub, event_time, tier = row
+    return EventState(
+        id=event_id,
+        impact_level=impact,
+        verification_status=verification,
+        latest_published_at=(
+            ensure_utc(latest_pub) if latest_pub is not None else None
+        ),
+        event_time=ensure_utc(event_time) if event_time is not None else None,
+        selection_tier=tier,
+    )
+
+
+async def active_event_states(
+    session: AsyncSession,
+    *,
+    after_id: uuid.UUID | None = None,
+    limit: int = 500,
+) -> list[EventState]:
+    stmt = (
+        _event_state_select()
+        .where(Event.status == EventStatus.ACTIVE)
+        .where(Event.merged_into_id.is_(None))
+        .order_by(Event.id)
+        .limit(limit)
+    )
+    if after_id is not None:
+        stmt = stmt.where(Event.id > after_id)
+    rows = (await session.execute(stmt)).all()
+    return [_to_event_state(row.tuple()) for row in rows]
+
+
+async def get_event_state(
+    session: AsyncSession,
+    event_id: uuid.UUID,
+) -> EventState | None:
+    """Load compact state for a single event by ID."""
+    stmt = _event_state_select().where(Event.id == event_id)
+    row = (await session.execute(stmt)).first()
+    return _to_event_state(row.tuple()) if row is not None else None

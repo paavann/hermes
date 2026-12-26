@@ -13,7 +13,6 @@ from hermes_db.queries.events import (
     canonical_pair_key,
     merge,
     relationships,
-    scoring,
 )
 from hermes_db.services import (
     ClusterDecisionEntry,
@@ -23,6 +22,7 @@ from hermes_db.services import (
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
+from hermes_worker.services import event_scoring
 from hermes_worker.services.actors import actor_name_keys, format_actor_label
 from hermes_worker.services.pair_score import (
     MERGE_AUTO_THRESHOLD,
@@ -237,7 +237,7 @@ class ReconcileStage:
             )
             if not merged:
                 return False
-            await scoring.rescore(
+            await event_scoring.rescore(
                 session,
                 survivor.id,
                 now=state.now,

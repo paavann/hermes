@@ -30,7 +30,9 @@ from sqlalchemy.sql.selectable import LateralFromClause
 
 from hermes_db.enums import (
     ArticleCertainty,
+    ArticleType,
     AssignmentMethod,
+    CredibilityTier,
     EventStatus,
     IngestStatus,
     VerificationStatus,
@@ -124,10 +126,22 @@ class MemberAssignment:
     assigned_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class MemberSignal:
+    """Per-member credibility and quality signals grouped per event."""
+
+    event_id: uuid.UUID
+    article_id: uuid.UUID
+    family_id: uuid.UUID | None
+    source_credibility: CredibilityTier | None
+    article_type: ArticleType | None
+    consequence: int | None
+    specificity: int | None
+
+
 def latest_label_lateral(
     *columns: InstrumentedAttribute[object],
 ) -> LateralFromClause:
-    """Correlated subquery selecting the most recent label row per article."""
     return (
         select(*columns)
         .where(ArticleLabel.article_id == Article.id)
@@ -166,6 +180,50 @@ async def verification_members(
     )
     rows = (await session.execute(stmt)).all()
     return [VerificationMember.model_validate(row) for row in rows]
+
+
+async def member_signals(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, list[MemberSignal]]:
+    if not event_ids:
+        return {}
+    latest_label = latest_label_lateral(
+        ArticleLabel.specificity,
+        ArticleLabel.consequence,
+        ArticleLabel.article_type,
+    )
+    stmt = (
+        select(
+            EventMember.event_id,
+            Article.id.label("article_id"),
+            Article.family_id,
+            Source.credibility.label("source_credibility"),
+            latest_label.c.specificity,
+            latest_label.c.consequence,
+            latest_label.c.article_type,
+        )
+        .select_from(EventMember)
+        .join(Article, Article.id == EventMember.article_id)
+        .outerjoin(Source, Source.id == Article.source_id)
+        .outerjoin(latest_label, true())
+        .where(EventMember.event_id.in_(event_ids))
+        .where(EventMember.is_current.is_(True))
+    )
+    grouped: dict[uuid.UUID, list[MemberSignal]] = {}
+    for row in (await session.execute(stmt)).all():
+        grouped.setdefault(row.event_id, []).append(
+            MemberSignal(
+                event_id=row.event_id,
+                article_id=row.article_id,
+                family_id=row.family_id,
+                source_credibility=row.source_credibility,
+                article_type=row.article_type,
+                consequence=row.consequence,
+                specificity=row.specificity,
+            )
+        )
+    return grouped
 
 
 async def family_origin_groups(

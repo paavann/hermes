@@ -19,7 +19,7 @@ from hermes_db.enums import (
     SelectionTier,
 )
 from hermes_db.models.events.event import Event
-from hermes_db.queries.events import merge, relationships, scoring
+from hermes_db.queries.events import merge, relationships
 from hermes_db.queries.events.relationships import (
     RelationshipAnchorEvent,
     canonical_pair_key,
@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
+from hermes_worker.services import event_scoring
 from hermes_worker.services.actors import format_actor_label
 from hermes_worker.services.pair_score import entities_compatible
 
@@ -491,7 +492,7 @@ async def _try_auto_merge_same_incident(
     if not merged:
         return False
 
-    await scoring.rescore(session, survivor.id, now=moment)
+    await event_scoring.rescore(session, survivor.id, now=moment)
     if affected_threads:
         thread_service = ThreadService(session)
         for thread_id in affected_threads:
