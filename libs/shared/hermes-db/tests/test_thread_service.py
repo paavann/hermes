@@ -16,6 +16,7 @@ from hermes_db.models.events.thread import Thread
 from hermes_db.services.thread import (
     ThreadEventSnapshot,
     ThreadService,
+    ThreadSpec,
     normalize_name,
 )
 
@@ -64,6 +65,27 @@ class TestCreateThread:
         assert thread.keywords == ["election", "recount"]
 
 
+class TestCreateThreads:
+    def test_adds_all_and_flushes_once(self):
+        session = make_async_session()
+        session.add_all = MagicMock()
+        svc = ThreadService(session)
+
+        threads = run(
+            svc.create_threads(
+                [
+                    ThreadSpec(name="Thread one"),
+                    ThreadSpec(name="Thread two", kind=ThreadKind.TOPIC),
+                ]
+            )
+        )
+
+        assert len(threads) == 2
+        session.add_all.assert_called_once_with(threads)
+        session.flush.assert_awaited_once()
+        assert run(svc.create_threads([])) == []
+
+
 class TestGetThread:
     def test_uses_session_get(self):
         stored = MagicMock(spec=Thread)
@@ -103,17 +125,23 @@ class TestAssignEvent:
 
 
 class TestAssignEvents:
-    def test_batches_updates_and_recomputes_each_thread_once(self):
+    def test_batches_updates_and_recomputes_many_once(self):
         session = make_async_session()
         svc = ThreadService(session)
-        svc.recompute = AsyncMock(return_value=None)
+        svc.recompute_many = AsyncMock(return_value=[])
         e1, e2, e3 = make_uuid(), make_uuid(), make_uuid()
         t1, t2 = make_uuid(), make_uuid()
 
         run(svc.assign_events([(e1, t1), (e2, t1), (e3, t2)], now=NOW))
 
-        assert session.execute.await_count == 3
-        assert [c.args[0] for c in svc.recompute.await_args_list] == [t1, t2]
+        assert session.execute.await_count == 2
+        assign_sql = str(
+            session.execute.call_args_list[0]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
+        )
+        assert "thread_assignments" in assign_sql
+        svc.recompute_many.assert_awaited_once_with([t1, t2], now=NOW)
 
 
 def _snapshot(
@@ -317,23 +345,26 @@ class TestRecompute:
         thread.name = "Kyiv strikes"
         thread.id = make_uuid()
 
+        event_id = make_uuid()
         row = MagicMock()
-        row.id = make_uuid()
+        row.id = event_id
+        row.thread_id = thread.id
         row.importance_score = 80.0
         row.event_time = NOW
         row.latest_published_at = NOW
         row.first_reported_at = NOW
 
         label_row = SimpleNamespace(
+            event_id=event_id,
             entities=[{"name": "Kyiv", "kind": "LOCATION"}],
             fact="Explosion reported in the capital.",
         )
 
         session = AsyncMock()
         session.get = AsyncMock(return_value=thread)
-        session.flush = AsyncMock()
         session.execute = AsyncMock(
             side_effect=[
+                _exec_result([SimpleNamespace(id=thread.id, name=thread.name)]),
                 _exec_result([row]),
                 _exec_result([label_row]),
                 MagicMock(),
@@ -344,26 +375,78 @@ class TestRecompute:
         result = run(svc.recompute(thread.id, now=NOW))
 
         assert result is thread
-        assert thread.event_count == 1
-        assert thread.last_event_at == NOW
-        assert thread.importance == 80.0
-        assert thread.entities == [{"name": "Kyiv", "kind": "LOCATION"}]
-        assert "explosion" in thread.keywords
-        assert thread.name_norm == "kyiv strikes"
-        session.flush.assert_awaited_once()
-        update_sql = str(
-            session.execute.call_args_list[2]
-            .args[0]
-            .compile(dialect=postgresql.dialect())
-        )
+        update_stmt = session.execute.call_args_list[3].args[0]
+        compiled = update_stmt.compile(dialect=postgresql.dialect())
+        update_sql = str(compiled)
         assert "UPDATE threads" in update_sql
+        assert "thread_stats" in update_sql
         assert "avg(events.embedding)" in update_sql
+        assert 1 in compiled.params.values()
+        assert 80.0 in compiled.params.values()
+        assert "kyiv strikes" in compiled.params.values()
+
+    def test_recompute_many_batches_multiple_threads_in_four_queries(self):
+        t1, t2 = make_uuid(), make_uuid()
+        e1, e2 = make_uuid(), make_uuid()
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                _exec_result(
+                    [
+                        SimpleNamespace(id=t1, name="Thread One"),
+                        SimpleNamespace(id=t2, name="Thread Two"),
+                    ]
+                ),
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            id=e1,
+                            thread_id=t1,
+                            importance_score=70.0,
+                            event_time=NOW,
+                            latest_published_at=NOW,
+                            first_reported_at=NOW,
+                        ),
+                        SimpleNamespace(
+                            id=e2,
+                            thread_id=t2,
+                            importance_score=50.0,
+                            event_time=NOW,
+                            latest_published_at=None,
+                            first_reported_at=NOW,
+                        ),
+                    ]
+                ),
+                _exec_result(
+                    [
+                        SimpleNamespace(
+                            event_id=e1,
+                            entities=[{"name": "Kyiv", "kind": "LOCATION"}],
+                            fact="Shelling hits power plant.",
+                        ),
+                        SimpleNamespace(
+                            event_id=e2,
+                            entities=[{"name": "Odesa", "kind": "LOCATION"}],
+                            fact="Port operations resume.",
+                        ),
+                    ]
+                ),
+                MagicMock(),
+            ]
+        )
+
+        updated = run(ThreadService(session).recompute_many([t1, t2, t1], now=NOW))
+
+        assert updated == [t1, t2]
+        assert session.execute.await_count == 4
 
     def test_returns_none_for_missing_thread(self):
-        session = make_async_session(get_return=None)
+        session = AsyncMock()
+        session.execute = AsyncMock(return_value=_exec_result([]))
         svc = ThreadService(session)
 
         assert run(svc.recompute(make_uuid(), now=NOW)) is None
+        assert session.execute.await_count == 1
 
 
 class TestRunLifecycle:

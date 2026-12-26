@@ -8,7 +8,22 @@ from datetime import UTC, datetime, timedelta
 
 from geoalchemy2.functions import ST_X, ST_Y
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import and_, func, select, true, update
+from sqlalchemy import (
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Uuid,
+    and_,
+    cast,
+    column,
+    func,
+    select,
+    true,
+    update,
+    values,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -117,6 +132,19 @@ class ThreadCandidate(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
+class ThreadSpec:
+    name: str
+    kind: ThreadKind = ThreadKind.DEVELOPING
+    description: str | None = None
+    entities: list[dict[str, object]] | None = None
+    keywords: list[str] | None = None
+    started_at: datetime | None = None
+    embedding: Sequence[float] | None = None
+    embedding_model: str | None = None
+    last_event_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ThreadMatch:
     candidate: ThreadCandidate
     score: float
@@ -145,6 +173,27 @@ class ThreadService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    def _build_thread(self, spec: ThreadSpec) -> Thread:
+        return Thread(
+            name=spec.name[:255],
+            name_norm=normalize_name(spec.name),
+            kind=spec.kind,
+            description=spec.description,
+            entities=spec.entities or [],
+            keywords=spec.keywords or [],
+            started_at=(
+                ensure_utc(spec.started_at) if spec.started_at is not None else None
+            ),
+            last_event_at=(
+                ensure_utc(spec.last_event_at)
+                if spec.last_event_at is not None
+                else None
+            ),
+            embedding=list(spec.embedding) if spec.embedding is not None else None,
+            embedding_model=spec.embedding_model,
+            event_count=0,
+        )
+
     async def create_thread(
         self,
         name: str,
@@ -158,24 +207,30 @@ class ThreadService:
         embedding_model: str | None = None,
         last_event_at: datetime | None = None,
     ) -> Thread:
-        thread = Thread(
-            name=name[:255],
-            name_norm=normalize_name(name),
-            kind=kind,
-            description=description,
-            entities=entities or [],
-            keywords=keywords or [],
-            started_at=ensure_utc(started_at) if started_at is not None else None,
-            last_event_at=(
-                ensure_utc(last_event_at) if last_event_at is not None else None
-            ),
-            embedding=list(embedding) if embedding is not None else None,
-            embedding_model=embedding_model,
-            event_count=0,
+        thread = self._build_thread(
+            ThreadSpec(
+                name=name,
+                kind=kind,
+                description=description,
+                entities=entities,
+                keywords=keywords,
+                started_at=started_at,
+                embedding=embedding,
+                embedding_model=embedding_model,
+                last_event_at=last_event_at,
+            )
         )
         self._session.add(thread)
         await self._session.flush()
         return thread
+
+    async def create_threads(self, specs: Sequence[ThreadSpec]) -> list[Thread]:
+        if not specs:
+            return []
+        threads = [self._build_thread(spec) for spec in specs]
+        self._session.add_all(threads)
+        await self._session.flush()
+        return threads
 
     async def get_thread(self, thread_id: uuid.UUID) -> Thread | None:
         return await self._session.get(Thread, thread_id)
@@ -280,21 +335,28 @@ class ThreadService:
         """Assign multiple events to threads and recompute each touched thread once."""
         if not assignments:
             return
-        moment = now or datetime.now(UTC)
-        by_thread: dict[uuid.UUID, list[uuid.UUID]] = {}
-        for event_id, thread_id in assignments:
-            by_thread.setdefault(thread_id, []).append(event_id)
+        moment = ensure_utc(now) if now is not None else datetime.now(UTC)
+        deduped = dict(assignments)
+        rows = list(deduped.items())
+        thread_ids = list(dict.fromkeys(thread_id for _, thread_id in rows))
 
-        for thread_id, event_ids in by_thread.items():
-            await self._session.execute(
-                update(Event)
-                .where(Event.id.in_(event_ids))
-                .values(thread_id=thread_id, last_updated_at=moment)
-                .execution_options(synchronize_session=False)
+        assign_values = values(
+            column("event_id", Uuid),
+            column("thread_id", Uuid),
+            name="thread_assignments",
+        ).data(rows)
+        await self._session.execute(
+            update(Event)
+            .where(Event.id == assign_values.c.event_id)
+            .values(
+                thread_id=assign_values.c.thread_id,
+                last_updated_at=moment,
             )
+            .execution_options(synchronize_session=False)
+        )
         await self._session.execute(
             update(Thread)
-            .where(Thread.id.in_(list(by_thread)))
+            .where(Thread.id.in_(thread_ids))
             .values(
                 status=ThreadStatus.ACTIVE,
                 last_event_at=moment,
@@ -302,13 +364,12 @@ class ThreadService:
             )
             .execution_options(synchronize_session=False)
         )
-        for thread_id in by_thread:
-            await self.recompute(thread_id, now=moment)
+        await self.recompute_many(thread_ids, now=moment)
 
     async def _thread_member_labels(
         self,
         event_ids: Sequence[uuid.UUID],
-    ) -> list[tuple[object, object]]:
+    ) -> list[tuple[uuid.UUID, object, object]]:
         if not event_ids:
             return []
         latest_label = (
@@ -320,102 +381,153 @@ class ThreadService:
             .lateral("latest_label")
         )
         stmt = (
-            select(latest_label.c.entities, latest_label.c.fact)
+            select(
+                EventMember.event_id,
+                latest_label.c.entities,
+                latest_label.c.fact,
+            )
             .select_from(EventMember)
             .join(latest_label, true())
             .where(EventMember.event_id.in_(event_ids))
             .where(EventMember.is_current.is_(True))
         )
         rows = (await self._session.execute(stmt)).all()
-        return [(row.entities, row.fact) for row in rows]
+        return [(row.event_id, row.entities, row.fact) for row in rows]
 
-    async def recompute(
+    async def recompute_many(
         self,
-        thread_id: uuid.UUID,
+        thread_ids: Sequence[uuid.UUID],
         *,
         now: datetime | None = None,
-    ) -> Thread | None:
-        moment = now or datetime.now(UTC)
-        thread = await self._session.get(Thread, thread_id)
-        if thread is None:
-            return None
+    ) -> list[uuid.UUID]:
+        unique_ids = list(dict.fromkeys(thread_ids))
+        if not unique_ids:
+            return []
 
-        stmt = (
-            select(
-                Event.id,
-                Event.importance_score,
-                Event.event_time,
-                Event.latest_published_at,
-                Event.first_reported_at,
+        moment = ensure_utc(now) if now is not None else datetime.now(UTC)
+        thread_rows = (
+            await self._session.execute(
+                select(Thread.id, Thread.name).where(Thread.id.in_(unique_ids))
             )
-            .where(Event.thread_id == thread_id)
-            .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
-            .where(Event.merged_into_id.is_(None))
-        )
-        rows = (await self._session.execute(stmt)).all()
-        event_ids = [row.id for row in rows]
-        label_rows = await self._thread_member_labels(event_ids)
+        ).all()
+        if not thread_rows:
+            return []
 
-        timestamps = [
-            ensure_utc(row.latest_published_at)
-            if row.latest_published_at is not None
-            else (
-                ensure_utc(row.event_time)
-                if row.event_time is not None
-                else ensure_utc(row.first_reported_at)
+        found_ids = [row.id for row in thread_rows]
+        event_rows = (
+            await self._session.execute(
+                select(
+                    Event.id,
+                    Event.thread_id,
+                    Event.importance_score,
+                    Event.event_time,
+                    Event.latest_published_at,
+                    Event.first_reported_at,
+                )
+                .where(Event.thread_id.in_(found_ids))
+                .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
+                .where(Event.merged_into_id.is_(None))
             )
-            for row in rows
-        ]
-        last_event_at = max(timestamps) if timestamps else None
-        age_hours = (
-            max(0.0, (ensure_utc(moment) - last_event_at).total_seconds() / 3600.0)
-            if last_event_at is not None
-            else 0.0
-        )
-        max_importance = max((row.importance_score for row in rows), default=0.0)
-        importance = max_importance * math.exp(
-            -age_hours / THREAD_IMPORTANCE_HALF_LIFE_HOURS
-        )
+        ).all()
 
-        entity_map: dict[str, str] = {}
-        keyword_counts: dict[str, int] = {}
-        for raw_entities, fact in label_rows:
-            if isinstance(raw_entities, (list, tuple)):
-                for entity in raw_entities:
-                    if not isinstance(entity, dict):
-                        continue
-                    name = entity.get("name")
-                    kind = entity.get("kind")
-                    if isinstance(name, str) and name.strip():
-                        entity_map.setdefault(
-                            name.strip(),
-                            kind if isinstance(kind, str) else "OTHER",
-                        )
-            if isinstance(fact, str) and fact:
-                for token in fact.casefold().split():
-                    cleaned = token.strip(".,;:!?()[]\"'")
-                    if len(cleaned) >= 5:
-                        keyword_counts[cleaned] = keyword_counts.get(cleaned, 0) + 1
-        top_entities = sorted(entity_map.items())[:12]
-        keywords = [
-            token
-            for token, _count in sorted(
-                keyword_counts.items(),
-                key=lambda item: (-item[1], item[0]),
-            )[:10]
-        ]
+        events_by_thread: dict[uuid.UUID, list[object]] = {}
+        event_to_thread: dict[uuid.UUID, uuid.UUID] = {}
+        for row in event_rows:
+            if row.thread_id is None:
+                continue
+            events_by_thread.setdefault(row.thread_id, []).append(row)
+            event_to_thread[row.id] = row.thread_id
 
-        thread.event_count = len(rows)
-        thread.last_event_at = last_event_at
-        thread.importance = round(importance, 2)
-        thread.entities = [{"name": name, "kind": kind} for name, kind in top_entities]
-        thread.keywords = keywords
-        thread.name_norm = normalize_name(thread.name)
+        label_rows = await self._thread_member_labels(list(event_to_thread))
+        labels_by_thread: dict[uuid.UUID, list[tuple[object, object]]] = {}
+        for event_id, raw_entities, fact in label_rows:
+            tid = event_to_thread.get(event_id)
+            if tid is not None:
+                labels_by_thread.setdefault(tid, []).append((raw_entities, fact))
+
+        update_rows: list[tuple[object, ...]] = []
+        for row in thread_rows:
+            t_events = events_by_thread.get(row.id, [])
+            timestamps = [
+                ensure_utc(ev.latest_published_at)
+                if ev.latest_published_at is not None
+                else (
+                    ensure_utc(ev.event_time)
+                    if ev.event_time is not None
+                    else ensure_utc(ev.first_reported_at)
+                )
+                for ev in t_events
+            ]
+            last_event_at = max(timestamps) if timestamps else None
+            age_hours = (
+                max(0.0, (moment - last_event_at).total_seconds() / 3600.0)
+                if last_event_at is not None
+                else 0.0
+            )
+            max_importance = max((ev.importance_score for ev in t_events), default=0.0)
+            importance = round(
+                max_importance
+                * math.exp(-age_hours / THREAD_IMPORTANCE_HALF_LIFE_HOURS),
+                2,
+            )
+            entity_map: dict[str, str] = {}
+            keyword_counts: dict[str, int] = {}
+            for raw_entities, fact in labels_by_thread.get(row.id, ()):
+                if isinstance(raw_entities, (list, tuple)):
+                    for entity in raw_entities:
+                        if not isinstance(entity, dict):
+                            continue
+                        name = entity.get("name")
+                        kind = entity.get("kind")
+                        if isinstance(name, str) and name.strip():
+                            entity_map.setdefault(
+                                name.strip(),
+                                kind if isinstance(kind, str) else "OTHER",
+                            )
+                if isinstance(fact, str) and fact:
+                    for token in fact.casefold().split():
+                        cleaned = token.strip(".,;:!?()[]\"'")
+                        if len(cleaned) >= 5:
+                            keyword_counts[cleaned] = keyword_counts.get(cleaned, 0) + 1
+
+            top_entities = [
+                {"name": name, "kind": kind}
+                for name, kind in sorted(entity_map.items())[:12]
+            ]
+            keywords = [
+                token
+                for token, _count in sorted(
+                    keyword_counts.items(),
+                    key=lambda item: (-item[1], item[0]),
+                )[:10]
+            ]
+            update_rows.append(
+                (
+                    row.id,
+                    len(t_events),
+                    last_event_at,
+                    importance,
+                    top_entities,
+                    keywords,
+                    normalize_name(row.name),
+                )
+            )
+
+        update_values = values(
+            column("thread_id", Uuid),
+            column("event_count", Integer),
+            column("last_event_at", DateTime(timezone=True)),
+            column("importance", Float),
+            column("entities", JSONB),
+            column("keywords", JSONB),
+            column("name_norm", String),
+            name="thread_stats",
+        ).data(update_rows)
 
         centroid_sq = (
             select(func.avg(Event.embedding))
             .where(
-                Event.thread_id == thread_id,
+                Event.thread_id == Thread.id,
                 Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
                 Event.merged_into_id.is_(None),
                 Event.embedding.is_not(None),
@@ -425,7 +537,7 @@ class ThreadService:
         embedding_model_sq = (
             select(Event.embedding_model)
             .where(
-                Event.thread_id == thread_id,
+                Event.thread_id == Thread.id,
                 Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]),
                 Event.merged_into_id.is_(None),
                 Event.embedding_model.is_not(None),
@@ -434,14 +546,36 @@ class ThreadService:
             .limit(1)
             .scalar_subquery()
         )
-        await self._session.flush()
         await self._session.execute(
             update(Thread)
-            .where(Thread.id == thread_id)
-            .values(embedding=centroid_sq, embedding_model=embedding_model_sq)
+            .where(Thread.id == update_values.c.thread_id)
+            .values(
+                event_count=update_values.c.event_count,
+                last_event_at=cast(
+                    update_values.c.last_event_at,
+                    DateTime(timezone=True),
+                ),
+                importance=update_values.c.importance,
+                entities=update_values.c.entities,
+                keywords=update_values.c.keywords,
+                name_norm=update_values.c.name_norm,
+                embedding=centroid_sq,
+                embedding_model=embedding_model_sq,
+            )
             .execution_options(synchronize_session=False)
         )
-        return thread
+        return found_ids
+
+    async def recompute(
+        self,
+        thread_id: uuid.UUID,
+        *,
+        now: datetime | None = None,
+    ) -> Thread | None:
+        updated = await self.recompute_many([thread_id], now=now)
+        if not updated:
+            return None
+        return await self.get_thread(thread_id)
 
     async def unthreaded_events(
         self,

@@ -30,6 +30,7 @@ from hermes_db.services.thread import (
     ThreadEventView,
     ThreadMatch,
     ThreadService,
+    ThreadSpec,
 )
 
 
@@ -60,5 +61,6 @@ __all__ = [
     "ThreadEventView",
     "ThreadMatch",
     "ThreadService",
+    "ThreadSpec",
     "reset_local_schema",
 ]
