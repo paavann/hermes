@@ -12,8 +12,19 @@ from hermes_ai import (
     RelationshipDirection,
     RelationshipKind,
 )
-from hermes_db.enums import ClusterDecisionKind, EventRelationshipType
-from hermes_db.queries.events import RelationshipAnchorEvent, canonical_pair_key
+from hermes_db.enums import (
+    ClusterDecisionKind,
+    EventRelationshipType,
+    VerificationStatus,
+)
+from hermes_db.queries.events import (
+    EventAggregate,
+    MergeRedirect,
+    RelationshipAnchorEvent,
+    RelationshipMergeEvent,
+    RelationshipWrite,
+    canonical_pair_key,
+)
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.relationship import (
@@ -451,7 +462,8 @@ class TestRelationshipStageRun:
                 )
                 rel_mod.pair_cosine_similarities = AsyncMock(return_value={})
                 rel_mod.existing_pair_hashes = AsyncMock(return_value={})
-                rel_mod.upsert_relationship = AsyncMock()
+                rel_mod.upsert_relationships = AsyncMock()
+                rel_mod.live_merge_events = AsyncMock(return_value={})
 
                 cache = cache_cls.return_value
                 cache.get_many = AsyncMock(return_value={})
@@ -463,11 +475,14 @@ class TestRelationshipStageRun:
             assert stats.counters["rejected_same_incident"] == 1
             assert stats.counters["rejected_unrelated"] == 1
 
-            upsert_kwargs = rel_mod.upsert_relationship.await_args.kwargs
-            assert upsert_kwargs["source_event_id"] == b_id
-            assert upsert_kwargs["target_event_id"] == a_id
-            assert upsert_kwargs["relationship_type"] == EventRelationshipType.REACTION
-            assert upsert_kwargs["confidence"] == 0.91
+            rel_mod.upsert_relationships.assert_awaited_once()
+            written_edges = rel_mod.upsert_relationships.await_args.args[1]
+            assert len(written_edges) == 1
+            assert isinstance(written_edges[0], RelationshipWrite)
+            assert written_edges[0].source_event_id == b_id
+            assert written_edges[0].target_event_id == a_id
+            assert written_edges[0].relationship_type == EventRelationshipType.REACTION
+            assert written_edges[0].confidence == 0.91
 
             saved_decisions = [
                 entry["decision"] for entry in cache.save_many.await_args.args[0]
@@ -476,7 +491,7 @@ class TestRelationshipStageRun:
                 ClusterDecisionKind.SAME,
                 ClusterDecisionKind.DIFFERENT,
             ]
-            session.commit.assert_awaited()
+            assert session.commit.await_count == 1
 
         asyncio.run(_test())
 
@@ -512,7 +527,7 @@ class TestRelationshipStageRun:
 
     def test_auto_merges_safe_same_incident_and_skips_thread_conflict(self) -> None:
         async def _test() -> None:
-            from hermes_db.enums import EventStatus, SelectionTier
+            from hermes_db.enums import EventStatus, ImpactLevel, SelectionTier
 
             a_id = uuid.UUID("00000000-0000-0000-0000-000000000011")
             b_id = uuid.UUID("00000000-0000-0000-0000-000000000012")
@@ -531,19 +546,23 @@ class TestRelationshipStageRun:
                 importance_score: float,
                 thread_id: uuid.UUID | None,
                 hours_offset: int = 0,
-            ) -> MagicMock:
-                ev = MagicMock()
-                ev.id = event_id
-                ev.merged_into_id = None
-                ev.status = EventStatus.ACTIVE
-                ev.selection_tier = SelectionTier.PRIMARY
-                ev.thread_id = thread_id
-                ev.article_count = article_count
-                ev.importance_score = importance_score
-                ev.first_reported_at = NOW + timedelta(hours=hours_offset)
-                return ev
+            ) -> RelationshipMergeEvent:
+                return RelationshipMergeEvent(
+                    id=event_id,
+                    status=EventStatus.ACTIVE,
+                    merged_into_id=None,
+                    selection_tier=SelectionTier.PRIMARY,
+                    thread_id=thread_id,
+                    article_count=article_count,
+                    importance_score=importance_score,
+                    first_reported_at=NOW + timedelta(hours=hours_offset),
+                    impact_level=ImpactLevel.MAJOR,
+                    event_time=NOW + timedelta(hours=hours_offset),
+                )
 
-            ev_a = _live_event(a_id, article_count=2, importance_score=50.0, thread_id=None)
+            ev_a = _live_event(
+                a_id, article_count=2, importance_score=50.0, thread_id=None
+            )
             ev_b = _live_event(
                 b_id,
                 article_count=1,
@@ -579,7 +598,15 @@ class TestRelationshipStageRun:
                 )
             )
             ctx, session = _context(_settings(), ai=ai)
-            session.get = AsyncMock(side_effect=[ev_a, ev_b, ev_c, ev_d])
+            aggregate = EventAggregate(
+                article_count=3,
+                source_count=2,
+                family_count=2,
+                independent_origin_count=2,
+                verification_status=VerificationStatus.CORROBORATED,
+                latest_published_at=NOW,
+                first_published_at=NOW,
+            )
 
             with (
                 patch(
@@ -603,24 +630,38 @@ class TestRelationshipStageRun:
                 )
                 rel_mod.pair_cosine_similarities = AsyncMock(return_value={})
                 rel_mod.existing_pair_hashes = AsyncMock(return_value={})
-                rel_mod.upsert_relationship = AsyncMock()
+                rel_mod.upsert_relationships = AsyncMock()
+                rel_mod.live_merge_events = AsyncMock(
+                    return_value={
+                        a_id: ev_a,
+                        b_id: ev_b,
+                        c_id: ev_c,
+                        d_id: ev_d,
+                    }
+                )
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
-                merge_mod.merge = AsyncMock(return_value=True)
-                scoring_mod.rescore = AsyncMock()
+                merge_mod.apply_merges = AsyncMock(return_value={a_id: aggregate})
+                scoring_mod.rescore_events = AsyncMock(return_value=[])
 
                 stats = await RelationshipStage().run(ctx)
 
             assert stats.counters["merged_same_incident"] == 1
             assert stats.counters["rejected_same_incident"] == 1
-            merge_mod.merge.assert_awaited_once_with(
+            merge_mod.apply_merges.assert_awaited_once_with(
                 session,
-                survivor_id=a_id,
-                loser_id=b_id,
-                reason="rel:same_incident",
-                now=merge_mod.merge.await_args.kwargs["now"],
+                [
+                    MergeRedirect(
+                        loser_id=b_id,
+                        survivor_id=a_id,
+                        reason="rel:same_incident",
+                    )
+                ],
+                inherited_threads={},
+                now=merge_mod.apply_merges.await_args.kwargs["now"],
             )
-            scoring_mod.rescore.assert_awaited_once()
-            rel_mod.upsert_relationship.assert_not_awaited()
+            scoring_mod.rescore_events.assert_awaited_once()
+            rel_mod.upsert_relationships.assert_not_awaited()
+            assert session.commit.await_count == 1
 
         asyncio.run(_test())

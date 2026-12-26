@@ -3,7 +3,7 @@ import hashlib
 import logging
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from hermes_ai import (
@@ -18,11 +18,15 @@ from hermes_db.enums import (
     EventStatus,
     SelectionTier,
 )
-from hermes_db.models.events.event import Event
-from hermes_db.queries.events import merge, relationships
-from hermes_db.queries.events.relationships import (
+from hermes_db.queries.events import (
+    EventState,
+    MergeRedirect,
     RelationshipAnchorEvent,
+    RelationshipMergeEvent,
+    RelationshipWrite,
     canonical_pair_key,
+    merge,
+    relationships,
 )
 from hermes_db.services import (
     ClusterDecisionEntry,
@@ -62,43 +66,36 @@ class _CandidatePair:
     pair_hash: str
 
 
-@dataclass(slots=True)
-class _RunState:
-    since: datetime
-    merged_ids: set[uuid.UUID] = field(default_factory=set)
-    stats: StageStats = field(default_factory=StageStats)
-
-
 class RelationshipStage:
     name = StageName.RELATIONSHIP
 
     async def run(self, ctx: JobContext) -> StageStats:
         settings = ctx.settings
         now = datetime.now(UTC)
-        state = _RunState(since=now - timedelta(days=settings.RELATIONSHIP_WINDOW_DAYS))
+        since = now - timedelta(days=settings.RELATIONSHIP_WINDOW_DAYS)
+        stats = StageStats()
 
         async with ctx.session_factory() as session:
             anchors = await relationships.recent_anchor_events(
                 session,
-                since=state.since,
+                since=since,
                 limit=settings.RELATIONSHIP_EVENT_LIMIT,
             )
-            state.stats.add("events", len(anchors))
+            stats.add("events", len(anchors))
             if len(anchors) < 2:
-                return state.stats
+                return stats
 
             raw_pairs = await self._recall_pairs(
                 ctx,
                 session,
                 anchors,
-                since=state.since,
+                since=since,
             )
-            state.stats.add("pairs_recalled", len(raw_pairs))
+            stats.add("pairs_recalled", len(raw_pairs))
             if not raw_pairs:
-                return state.stats
+                return stats
 
-            classifier = ctx.require_ai().relationships
-            prompt_version = classifier.prompt_version
+            prompt_version = ctx.require_ai().relationships.prompt_version
             ordered_pairs = [
                 _build_candidate_pair(
                     left, right, similarity, entity_matches, prompt_version
@@ -109,22 +106,26 @@ class RelationshipStage:
                 session,
                 [pair.key for pair in ordered_pairs],
             )
-            remaining_pairs: list[_CandidatePair] = []
-            for pair in ordered_pairs:
-                if existing_hashes.get(pair.key) == pair.pair_hash:
-                    state.stats.add("skipped_existing")
-                    continue
-                remaining_pairs.append(pair)
+            remaining_pairs = [
+                pair
+                for pair in ordered_pairs
+                if existing_hashes.get(pair.key) != pair.pair_hash
+            ]
+            skipped_existing = len(ordered_pairs) - len(remaining_pairs)
+            if skipped_existing:
+                stats.add("skipped_existing", skipped_existing)
 
             cached_by_hash = await ClusterDecisionService(session).get_many(
                 [pair.pair_hash for pair in remaining_pairs]
             )
-            uncached: list[_CandidatePair] = []
-            for pair in remaining_pairs:
-                if pair.pair_hash in cached_by_hash:
-                    state.stats.add("skipped_cached")
-                    continue
-                uncached.append(pair)
+            uncached = [
+                pair
+                for pair in remaining_pairs
+                if pair.pair_hash not in cached_by_hash
+            ]
+            skipped_cached = len(remaining_pairs) - len(uncached)
+            if skipped_cached:
+                stats.add("skipped_cached", skipped_cached)
 
         uncached.sort(
             key=lambda pair: (pair.similarity, pair.entity_matches),
@@ -132,12 +133,12 @@ class RelationshipStage:
         )
         allowed = uncached[: settings.RELATIONSHIP_LLM_PAIRS_PER_RUN]
         if len(allowed) < len(uncached):
-            state.stats.add("pairs_deferred", len(uncached) - len(allowed))
+            stats.add("pairs_deferred", len(uncached) - len(allowed))
         if not allowed:
-            return state.stats
+            return stats
 
-        await self._classify_and_persist(ctx, allowed, state)
-        return state.stats
+        await self._classify_and_persist(ctx, allowed, stats, now=now)
+        return stats
 
     async def _recall_pairs(
         self,
@@ -273,21 +274,27 @@ class RelationshipStage:
         self,
         ctx: JobContext,
         pairs: Sequence[_CandidatePair],
-        state: _RunState,
+        stats: StageStats,
+        *,
+        now: datetime,
     ) -> None:
         settings = ctx.settings
         classifier = ctx.require_ai().relationships
         prompt_version = classifier.prompt_version
 
+        edge_writes: list[RelationshipWrite] = []
+        same_incident_candidates: list[tuple[_CandidatePair, float]] = []
+        cache_entries: list[ClusterDecisionEntry] = []
+
         for batch in batched(pairs, settings.RELATIONSHIP_BATCH_SIZE, strict=False):
             try:
                 ctx.budget.reserve_llm_calls(1)
             except BudgetExhaustedError:
-                state.stats.add("budget_exhausted")
+                stats.add("budget_exhausted")
                 logger.warning("llm budget exhausted during relationship discovery.")
                 break
 
-            state.stats.add("classification_calls")
+            stats.add("classification_calls")
             inputs = [
                 RelationshipEvalInput(
                     index=index,
@@ -298,93 +305,212 @@ class RelationshipStage:
             ]
             response = await classifier.classify(inputs)
             if response is None:
-                state.stats.add("classification_failed")
+                stats.add("classification_failed")
                 continue
 
             by_index = {decision.index: decision for decision in response.decisions}
-            try:
-                async with ctx.session_factory() as session:
-                    cache_entries: list[ClusterDecisionEntry] = []
-                    for index, pair in enumerate(batch):
-                        decision = by_index.get(index)
-                        if decision is None:
-                            state.stats.add("classification_missing")
-                            continue
+            for index, pair in enumerate(batch):
+                decision = by_index.get(index)
+                if decision is None:
+                    stats.add("classification_missing")
+                    continue
 
-                        if (
-                            pair.left.id in state.merged_ids
-                            or pair.right.id in state.merged_ids
-                        ):
-                            continue
+                if decision.relationship == RelationshipKind.SAME_INCIDENT:
+                    same_incident_candidates.append((pair, decision.confidence))
+                    cache_entries.append(
+                        {
+                            "pair_hash": pair.pair_hash,
+                            "decision": ClusterDecisionKind.SAME,
+                            "confidence": decision.confidence,
+                            "model": classifier.model_name,
+                            "prompt_version": prompt_version,
+                        }
+                    )
+                    continue
 
-                        if decision.relationship == RelationshipKind.SAME_INCIDENT:
-                            merged = await _try_auto_merge_same_incident(
-                                session=session,
-                                pair=pair,
-                                confidence=decision.confidence,
-                                min_confidence=settings.RELATIONSHIP_MIN_CONFIDENCE,
-                                merged_ids=state.merged_ids,
-                            )
-                            cache_entries.append(
-                                {
-                                    "pair_hash": pair.pair_hash,
-                                    "decision": ClusterDecisionKind.SAME,
-                                    "confidence": decision.confidence,
-                                    "model": classifier.model_name,
-                                    "prompt_version": prompt_version,
-                                }
-                            )
-                            state.stats.add(
-                                "merged_same_incident"
-                                if merged
-                                else "rejected_same_incident"
-                            )
-                            continue
+                if (
+                    decision.relationship not in _PERSISTABLE_KINDS
+                    or decision.confidence < settings.RELATIONSHIP_MIN_CONFIDENCE
+                    or not decision.rationale.strip()
+                ):
+                    cache_entries.append(
+                        {
+                            "pair_hash": pair.pair_hash,
+                            "decision": ClusterDecisionKind.DIFFERENT,
+                            "confidence": decision.confidence,
+                            "model": classifier.model_name,
+                            "prompt_version": prompt_version,
+                        }
+                    )
+                    stats.add("rejected_unrelated")
+                    continue
 
-                        if (
-                            decision.relationship not in _PERSISTABLE_KINDS
-                            or decision.confidence
-                            < settings.RELATIONSHIP_MIN_CONFIDENCE
-                            or not decision.rationale.strip()
-                        ):
-                            cache_entries.append(
-                                {
-                                    "pair_hash": pair.pair_hash,
-                                    "decision": ClusterDecisionKind.DIFFERENT,
-                                    "confidence": decision.confidence,
-                                    "model": classifier.model_name,
-                                    "prompt_version": prompt_version,
-                                }
-                            )
-                            state.stats.add("rejected_unrelated")
-                            continue
-
-                        source_id, target_id = (
-                            (pair.right.id, pair.left.id)
-                            if decision.direction == RelationshipDirection.RIGHT_TO_LEFT
-                            else (pair.left.id, pair.right.id)
-                        )
-                        await relationships.upsert_relationship(
-                            session,
-                            source_event_id=source_id,
-                            target_event_id=target_id,
-                            relationship_type=EventRelationshipType(
-                                decision.relationship.value
-                            ),
-                            confidence=decision.confidence,
-                            rationale=decision.rationale,
-                            pair_hash=pair.pair_hash,
-                        )
-                        state.stats.add("relationships_saved")
-                    await ClusterDecisionService(session).save_many(cache_entries)
-                    await session.commit()
-            except Exception as exc:
-                logger.error(
-                    "persisting relationship batch failed: %s.",
-                    format_error(exc),
-                    exc_info=True,
+                source_id, target_id = (
+                    (pair.right.id, pair.left.id)
+                    if decision.direction == RelationshipDirection.RIGHT_TO_LEFT
+                    else (pair.left.id, pair.right.id)
                 )
-                state.stats.add("persist_errors")
+                edge_writes.append(
+                    RelationshipWrite(
+                        source_event_id=source_id,
+                        target_event_id=target_id,
+                        relationship_type=EventRelationshipType(
+                            decision.relationship.value
+                        ),
+                        confidence=decision.confidence,
+                        rationale=decision.rationale,
+                        pair_hash=pair.pair_hash,
+                    )
+                )
+
+        if not edge_writes and not same_incident_candidates and not cache_entries:
+            return
+
+        try:
+            async with ctx.session_factory() as session:
+                if edge_writes:
+                    await relationships.upsert_relationships(
+                        session,
+                        edge_writes,
+                        now=now,
+                    )
+                    stats.add("relationships_saved", len(edge_writes))
+
+                if same_incident_candidates:
+                    await _apply_same_incident_merges(
+                        session,
+                        same_incident_candidates,
+                        min_confidence=settings.RELATIONSHIP_MIN_CONFIDENCE,
+                        now=now,
+                        stats=stats,
+                    )
+
+                if cache_entries:
+                    await ClusterDecisionService(session).save_many(cache_entries)
+                await session.commit()
+        except Exception as exc:
+            logger.error(
+                "persisting relationship batch failed: %s.",
+                format_error(exc),
+                exc_info=True,
+            )
+            stats.add("persist_errors")
+
+
+async def _apply_same_incident_merges(
+    session: AsyncSession,
+    candidates: Sequence[tuple[_CandidatePair, float]],
+    *,
+    min_confidence: float,
+    now: datetime,
+    stats: StageStats,
+) -> None:
+    """Validate live guards once and batch-merge approved SAME_INCIDENT pairs."""
+    confident = [
+        pair for pair, confidence in candidates if confidence >= min_confidence
+    ]
+    rejected = len(candidates) - len(confident)
+    if not confident:
+        stats.add("rejected_same_incident", rejected)
+        return
+
+    live_ids = [
+        event_id
+        for pair in confident
+        for event_id in (pair.left.id, pair.right.id)
+    ]
+    live_events = await relationships.live_merge_events(session, live_ids)
+    effective_threads = {
+        event_id: event.thread_id for event_id, event in live_events.items()
+    }
+    merged_ids: set[uuid.UUID] = set()
+    redirects: list[MergeRedirect] = []
+
+    for pair in confident:
+        left_ev = live_events.get(pair.left.id)
+        right_ev = live_events.get(pair.right.id)
+        if not _can_auto_merge(left_ev, right_ev, merged_ids, effective_threads):
+            rejected += 1
+            continue
+        assert left_ev is not None and right_ev is not None
+
+        survivor, loser = _pick_merge_survivor(left_ev, right_ev)
+        if (
+            effective_threads.get(survivor.id) is None
+            and effective_threads.get(loser.id) is not None
+        ):
+            effective_threads[survivor.id] = effective_threads[loser.id]
+        merged_ids.add(loser.id)
+        redirects.append(
+            MergeRedirect(
+                loser_id=loser.id,
+                survivor_id=survivor.id,
+                reason="rel:same_incident",
+            )
+        )
+
+    if not redirects:
+        if rejected:
+            stats.add("rejected_same_incident", rejected)
+        return
+
+    parent = {item.loser_id: item.survivor_id for item in redirects}
+
+    def root_of(event_id: uuid.UUID) -> uuid.UUID:
+        while event_id in parent:
+            event_id = parent[event_id]
+        return event_id
+
+    inherited_threads: dict[uuid.UUID, uuid.UUID] = {}
+    for item in redirects:
+        root_id = root_of(item.survivor_id)
+        root_ev = live_events[root_id]
+        loser_ev = live_events[item.loser_id]
+        if (
+            root_ev.thread_id is None
+            and loser_ev.thread_id is not None
+            and root_id not in inherited_threads
+        ):
+            inherited_threads[root_id] = loser_ev.thread_id
+
+    aggregates = await merge.apply_merges(
+        session,
+        redirects,
+        inherited_threads=inherited_threads,
+        now=now,
+    )
+    applied = [item for item in redirects if root_of(item.survivor_id) in aggregates]
+    rejected += len(redirects) - len(applied)
+    if rejected:
+        stats.add("rejected_same_incident", rejected)
+    if applied:
+        stats.add("merged_same_incident", len(applied))
+
+    survivor_states = [
+        EventState(
+            id=survivor_id,
+            impact_level=live_events[survivor_id].impact_level,
+            verification_status=aggregate.verification_status,
+            latest_published_at=aggregate.latest_published_at,
+            event_time=live_events[survivor_id].event_time,
+            selection_tier=live_events[survivor_id].selection_tier,
+        )
+        for survivor_id, aggregate in aggregates.items()
+    ]
+    if survivor_states:
+        await event_scoring.rescore_events(session, survivor_states, now=now)
+
+    affected_threads = {
+        thread_id
+        for item in applied
+        for thread_id in (
+            live_events[root_of(item.survivor_id)].thread_id,
+            live_events[item.loser_id].thread_id,
+        )
+        if thread_id is not None
+    }
+    if affected_threads:
+        await ThreadService(session).recompute_many(sorted(affected_threads), now=now)
 
 
 def _ordered_pair(
@@ -460,51 +586,11 @@ def _event_side(event: RelationshipAnchorEvent) -> RelationshipEventSide:
     )
 
 
-async def _try_auto_merge_same_incident(
-    *,
-    session: AsyncSession,
-    pair: _CandidatePair,
-    confidence: float,
-    min_confidence: float,
-    merged_ids: set[uuid.UUID],
-) -> bool:
-    """Merge an unmerged SAME_INCIDENT pair only when live DB safety guards hold."""
-    if confidence < min_confidence:
-        return False
-    left_ev = await session.get(Event, pair.left.id)
-    right_ev = await session.get(Event, pair.right.id)
-    if not _can_auto_merge(left_ev, right_ev, merged_ids):
-        return False
-    assert left_ev is not None and right_ev is not None
-
-    survivor, loser = _pick_merge_survivor(left_ev, right_ev)
-    moment = datetime.now(UTC)
-    affected_threads = {
-        tid for tid in (survivor.thread_id, loser.thread_id) if tid is not None
-    }
-    merged = await merge.merge(
-        session,
-        survivor_id=survivor.id,
-        loser_id=loser.id,
-        reason="rel:same_incident",
-        now=moment,
-    )
-    if not merged:
-        return False
-
-    await event_scoring.rescore(session, survivor.id, now=moment)
-    if affected_threads:
-        thread_service = ThreadService(session)
-        for thread_id in affected_threads:
-            await thread_service.recompute(thread_id, now=moment)
-    merged_ids.add(loser.id)
-    return True
-
-
 def _can_auto_merge(
-    left: Event | None,
-    right: Event | None,
+    left: RelationshipMergeEvent | None,
+    right: RelationshipMergeEvent | None,
     merged_ids: set[uuid.UUID],
+    effective_threads: dict[uuid.UUID, uuid.UUID | None],
 ) -> bool:
     if left is None or right is None or left.id == right.id:
         return False
@@ -518,14 +604,19 @@ def _can_auto_merge(
             return False
         if event.selection_tier == SelectionTier.DROP:
             return False
+    left_thread = effective_threads.get(left.id)
+    right_thread = effective_threads.get(right.id)
     return not (
-        left.thread_id is not None
-        and right.thread_id is not None
-        and left.thread_id != right.thread_id
+        left_thread is not None
+        and right_thread is not None
+        and left_thread != right_thread
     )
 
 
-def _pick_merge_survivor(left: Event, right: Event) -> tuple[Event, Event]:
+def _pick_merge_survivor(
+    left: RelationshipMergeEvent,
+    right: RelationshipMergeEvent,
+) -> tuple[RelationshipMergeEvent, RelationshipMergeEvent]:
     left_key = (
         left.article_count,
         float(left.importance_score),
