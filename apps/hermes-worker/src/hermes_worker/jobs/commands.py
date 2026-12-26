@@ -1,12 +1,10 @@
 import logging
-from datetime import datetime
 from collections.abc import Sequence
-
+from datetime import datetime
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import create_job_context
 from hermes_worker.jobs.locks import LockName
 from hermes_worker.jobs.stages.events.cluster import ClusterStage
-from hermes_worker.jobs.stages.events.consolidate import ConsolidateStage
 from hermes_worker.jobs.stages.events.describe import DescribeStage
 from hermes_worker.jobs.stages.events.reconcile import ReconcileStage
 from hermes_worker.jobs.stages.events.relationship import RelationshipStage
@@ -60,7 +58,6 @@ async def run_build_events(settings: Settings) -> None:
                 ScoreStage(),
                 ReconcileStage(),
                 ThreadStage(),
-                ConsolidateStage(),
                 RelationshipStage(),
             ),
             lock_name=LockName.BUILD_EVENTS,

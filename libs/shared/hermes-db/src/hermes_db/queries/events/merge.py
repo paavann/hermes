@@ -1,22 +1,46 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from geoalchemy2.functions import ST_X, ST_Y
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import Select, and_, delete, func, or_, select, true, update
+from sqlalchemy import (
+    Select,
+    String,
+    Uuid,
+    and_,
+    column,
+    delete,
+    func,
+    or_,
+    select,
+    true,
+    update,
+    values,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hermes_db.enums import EventScope, EventStatus, EventTlStatus
+from hermes_db.enums import (
+    EventScope,
+    EventStatus,
+    EventTlStatus,
+    ImpactLevel,
+    SelectionTier,
+)
 from hermes_db.models.articles.article import Article
 from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.models.events.event import Event
 from hermes_db.models.events.event_member import EventMember
 from hermes_db.models.events.event_relationship import EventRelationship
 from hermes_db.models.events.event_tl import EventTl
-from hermes_db.queries.events.membership import recompute
+from hermes_db.queries.events.membership import (
+    EventAggregate,
+    recompute,
+    recompute_many,
+)
 from hermes_db.utils.datetime import ensure_utc
 
 
@@ -42,6 +66,8 @@ class EventPairState(BaseModel):
     thread_id: uuid.UUID | None = None
     status: EventStatus
     scope: EventScope = EventScope.COUNTRY
+    impact_level: ImpactLevel = ImpactLevel.MODERATE
+    selection_tier: SelectionTier = SelectionTier.PRIMARY
     actors: tuple[dict[str, object], ...] = ()
 
     @field_validator(
@@ -81,6 +107,8 @@ def _state_select() -> Select[tuple[object, ...]]:
         Event.thread_id,
         Event.status,
         Event.scope,
+        Event.impact_level,
+        Event.selection_tier,
         Event.actors,
     )
 
@@ -110,7 +138,6 @@ async def recent_states(
     since: datetime,
     limit: int = 200,
 ) -> list[EventPairState]:
-    """Load recently updated active/stale events for duplicate reconciliation."""
     stmt = (
         _state_select()
         .where(Event.status.in_([EventStatus.ACTIVE, EventStatus.STALE]))
@@ -237,6 +264,57 @@ async def candidate_entities(
             if isinstance(name, str) and name.strip():
                 target.add(name.strip().casefold())
     return grouped
+
+
+async def member_pair_inputs(
+    session: AsyncSession,
+    event_ids: Sequence[uuid.UUID],
+) -> tuple[dict[uuid.UUID, frozenset[uuid.UUID]], dict[uuid.UUID, set[str]]]:
+    """Load syndication families and normalized label entities in one query."""
+    families: dict[uuid.UUID, set[uuid.UUID]] = {
+        event_id: set() for event_id in event_ids
+    }
+    entities: dict[uuid.UUID, set[str]] = {event_id: set() for event_id in event_ids}
+    if not event_ids:
+        return {}, entities
+
+    latest_label = (
+        select(ArticleLabel.entities)
+        .where(ArticleLabel.article_id == EventMember.article_id)
+        .order_by(ArticleLabel.created_at.desc())
+        .limit(1)
+        .correlate(EventMember)
+        .lateral("latest_label")
+    )
+    stmt = (
+        select(
+            EventMember.event_id,
+            Article.family_id,
+            latest_label.c.entities,
+        )
+        .select_from(EventMember)
+        .join(Article, Article.id == EventMember.article_id)
+        .outerjoin(latest_label, true())
+        .where(EventMember.event_id.in_(event_ids))
+        .where(EventMember.is_current.is_(True))
+    )
+    for row in (await session.execute(stmt)).all():
+        if row.family_id is not None:
+            families.setdefault(row.event_id, set()).add(row.family_id)
+        raw_entities = row.entities
+        if not isinstance(raw_entities, (list, tuple)):
+            continue
+        target = entities.setdefault(row.event_id, set())
+        for entity in raw_entities:
+            if not isinstance(entity, dict):
+                continue
+            name = entity.get("name")
+            if isinstance(name, str) and name.strip():
+                target.add(name.strip().casefold())
+    return (
+        {event_id: frozenset(values) for event_id, values in families.items()},
+        entities,
+    )
 
 
 async def _repoint_relationships(
@@ -381,3 +459,219 @@ async def merge(
     survivor.version += 1
     survivor.last_updated_at = moment
     return True
+
+
+@dataclass(frozen=True, slots=True)
+class MergeRedirect:
+    """Single duplicate redirect from loser event into canonical survivor."""
+
+    loser_id: uuid.UUID
+    survivor_id: uuid.UUID
+    reason: str
+
+
+def _collapse_redirects(redirects: Sequence[MergeRedirect]) -> list[MergeRedirect]:
+    """Compress transitive redirect hops so every survivor is a root target."""
+    raw_target = {item.loser_id: item.survivor_id for item in redirects}
+    resolved: dict[uuid.UUID, MergeRedirect] = {}
+    for item in redirects:
+        target = item.survivor_id
+        seen = {item.loser_id}
+        while target in raw_target and target not in seen:
+            seen.add(target)
+            target = raw_target[target]
+        if target != item.loser_id:
+            resolved[item.loser_id] = MergeRedirect(
+                loser_id=item.loser_id,
+                survivor_id=target,
+                reason=item.reason,
+            )
+    return list(resolved.values())
+
+
+async def _repoint_many_relationships(
+    session: AsyncSession,
+    loser_to_survivor: Mapping[uuid.UUID, uuid.UUID],
+    affected_ids: Sequence[uuid.UUID],
+) -> None:
+    """Bulk-repoint relationship edges for merged losers without violating uniqueness."""
+    stmt = select(EventRelationship).where(
+        or_(
+            EventRelationship.source_event_id.in_(affected_ids),
+            EventRelationship.target_event_id.in_(affected_ids),
+        )
+    )
+    edges = list((await session.execute(stmt)).scalars().all())
+    if not edges:
+        return
+
+    # Keep pre-existing survivor edges ahead of moved loser edges on collision.
+    edges.sort(
+        key=lambda edge: (
+            edge.source_event_id in loser_to_survivor
+            or edge.target_event_id in loser_to_survivor,
+            edge.id,
+        )
+    )
+    seen_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    delete_ids: list[uuid.UUID] = []
+    repoint_rows: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []
+
+    for edge in edges:
+        new_src = loser_to_survivor.get(edge.source_event_id, edge.source_event_id)
+        new_tgt = loser_to_survivor.get(edge.target_event_id, edge.target_event_id)
+        if new_src == new_tgt:
+            delete_ids.append(edge.id)
+            continue
+        pair_key = (new_src, new_tgt) if new_src < new_tgt else (new_tgt, new_src)
+        if pair_key in seen_pairs:
+            delete_ids.append(edge.id)
+            continue
+        seen_pairs.add(pair_key)
+        if (new_src, new_tgt) != (edge.source_event_id, edge.target_event_id):
+            repoint_rows.append((edge.id, new_src, new_tgt))
+
+    if delete_ids:
+        await session.execute(
+            delete(EventRelationship).where(EventRelationship.id.in_(delete_ids))
+        )
+    if repoint_rows:
+        repoint_values = values(
+            column("id", Uuid),
+            column("source_event_id", Uuid),
+            column("target_event_id", Uuid),
+            name="repoint_relationships",
+        ).data(repoint_rows)
+        await session.execute(
+            update(EventRelationship)
+            .where(EventRelationship.id == repoint_values.c.id)
+            .values(
+                source_event_id=repoint_values.c.source_event_id,
+                target_event_id=repoint_values.c.target_event_id,
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+
+async def apply_merges(
+    session: AsyncSession,
+    redirects: Sequence[MergeRedirect],
+    *,
+    inherited_threads: Mapping[uuid.UUID, uuid.UUID] | None = None,
+    now: datetime | None = None,
+) -> dict[uuid.UUID, EventAggregate]:
+    """Merge a batch of loser events into canonical survivors in set-based queries."""
+    resolved = _collapse_redirects(redirects)
+    if not resolved:
+        return {}
+
+    moment = ensure_utc(now) if now is not None else datetime.now(UTC)
+    loser_values = values(
+        column("loser_id", Uuid),
+        column("survivor_id", Uuid),
+        column("reason", String),
+        name="merge_losers",
+    ).data(
+        [(item.loser_id, item.survivor_id, item.reason[:500]) for item in resolved]
+    )
+    retired_stmt = (
+        update(Event)
+        .where(Event.id == loser_values.c.loser_id)
+        .where(Event.merged_into_id.is_(None))
+        .where(Event.status != EventStatus.MERGED)
+        .values(
+            status=EventStatus.MERGED,
+            merged_into_id=loser_values.c.survivor_id,
+            merged_at=moment,
+            merge_reason=loser_values.c.reason,
+            thread_id=None,
+            article_count=0,
+            source_count=0,
+            family_count=0,
+            independent_origin_count=0,
+            embedding=None,
+            embedding_model=None,
+            version=Event.version + 1,
+        )
+        .returning(Event.id)
+        .execution_options(synchronize_session=False)
+    )
+    retired_ids = set((await session.execute(retired_stmt)).scalars().all())
+    active_redirects = [item for item in resolved if item.loser_id in retired_ids]
+    if not active_redirects:
+        return {}
+
+    redirect_rows = [(item.loser_id, item.survivor_id) for item in active_redirects]
+    redirect_values = values(
+        column("loser_id", Uuid),
+        column("survivor_id", Uuid),
+        name="merge_redirects",
+    ).data(redirect_rows)
+
+    await session.execute(
+        update(EventMember)
+        .where(EventMember.event_id == redirect_values.c.loser_id)
+        .where(EventMember.is_current.is_(True))
+        .values(event_id=redirect_values.c.survivor_id)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(Article)
+        .where(Article.event_id == redirect_values.c.loser_id)
+        .values(event_id=redirect_values.c.survivor_id)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(EventTl)
+        .where(EventTl.event_id.in_(retired_ids))
+        .values(
+            status=EventTlStatus.FAILED,
+            nodes=[],
+            edges=[],
+            tl_summary="",
+            event_version=None,
+            generated_at=moment,
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+    loser_to_survivor = {item.loser_id: item.survivor_id for item in active_redirects}
+    survivor_ids = list(dict.fromkeys(item.survivor_id for item in active_redirects))
+    await _repoint_many_relationships(
+        session,
+        loser_to_survivor,
+        [*retired_ids, *survivor_ids],
+    )
+
+    aggregates = await recompute_many(session, survivor_ids, now=moment)
+
+    thread_lookup = inherited_threads or {}
+    if any(thread_lookup.get(sid) is not None for sid in survivor_ids):
+        survivor_values = values(
+            column("id", Uuid),
+            column("thread_id", Uuid),
+            name="merge_survivors",
+        ).data([(sid, thread_lookup.get(sid)) for sid in survivor_ids])
+        await session.execute(
+            update(Event)
+            .where(Event.id == survivor_values.c.id)
+            .values(
+                member_hash=None,
+                thread_id=func.coalesce(Event.thread_id, survivor_values.c.thread_id),
+                last_updated_at=moment,
+                version=Event.version + 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
+    else:
+        await session.execute(
+            update(Event)
+            .where(Event.id.in_(survivor_ids))
+            .values(
+                member_hash=None,
+                last_updated_at=moment,
+                version=Event.version + 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
+    return aggregates

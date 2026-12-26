@@ -9,8 +9,13 @@ from hermes_ai import (
     PairJudgeResponse,
     PairJudgment,
 )
-from hermes_db.enums import EventScope, EventStatus
-from hermes_db.queries.events import EventPairState, canonical_pair_key
+from hermes_db.enums import EventScope, EventStatus, VerificationStatus
+from hermes_db.queries.events import (
+    EventAggregate,
+    EventPairState,
+    MergeRedirect,
+    canonical_pair_key,
+)
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.reconcile import (
@@ -18,7 +23,7 @@ from hermes_worker.jobs.stages.events.reconcile import (
     _candidate_pairs,
     _event_side,
     _pair_hash,
-    _survivor,
+    _survivor_rank,
 )
 
 
@@ -182,44 +187,17 @@ class TestCandidatePairs:
 
 
 class TestSurvivor:
-    def _pair(self, left: EventPairState, right: EventPairState):
-        from hermes_worker.services.pair_score import PairScore
-
-        return MagicMock(
-            left=left,
-            right=right,
-            score=PairScore(score=0.9, components={}),
-        )
-
     def test_prefers_more_members(self) -> None:
         left = _state(article_count=1)
         right = _state(article_count=5)
 
-        survivor, loser = _survivor(self._pair(left, right), {})
-
-        assert survivor is right
-        assert loser is left
-
-    def test_uses_updated_counts(self) -> None:
-        left = _state(article_count=1)
-        right = _state(article_count=1)
-
-        survivor, loser = _survivor(
-            self._pair(left, right),
-            {left.id: 7, right.id: 2},
-        )
-
-        assert survivor is left
-        assert loser is right
+        assert max([left, right], key=_survivor_rank) is right
 
     def test_breaks_ties_by_older_first_report(self) -> None:
-        older = _state(first_reported_at=NOW - timedelta(hours=2))
-        newer = _state(first_reported_at=NOW)
+        older = _state(article_count=2, first_reported_at=NOW - timedelta(hours=2))
+        newer = _state(article_count=2, first_reported_at=NOW)
 
-        survivor, loser = _survivor(self._pair(newer, older), {})
-
-        assert survivor is older
-        assert loser is newer
+        assert max([newer, older], key=_survivor_rank) is older
 
 
 class TestPairHash:
@@ -271,11 +249,9 @@ class TestJudgeBudget:
 
             ctx, _session = _context(_settings(), budget=0, ai=ai)
             stage = ReconcileStage()
-            state = MagicMock()
-            state.judged_pairs = 0
             from hermes_worker.jobs.stages.types import StageStats
 
-            state.stats = StageStats()
+            stats = StageStats()
 
             pair = MagicMock()
             pair.left = _state()
@@ -295,10 +271,11 @@ class TestJudgeBudget:
                 "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
             ) as cache_cls:
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
-                decisions = await stage._judge_gray(ctx, [pair], state)
+                decisions, cache_entries = await stage._judge_gray(ctx, [pair], stats)
 
             assert decisions == {}
-            assert state.stats.counters["judge_budget_spent"] == 1
+            assert cache_entries == []
+            assert stats.counters["judge_budget_spent"] == 1
             judge.decide_merge.assert_not_awaited()
 
         asyncio.run(_test())
@@ -313,8 +290,7 @@ class TestReconcileRun:
                 "hermes_worker.jobs.stages.events.reconcile.merge"
             ) as merge_mod:
                 merge_mod.recent_states = AsyncMock(return_value=[_state()])
-                merge_mod.family_sets = AsyncMock(return_value={})
-                merge_mod.candidate_entities = AsyncMock(return_value={})
+                merge_mod.member_pair_inputs = AsyncMock(return_value=({}, {}))
 
                 stats = await ReconcileStage().run(ctx)
 
@@ -373,7 +349,16 @@ class TestReconcileRun:
                     ]
                 )
             )
-            ctx, _session = _context(_settings(), ai=MagicMock(judge=judge))
+            ctx, session = _context(_settings(), ai=MagicMock(judge=judge))
+            aggregate = EventAggregate(
+                article_count=3,
+                source_count=2,
+                family_count=2,
+                independent_origin_count=2,
+                verification_status=VerificationStatus.CORROBORATED,
+                latest_published_at=NOW,
+                first_published_at=NOW,
+            )
 
             with (
                 patch(
@@ -390,15 +375,16 @@ class TestReconcileRun:
                 ) as scoring_mod,
             ):
                 merge_mod.recent_states = AsyncMock(return_value=[left, right])
-                merge_mod.family_sets = AsyncMock(return_value={})
-                merge_mod.candidate_entities = AsyncMock(return_value={})
+                merge_mod.member_pair_inputs = AsyncMock(return_value=({}, {}))
                 rel_mod.pair_cosine_similarities = AsyncMock(
                     return_value={canonical_pair_key(left.id, right.id): 0.78}
                 )
-                merge_mod.merge = AsyncMock(return_value=True)
+                merge_mod.apply_merges = AsyncMock(
+                    return_value={right.id: aggregate}
+                )
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
-                scoring_mod.rescore = AsyncMock()
+                scoring_mod.rescore_events = AsyncMock(return_value=[])
 
                 stats = await ReconcileStage().run(ctx)
 
@@ -412,5 +398,117 @@ class TestReconcileRun:
                 cache_cls.return_value.save_many.await_args.args[0][0]["prompt_version"]
                 == "merge-v1"
             )
+            merge_mod.apply_merges.assert_awaited_once_with(
+                session,
+                [
+                    MergeRedirect(
+                        loser_id=left.id,
+                        survivor_id=right.id,
+                        reason="llm:same",
+                    )
+                ],
+                inherited_threads={},
+                now=merge_mod.apply_merges.await_args.kwargs["now"],
+            )
+            scoring_mod.rescore_events.assert_awaited_once()
+            assert session.commit.await_count == 1
+
+        asyncio.run(_test())
+
+    def test_collapses_transitive_component_and_recomputes_unique_threads(
+        self,
+    ) -> None:
+        async def _test() -> None:
+            thread_a = uuid.uuid4()
+            thread_b = uuid.uuid4()
+            ev_survivor = _state(article_count=5).model_copy(
+                update={"thread_id": None}
+            )
+            ev_mid = _state(article_count=2).model_copy(
+                update={"thread_id": thread_a}
+            )
+            ev_outer = _state(article_count=1).model_copy(
+                update={"thread_id": thread_b}
+            )
+            states = [ev_survivor, ev_mid, ev_outer]
+
+            judge = MagicMock()
+            judge.merge_prompt_version = "merge-v1"
+            judge.model_name = "test-model"
+            judge.decide_merge = AsyncMock(
+                return_value=PairJudgeResponse(
+                    decisions=[
+                        PairJudgment(
+                            index=0,
+                            decision=PairDecision.SAME,
+                            confidence=0.92,
+                        )
+                    ]
+                )
+            )
+            ctx, session = _context(_settings(), ai=MagicMock(judge=judge))
+            aggregate = EventAggregate(
+                article_count=8,
+                source_count=4,
+                family_count=4,
+                independent_origin_count=4,
+                verification_status=VerificationStatus.CONFIRMED,
+                latest_published_at=NOW,
+                first_published_at=NOW,
+            )
+
+            with (
+                patch(
+                    "hermes_worker.jobs.stages.events.reconcile.merge"
+                ) as merge_mod,
+                patch(
+                    "hermes_worker.jobs.stages.events.reconcile.relationships"
+                ) as rel_mod,
+                patch(
+                    "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
+                ) as cache_cls,
+                patch(
+                    "hermes_worker.jobs.stages.events.reconcile.event_scoring"
+                ) as scoring_mod,
+                patch(
+                    "hermes_worker.jobs.stages.events.reconcile.ThreadService"
+                ) as thread_cls,
+            ):
+                merge_mod.recent_states = AsyncMock(return_value=states)
+                merge_mod.member_pair_inputs = AsyncMock(
+                    return_value=(
+                        {},
+                        {
+                            ev_survivor.id: {"kyiv"},
+                            ev_mid.id: {"kyiv"},
+                            ev_outer.id: {"kyiv"},
+                        },
+                    )
+                )
+                rel_mod.pair_cosine_similarities = AsyncMock(
+                    return_value={
+                        canonical_pair_key(ev_survivor.id, ev_mid.id): 0.99,
+                        canonical_pair_key(ev_mid.id, ev_outer.id): 0.78,
+                        canonical_pair_key(ev_survivor.id, ev_outer.id): 0.10,
+                    }
+                )
+                merge_mod.apply_merges = AsyncMock(
+                    return_value={ev_survivor.id: aggregate}
+                )
+                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                cache_cls.return_value.save_many = AsyncMock()
+                scoring_mod.rescore_events = AsyncMock(return_value=[])
+                thread_cls.return_value.recompute = AsyncMock()
+
+                stats = await ReconcileStage().run(ctx)
+
+            assert stats.counters["merged"] == 2
+            redirects = merge_mod.apply_merges.await_args.args[1]
+            assert {(r.loser_id, r.survivor_id) for r in redirects} == {
+                (ev_mid.id, ev_survivor.id),
+                (ev_outer.id, ev_survivor.id),
+            }
+            assert thread_cls.return_value.recompute.await_count == 2
+            assert session.commit.await_count == 1
 
         asyncio.run(_test())

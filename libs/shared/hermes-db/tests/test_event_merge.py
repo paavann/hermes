@@ -6,10 +6,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from conftest import make_async_session, make_uuid, run
 
-from hermes_db.enums import EventRelationshipType, EventScope, EventStatus
+from hermes_db.enums import (
+    EventRelationshipType,
+    EventScope,
+    EventStatus,
+    ImpactLevel,
+    SelectionTier,
+)
 from hermes_db.models.events.event import Event
 from hermes_db.models.events.event_relationship import EventRelationship
-from hermes_db.queries.events import merge
+from hermes_db.queries.events import MergeRedirect, merge
 
 
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -328,12 +334,16 @@ class TestRecentStates:
         row.thread_id = None
         row.status = EventStatus.ACTIVE
         row.scope = EventScope.CITY
+        row.impact_level = ImpactLevel.MAJOR
+        row.selection_tier = SelectionTier.PRIMARY
         row.actors = [{"name": "Israel", "kind": "STATE", "role": "ACTOR", "country_code": "IL"}]
 
         session = make_async_session(execute_all=[row])
         states = run(merge.recent_states(session, since=NOW, limit=10))
 
         assert len(states) == 1
+        assert states[0].impact_level == ImpactLevel.MAJOR
+        assert states[0].selection_tier == SelectionTier.PRIMARY
         assert states[0].actors == (
             {"name": "Israel", "kind": "STATE", "role": "ACTOR", "country_code": "IL"},
         )
@@ -353,3 +363,147 @@ class TestRecentStates:
         sql = str(session.execute.call_args.args[0].compile())
         assert "JOIN LATERAL" in sql
         assert "article_labels" in sql
+
+
+class TestMemberPairInputsAndApplyMerges:
+    def test_member_pair_inputs_loads_families_and_entities_in_one_query(self):
+        assert run(merge.member_pair_inputs(make_async_session(), ())) == ({}, {})
+
+        ev_id = make_uuid()
+        fam_id = make_uuid()
+        row_one = MagicMock(
+            event_id=ev_id,
+            family_id=fam_id,
+            entities=[{"name": " Kyiv "}, {"name": "SUPARCO"}],
+        )
+        row_two = MagicMock(
+            event_id=ev_id,
+            family_id=None,
+            entities=None,
+        )
+        session = make_async_session(execute_all=[row_one, row_two])
+
+        families, entities = run(merge.member_pair_inputs(session, [ev_id]))
+
+        assert families == {ev_id: frozenset({fam_id})}
+        assert entities == {ev_id: {"kyiv", "suparco"}}
+        assert session.execute.await_count == 1
+
+    def test_apply_merges_returns_empty_when_no_unmerged_losers(self):
+        session = make_async_session(execute_scalars=[])
+        result = run(
+            merge.apply_merges(
+                session,
+                [MergeRedirect(loser_id=make_uuid(), survivor_id=make_uuid(), reason="auto")],
+                now=NOW,
+            )
+        )
+        assert result == {}
+        assert session.execute.await_count == 1
+
+    def test_apply_merges_executes_bulk_updates_and_dedups_relationships(self):
+        from sqlalchemy.dialects import postgresql
+
+        survivor_id = make_uuid()
+        loser_a = make_uuid()
+        loser_b = make_uuid()
+        other_unique = make_uuid()
+        other_shared = make_uuid()
+
+        rel_direct = EventRelationship(
+            id=make_uuid(),
+            source_event_id=loser_a,
+            target_event_id=survivor_id,
+            relationship_type=EventRelationshipType.RELATED,
+            confidence=0.9,
+            rationale="Direct",
+            pair_hash="d",
+        )
+        rel_survivor_shared = EventRelationship(
+            id=make_uuid(),
+            source_event_id=survivor_id,
+            target_event_id=other_shared,
+            relationship_type=EventRelationshipType.RELATED,
+            confidence=0.9,
+            rationale="Survivor link",
+            pair_hash="s",
+        )
+        rel_loser_shared = EventRelationship(
+            id=make_uuid(),
+            source_event_id=other_shared,
+            target_event_id=loser_b,
+            relationship_type=EventRelationshipType.CAUSED,
+            confidence=0.8,
+            rationale="Colliding loser link",
+            pair_hash="c",
+        )
+        rel_loser_unique = EventRelationship(
+            id=make_uuid(),
+            source_event_id=loser_b,
+            target_event_id=other_unique,
+            relationship_type=EventRelationshipType.REACTION,
+            confidence=0.85,
+            rationale="Repointed link",
+            pair_hash="u",
+        )
+
+        retired_result = MagicMock()
+        retired_result.scalars.return_value.all.return_value = [loser_a, loser_b]
+        empty_result = MagicMock()
+        rel_select_result = MagicMock()
+        rel_select_result.scalars.return_value.all.return_value = [
+            rel_direct,
+            rel_survivor_shared,
+            rel_loser_shared,
+            rel_loser_unique,
+        ]
+
+        session = make_async_session()
+        session.execute = AsyncMock(
+            side_effect=[
+                retired_result,     # 1. UPDATE events losers RETURNING
+                empty_result,       # 2. UPDATE event_members
+                empty_result,       # 3. UPDATE articles
+                empty_result,       # 4. UPDATE event_tls
+                rel_select_result,  # 5. SELECT event_relationships
+                empty_result,       # 6. DELETE conflicting/self-loop relationships
+                empty_result,       # 7. UPDATE repointed relationships
+                empty_result,       # 8. UPDATE events survivors
+            ]
+        )
+
+        aggregates = {survivor_id: MagicMock(latest_published_at=NOW)}
+        thread_id = make_uuid()
+        with patch(
+            "hermes_db.queries.events.merge.recompute_many",
+            new_callable=AsyncMock,
+            return_value=aggregates,
+        ) as recompute_mock:
+            result = run(
+                merge.apply_merges(
+                    session,
+                    [
+                        MergeRedirect(loser_id=loser_a, survivor_id=survivor_id, reason="auto"),
+                        MergeRedirect(loser_id=loser_b, survivor_id=loser_a, reason="llm:same"),
+                    ],
+                    inherited_threads={survivor_id: thread_id},
+                    now=NOW,
+                )
+            )
+
+        assert result == aggregates
+        recompute_mock.assert_awaited_once_with(session, [survivor_id], now=NOW)
+        assert session.execute.await_count == 8
+
+        delete_stmt = session.execute.call_args_list[5].args[0]
+        deleted_ids = set(delete_stmt.compile(dialect=postgresql.dialect()).params["id_1"])
+        assert deleted_ids == {rel_direct.id, rel_loser_shared.id}
+
+        repoint_sql = str(
+            session.execute.call_args_list[6].args[0].compile(dialect=postgresql.dialect())
+        )
+        assert "repoint_relationships" in repoint_sql
+        survivor_sql = str(
+            session.execute.call_args_list[7].args[0].compile(dialect=postgresql.dialect())
+        )
+        assert "merge_survivors" in survivor_sql

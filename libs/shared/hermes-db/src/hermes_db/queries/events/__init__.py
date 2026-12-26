@@ -21,7 +21,7 @@ from hermes_db.queries.events.membership import (
     VerificationMember,
     member_attributes,
 )
-from hermes_db.queries.events.merge import EventPairState
+from hermes_db.queries.events.merge import EventPairState, MergeRedirect
 from hermes_db.queries.events.read import (
     EventOrder,
     EventSnapshot,
@@ -74,6 +74,7 @@ __all__ = [
     "MapRelationshipView",
     "MemberAttributes",
     "MemberEvidence",
+    "MergeRedirect",
     "RelationshipAnchorEvent",
     "RelationshipDirection",
     "VerificationMember",
