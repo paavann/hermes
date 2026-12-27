@@ -20,7 +20,7 @@ The library is completely decoupled from database ORM models and persistence lay
 3. **Grounded Geocoding Shield**:
    Enforces OpenStreetMap's 1 req/s acceptable use policy via an asynchronous token-bucket rate limiter (`NominatimResilienceManager`). Features `v2` cache keys preserving trailing region codes (e.g., `"Springfield, IL"`), positive in-memory/database caching, in-flight coroutine deduplication (coalescing), circuit breaking (120s cooldown), and negative caching for unresolvable entities.
 4. **Vector Embeddings Generation**:
-   Generates 2048-dimensional dense vectors using `nvidia_nim/nvidia/nemotron-3-embed-1b` for approximate nearest-neighbor deduplication in PostGIS before LLM extraction passes.
+   Generates 2048-dimensional dense vectors via LiteLLM `aembedding` (supporting e.g. `cohere/embed-v5.0-pro` and `nvidia_nim/nvidia/nemotron-3.5-embed-1b`), translating provider-specific parameters (`_embed_kwargs` / `_EMBED_INPUT_TYPES`) for approximate nearest-neighbor deduplication in `halfvec(2048)` pgvector indexes.
 5. **Conversational RAG Engine**:
    Builds a LangGraph `StateGraph` that plans retrieval (defaulting to `viewport` when bounds are attached), runs hybrid local search plus optional Tavily web search, streams grounded answers, emits `marker`-tagged citation records, and normalizes bare citation markers (`normalize_bare_markers`). `ChatEngine` is transport-agnostic and accepts a `ChatRetriever` implementation plus an optional `BaseCheckpointSaver` supplied by the host application.
 
@@ -32,7 +32,7 @@ Langfuse tracing provides visibility into model routing, latencies, and token sp
 
 - **Opt-in Activation**: Initialized when both `langfuse_public_key` and `langfuse_secret_key` are provided in `AiConfig`. If omitted, extraction and geocoding run without telemetry overhead.
 - **Instrumented Spans** (all configured with `capture_input=False, capture_output=False`):
-  - `article-label` (`LabelExtractor.label_batch`): Batch article classification, fact extraction, entities, and location tagging.
+  - `article-label` (`LabelExtractor.label`): Batch article classification, fact extraction, entities, and location tagging.
   - `event-judge` (`PairJudge.decide`): Pairwise article-to-event clustering judgment.
   - `event-merge-judge` (`PairJudge.decide_merge`): Pairwise duplicate-event merge judgment.
   - `event-consolidate` (`PairJudge.consolidate`): Group-level same-occurrence consolidation within story threads.
@@ -92,7 +92,7 @@ config = AiConfig(
         ),
         "embed": ModelRoute(
             primary=ModelTarget(
-                model="nvidia_nim/nvidia/nemotron-3-embed-1b",
+                model="cohere/embed-v5.0-pro",
                 api_key="...",
                 rpm=120,
             ),

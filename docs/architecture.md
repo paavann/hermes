@@ -42,7 +42,7 @@ flowchart TD
         Tavily["Tavily Search API\nExternal News Fallback (opt-in)"]
         LiteLLM["LiteLLM Inference Router"]
         Mistral["Primary LLM:\nmistral/ministral-8b-latest"]
-        NvidiaNim["Fallback LLM:\nnvidia_nim/openai/gpt-oss-20b\nEmbeddings:\nnvidia_nim/nvidia/nemotron-3-embed-1b"]
+        NvidiaNim["Fallback LLM & 2048-dim Embeddings:\nFallback: nvidia_nim/openai/gpt-oss-20b\nEmbeddings: EMBED_MODEL (Cohere / NVIDIA NIM)"]
         Langfuse["Langfuse Observability\nTraces, Spans and Cost Tracking"]
     end
 
@@ -145,7 +145,7 @@ flowchart LR
 | Command | Schedule | Stages & Purpose |
 | :--- | :--- | :--- |
 | `ingest-articles` | hourly | `INGEST -> ANALYZE`: Sync `sources.json`, fetch due RSS/Google News/GDELT feeds, write the canonical ledger, transiently fetch `FULL_TEXT` bodies, label, embed (`halfvec(2048)`), and assign syndication families. |
-| `build-events` | hourly | `CLUSTER -> DESCRIBE -> SCORE -> RECONCILE -> THREAD -> CONSOLIDATE -> RELATIONSHIP`: Cluster labeled articles into incident events, synthesize headlines/actors, compute `importance_score`, merge duplicate events, group story threads, collapse same-occurrence coverage, and classify cross-event relationships. |
+| `build-events` | hourly | `CLUSTER -> DESCRIBE -> SCORE -> RECONCILE -> THREAD -> RELATIONSHIP`: Cluster labeled articles into incident events, synthesize headlines/actors, compute `importance_score`, merge duplicate events, group story threads, and classify cross-event relationships. |
 | `maintain-events` | daily | `REQUEUE_CLAIMS -> EVENT_LIFECYCLE -> THREAD_LIFECYCLE -> MAINTENANCE`: Requeue stale claims, transition event/thread lifecycles, reconcile aggregate counters, prune retention windows, and check consistency. |
 | `healthcheck` | on demand | `HEALTHCHECK`: Read-only connectivity, schema, queue depth, and stale-claim probe. |
 
@@ -173,7 +173,7 @@ LLMs never generate coordinates. They return normalized location names, which [`
 
 ## 4. Verification, Unified Importance Scoring & Relationships
 
-Hermes computes one authoritative, deterministic `importance_score` (0–100, `SCORE_VERSION = "score-v2"`) in [`queries/events/scoring.py`](../libs/shared/hermes-db/src/hermes_db/queries/events/scoring.py) from each event's active syndication-deduplicated members, impact, verification, and age.
+Hermes computes one authoritative, deterministic `importance_score` (0–100, `SCORE_VERSION = "score-v2"`) in [`services/event_scoring.py`](../apps/hermes-worker/src/hermes_worker/services/event_scoring.py) from each event's active syndication-deduplicated members, impact, verification, and age, persisting results via [`queries/events/write.py`](../libs/shared/hermes-db/src/hermes_db/queries/events/write.py).
 
 ### 4.1 Verification & Syndication Independence
 
@@ -192,7 +192,7 @@ $$\text{freshness} = e^{-\frac{\text{age\_hours}}{\text{half\_life}}}, \quad \te
 - **Source Strength ($\text{strength}$)**: $\min(1.0, \sum(\max \text{credibility per family}) / 9.0)$ with `TIER_1 = 3.0`, `TIER_2 = 2.0`, `TIER_3/4 = 1.0`.
 - **Impact Level ($\text{impact}$)**: `CRITICAL = 1.0`, `MAJOR = 0.8`, `MODERATE = 0.55`, `MINOR = 0.3`.
 - **Reporting Quality ($\text{quality}$)**: $\text{clamp}(1.0 - 0.15 \times (5 - \text{specificity}) - 0.10 \times (5 - \text{consequence}), 0.5, 1.0)$.
-- **Impact-Calibrated Exponential Decay**: `age_hours` anchors on `latest_published_at or event_time` with half-lives of **18h** (`CRITICAL`), **36h** (`MAJOR`), and **96h** (`MODERATE`/`MINOR`).
+- **Impact-Calibrated Exponential Decay**: `age_hours` anchors on `latest_published_at or event_time` with half-lives of **72h** (`CRITICAL`), **54h** (`MAJOR`), **36h** (`MODERATE`), and **24h** (`MINOR`).
 - **Cap & Breaking Override**: `SINGLE_SOURCE` scores are capped at **`65.0`**. If `age_hours <= 2.0`, `impact` is `CRITICAL` or `MAJOR`, any member is `BREAKING`, and post-cap `score >= 35.0`, `select_tier()` forces `PRIMARY` visibility.
 - **Selection Tiers (`±5.0` Hysteresis)**: Initial cutoffs are `PRIMARY >= 50.0`, `FILLER 22.0–50.0`, `DROP < 22.0` (`DROP` events are hidden from public API queries). Events transition `ACTIVE -> STALE` after **96 hours** without new reporting and `STALE -> ARCHIVED` after **240 hours (10 days)**; new members reactivate `STALE` events to `ACTIVE`.
 
@@ -200,7 +200,7 @@ $$\text{freshness} = e^{-\frac{\text{age\_hours}}{\text{half\_life}}}, \quad \te
 
 - **Pairwise Relationships**: `RelationshipStage` links active/stale events within `10` days using vector similarity, shared actors, and entity overlap, persisting `CAUSED`, `FOLLOW_UP`, `REACTION`, and `RELATED` edges in `event_relationships` (and triggering guarded `SAME_INCIDENT` auto-merges when warranted).
 - **Actors**: `DescribeStage` extracts structured `STATE`/`ORGANIZATION`/`PERSON`/`GROUP` actors (`Event.actors`), geocoding cross-border actor home coordinates via Nominatim.
-- **Story Threads & Occurrence Consolidation**: `ThreadStage` groups developing and topical arcs into `threads` (`ACTIVE -> DORMANT` at 7 days, `-> ENDED` at 30 days), and `ConsolidateStage` collapses same-occurrence coverage within threads (preserving cross-border distinctions) before pairwise relationship discovery.
+- **Story Threads**: `ThreadStage` groups developing and topical arcs into `threads` (`ACTIVE -> DORMANT` at 7 days, `-> ENDED` at 30 days) using batched scoring and single-transaction persistence before pairwise relationship discovery.
 
 ---
 
@@ -314,7 +314,7 @@ The intelligence layer ([`hermes-ai`](../libs/shared/hermes-ai)) provides unifie
 | :--- | :--- | :--- | :--- |
 | **Worker Pipeline & Timelines** | `LLM_MODEL` (e.g. `mistral/ministral-8b-latest`) + optional worker overrides (`LABEL_*`, `JUDGE_*`, `DESCRIBE_*`, `RELATIONSHIP_*`, `THREAD_*`) and `LLM_MODEL_KWARGS` | Optional `LLM_MODEL_1` (e.g. `nvidia_nim/openai/gpt-oss-20b`) | High-throughput structured JSON extraction with automatic failover on network timeouts or Pydantic `ValidationError` (supports `enable_thinking: false` kwargs for reasoning models). |
 | **Chat Answer & Planning** | `CHAT_MODEL` / `PLAN_MODEL` (defaults to `LLM_MODEL`, typically Mistral) | Optional `CHAT_MODEL_1` / `PLAN_MODEL_1` | History-aware retrieval planning, dynamic scope inference, and grounded streaming answer generation. |
-| **Vector Embeddings** | `EMBED_MODEL` (`nvidia_nim/nvidia/nemotron-3-embed-1b`) | Optional `EMBED_MODEL_1` | Produces 2048-dimensional dense semantic vectors optimized for retrieval and deduplication. |
+| **Vector Embeddings** | `EMBED_MODEL` (2048-dim provider, e.g. `cohere/embed-v5.0-pro` or `nvidia_nim/...`) | Optional `EMBED_MODEL_1` | Produces 2048-dimensional dense semantic vectors for ANN deduplication and retrieval, with provider-specific `input_type`/encoding translation in `hermes-ai`. |
 | **Geocoding** | OpenStreetMap Nominatim | Local Negative Cache | Token-bucket rate-limited (1 req/s) with a 120-second circuit breaker cooldown on persistent HTTP 429s. |
 
 ### Schema-Level Validation Failover
@@ -325,10 +325,10 @@ Hermes instruments LLM operations using the **Langfuse Python SDK v3** (`langfus
 
 | Span Identifier | Component | Purpose |
 | :--- | :--- | :--- |
-| `article-label` | `LabelExtractor.label_batch` | Captures batch article classification, claims, entities, and locations. |
+| `article-label` | `LabelExtractor.label` | Captures batch article classification, claims, entities, and locations. |
 | `event-judge` | `PairJudge.decide` | Records gray-band article-to-event clustering judgments. |
 | `event-merge-judge` | `PairJudge.decide_merge` | Records gray-band duplicate-event merge decisions. |
-| `event-consolidate` | `PairJudge.consolidate` | Groups same-occurrence events inside story threads for consolidation. |
+| `event-consolidate` | `PairJudge.consolidate` | Same-occurrence consolidation helper (currently inactive in `build-events`). |
 | `event-describe` | `DescribeExtractor.describe` | Measures event headline, summary, and actor extraction. |
 | `event-relationship` | `RelationshipExtractor.classify` | Traces cross-event relationship classification and `SAME_INCIDENT` checks. |
 | `thread-assign` | `ThreadAssigner.assign` | Traces story thread matching and creation naming. |
@@ -366,7 +366,7 @@ Continuous Integration and Continuous Deployment are automated via GitHub Action
 - [`.github/workflows/cd-worker.yml`](../.github/workflows/cd-worker.yml):
   - **Triggers**: `workflow_call` from `ci-cd.yml` or manual dispatch.
   - **Path Filters**: Runs only when changes touch `apps/hermes-worker/**`, `libs/shared/hermes-db/**`, `libs/shared/hermes-ai/**`, `libs/shared/utils/py/**`, `pyproject.toml`, `uv.lock`, or the workflow itself.
-  - **Tasks**: Authenticates to AWS (`ap-southeast-2`), logs into private Amazon ECR (`v1/hermes-worker`), builds the production target of `apps/hermes-worker/Dockerfile` for `linux/arm64` via QEMU/Buildx, and pushes `:latest` plus `:<git-sha>` tags.
+  - **Tasks**: Authenticates to AWS (`ap-southeast-2`), logs into private Amazon ECR (`v1/hermes-worker`), builds the production target of `apps/hermes-worker/Dockerfile` for `linux/arm64` via QEMU/Buildx, pushes `:latest` plus `:<git-sha>` tags, and registers an updated ECS task definition revision merging `CFG_*` secrets and non-sensitive `HERMES_WORKER_PROD_ENV` settings while preserving Secrets Manager references.
 - [`.github/workflows/cd-api.yml`](../.github/workflows/cd-api.yml):
   - **Path Filters**: `apps/hermes-api/**`, `libs/shared/hermes-db/**`, `libs/shared/hermes-ai/**`, `libs/shared/utils/py/**`, `pyproject.toml`, `uv.lock`, or the workflow itself.
   - **Tasks**: Builds the production Docker target, streams the image to Lightsail `hermes-api` in `ap-southeast-2` with `lightsailctl`, builds `containers.json` by combining non-secret GitHub Secrets (`CFG_*`), optional `HERMES_API_PROD_ENV`, and sensitive keys fetched from AWS Secrets Manager (`prod/hermes/api`, masked via `::add-mask::`), and deploys with `--query 'containerService.{state:state,url:url,version:nextDeployment.version}'` to avoid printing environment values in CI logs.

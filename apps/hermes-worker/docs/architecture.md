@@ -53,8 +53,7 @@ flowchart LR
     Describe --> Score["Score\nimportance_score"]
     Score --> Reconcile["Reconcile\nduplicate-event merge"]
     Reconcile --> Thread["Thread\npersistent topic grouping"]
-    Thread --> Consolidate["Consolidate\nsame-occurrence grouping"]
-    Consolidate --> Relationship["Relationship\ntyped cross-event links"]
+    Thread --> Relationship["Relationship\ntyped cross-event links"]
     Relationship --> Serve["API + map"]
 ```
 
@@ -63,7 +62,7 @@ flowchart LR
 | Command | Schedule | Scope | LLM |
 | :--- | :--- | :--- | :--- |
 | `ingest-articles` | hourly | Fetch feeds, write the article ledger, label, embed, and assign syndication families | yes |
-| `build-events` | hourly | Cluster articles into events, describe, verify, score, merge duplicates, thread events, consolidate same-occurrence coverage, discover pairwise relationships | yes |
+| `build-events` | hourly | Cluster articles into events, describe, verify, score, merge duplicates, thread events, discover pairwise relationships | yes |
 | `maintain-events` | daily | Requeue stale claims, lifecycle transitions, retention, consistency checks | no |
 | `healthcheck` | on demand | Connectivity, schema, queue depth, stale claims | no |
 
@@ -199,7 +198,7 @@ quality  = clamp(1 - 0.15*(5-specificity) - 0.10*(5-consequence), 0.5, 1.0)
 
 base      = 100 * (0.40*strength + 0.30*impact + 0.15*verify + 0.15*quality)
 score     = base * exp(-age_hours / half_life)
-half_life = 18h CRITICAL, 36h MAJOR, 96h otherwise
+half_life = 72h CRITICAL, 54h MAJOR, 36h MODERATE, 24h MINOR
 if SINGLE_SOURCE: score = min(score, 65)
 ```
 
@@ -230,23 +229,28 @@ jobs/
       reconcile.py    event merge deduplication, gray-band pair judging
       relationship.py pairwise cross-event relationship classification and upsert
       thread.py       thread assignment, candidate scoring, creation
-      consolidate.py  same-occurrence event consolidation
+      consolidate.py  same-occurrence consolidation helper (inactive in build-events)
     ops/
       maintenance.py  stale claims, event lifecycle, thread lifecycle,
                       count reconciliation, retention, consistency report
       healthcheck.py  connectivity, schema, queue depth, stale claims
 
 services/
-  actors.py         normalized actor labels and coordinates
-  urls.py           URL canonicalization and ledger hash
-  fingerprints.py   token normalization, SimHash, cosine similarity
-  fetch.py          SSRF-safe, robots-aware transient body fetcher + Google News URL resolver (DotsSplashUi RPC)
-  robots.py         per-run robots.txt cache
-  labels.py         label payload, gate policy, text selection, hashes
-  families.py       syndication-family matching
-  pair_score.py     article-pair and event-pair scoring, vetoes, bands
-  source_audit.py   read-only manual feed and paywall probe
-  reset.py          local database reset target guard
+  actors.py           normalized actor labels and coordinates
+  article_scraper.py  SSRF-safe, robots-aware transient body fetcher + Google News URL resolver (DotsSplashUi RPC)
+  clustering.py       pure clustering planner, virtual candidates, and article/event views
+  event_scoring.py    deterministic importance score formula (`score-v2`) and tier selection
+  event_views.py      shared prompt-side projections (`event_pair_side`, `thread_event_side`, `relationship_event_side`)
+  families.py         syndication-family matching
+  fetchers/           source feed adapters (`base.py`, `rss.py`, `sitemap.py`, `gdelt.py`)
+  fingerprints.py     token normalization, SimHash, cosine similarity
+  labels.py           label payload, gate policy, text selection, hashes
+  pair_hashes.py      deterministic `pair_hash` builders across clustering, merge, thread, and relationships
+  pair_judge.py       shared `ClusterDecision` cache helpers and batched LLM pair-judge runner
+  pair_score.py       article-pair and event-pair scoring, vetoes, bands
+  reset.py            local database reset target guard
+  source_audit.py     read-only manual feed and paywall probe
+  urls.py             URL canonicalization and ledger hash
 ```
 
 ### 5.2 Command Surface
@@ -254,7 +258,7 @@ services/
 | Command | Stages | Purpose | LLM | Lock |
 | :--- | :--- | :--- | :--- | :--- |
 | `ingest-articles` | `INGEST`, `ANALYZE` | Sync sources, write ledger, label, embed, assign families | yes | yes |
-| `build-events` | `CLUSTER`, `DESCRIBE`, `SCORE`, `RECONCILE`, `THREAD`, `CONSOLIDATE`, `RELATIONSHIP` | Cluster → synthesize → score → merge duplicate events → thread → consolidate same-occurrence coverage → discover pairwise relationships | yes | yes |
+| `build-events` | `CLUSTER`, `DESCRIBE`, `SCORE`, `RECONCILE`, `THREAD`, `RELATIONSHIP` | Cluster → synthesize → score → merge duplicate events → thread → discover pairwise relationships | yes | yes |
 | `maintain-events` | `REQUEUE_CLAIMS`, `EVENT_LIFECYCLE`, `THREAD_LIFECYCLE`, `MAINTENANCE` | Recover claims, lifecycle transitions, retention, consistency report | no | yes |
 | `healthcheck` | `HEALTHCHECK` | Read-only readiness probe | no | no |
 
@@ -328,25 +332,25 @@ Incompatible `event_form` values (e.g. `INCIDENT` vs. `PLANNED_EVENT`) no longer
 | 0.60–0.80 | Batched LLM pair judging (10 pairs/call, cached by `pair_hash`, max `EVENT_CLUSTER_LLM_PAIRS_PER_RUN`) |
 | < 0.60 or `UNSURE` | Separate event |
 
-Candidate events come from: ANN top-20 by embedding + same-country block; total candidate cap `EVENT_CLUSTER_CANDIDATE_CAP` (default 40). Each article is processed in `event_time` order within the wave; provisional new events are kept in memory so the next article in the wave can land in the same cluster before commit.
+Candidate events come from: ANN top-20 by embedding + same-country block (or recent active/stale fallback when an article lacks both); total candidate cap `EVENT_CLUSTER_CANDIDATE_CAP` (default 40). `match_events` (`services/clustering.py`) evaluates existing candidates in batch, `_judge_gray_pairs` resolves gray-band pairs via `pair_judge.judge_pairs`, and `resolve_event_matches` picks the highest-scoring `SAME` event. Remaining unmatched articles are grouped into `NewCluster` instances in `order_time` (`effective_time`) order via `assignment.get_batch_similarities` + `cluster_unmatched`.
 
-**On attach**: `event_members` row inserted, `articles.event_id` updated, event centroid recomputed (weighted mean), counts incremented, `member_hash` cleared (triggering describe), `latest_published_at` updated. Verification is recomputed from family membership.
+**On commit**: A single transaction creates new events (`assignment.create_events`), bulk-assigns members (`membership.assign_members`), recomputes centroids, verification, and counts (`membership.recompute_many(..., finalize=True)`), and caches pair judgments in `cluster_decisions`.
 
 ### 6.2 Event Synthesis (Phase 5 + Actors)
 
-The `DESCRIBE` stage synthesizes a unified description and structured actor list for every event whose `member_hash` is unset (i.e., membership changed since last describe).
+The `DESCRIBE` stage synthesizes a unified description and structured actor list for every active or stale event whose `member_hash` is unset (i.e., membership changed since last describe), loaded as lean `EventSnapshot` + `LabeledMember` bundles via `read.get_events_with_members`.
 
 - Input: up to `EVENT_DESCRIBE_MAX_FAMILIES` (default 8) independent family facts, source, published time, entities, locations, scale facts.
-- Output: headline ≤ 120 chars, summary ≤ 900 chars, up to `MAX_LOCATIONS = 3` locations, impact, scope, and up to `MAX_ACTORS = 6` key actors (`name`, `kind`: `STATE`/`ORGANIZATION`/`PERSON`/`GROUP`, `role`: `ACTOR`/`TARGET`/`PARTICIPANT`, plus optional home location).
+- Output: headline ≤ 120 chars, summary ≤ 900 chars, up to `EVENT_DESCRIBE_MAX_LOCATIONS = 3` locations, impact, scope, and up to `EVENT_DESCRIBE_MAX_ACTORS = 6` key actors (`name`, `kind`: `STATE`/`ORGANIZATION`/`PERSON`/`GROUP`, `role`: `ACTOR`/`TARGET`/`PARTICIPANT`, plus optional home location).
 - Numeric fidelity: every number in the output must appear in the input; one retry; fallback to template headline on second failure.
-- Grounded Geocoding: primary event location and up to `MAX_ACTOR_GEOCODES = 3` cross-border actor home locations are resolved through the shared `GeocodingService` instance (never LLM coordinates). Only a changed location triggers a geocoder call.
-- `member_hash` is set after success; `event.version` bumps only on a material field change.
+- Concurrent LLM & Grounded Geocoding: `DescribeStage` executes bounded concurrent LLM batches (`EVENT_DESCRIBE_CONCURRENCY = 5`), then resolves primary event locations and up to `EVENT_DESCRIBE_MAX_ACTOR_GEOCODES = 3` cross-border actor home locations sequentially through the shared `GeocodingService` instance + an in-run geocode cache (never LLM coordinates).
+- `member_hash` is persisted alongside partial column updates via `hermes_db.queries.events.write.update_events`; `event.version` bumps atomically only on a material field change.
 
 ### 6.3 Importance Scoring (Phase 5)
 
-The `SCORE` stage recomputes `importance_score` for all active events in pages of `EVENT_SCORE_PAGE_SIZE` (default 500). Score is never incremented — always a full recomputation.
+The `SCORE` stage calls `event_scoring.rescore_events` across all `ACTIVE` events in pages of `EVENT_SCORE_PAGE_SIZE` (default 500) and persists results via `write.write_event_assessments`. Score is never incremented — always a full recomputation.
 
-Formula (from `hermes_db/queries/events/scoring.py`):
+Formula (from `apps/hermes-worker/src/hermes_worker/services/event_scoring.py`):
 
 ```
 strength = min(1, Σ(max credibility per family) / 9)
@@ -359,7 +363,7 @@ quality  = clamp(1 - 0.15*(5-specificity) - 0.10*(5-consequence), 0.5, 1.0)
 
 base     = 100 * (0.40*strength + 0.30*impact + 0.15*verify + 0.15*quality)
 score    = base * exp(-age_hours / half_life)
-half_life = 18h (CRITICAL), 36h (MAJOR), 96h (otherwise)
+half_life = 72h (CRITICAL), 54h (MAJOR), 36h (MODERATE), 24h (MINOR)
 
 if SINGLE_SOURCE: score = min(score, 65)      # single-source cap
 
@@ -445,26 +449,20 @@ Hard vetoes: > 7 days, > 100 km + different country (bypassed to compatible for 
 
 Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `member_hash` values + prompt version.
 
-**Survivor selection**: more members wins; on a tie, the older event wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), and `hermes_db.queries.events.merge.merge` deletes direct survivor↔loser edges and repoints third-party `event_relationships` rows to the survivor. The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
+`ReconcileStage` loads recent candidate states across `EVENT_RECONCILE_WINDOW_HOURS` (`merge.recent_states`), batched syndication families/entities (`merge.member_pair_inputs`), and pair cosine similarities (`relationships.pair_cosine_similarities`). After judging gray-band pairs, it collapses transitive winning edges into connected components (`_resolve_redirects`) and commits cache writes, set-based merges (`merge.apply_merges`), survivor rescores (`event_scoring.rescore_events`), and thread recomputes (`ThreadService.recompute_many`) in one transaction (`_persist_reconciliation`).
 
-### 6.6 Same-Occurrence Consolidation (`CONSOLIDATE` stage)
+**Survivor selection**: more members wins (`article_count`); on a tie, the older event (`first_reported_at`) wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), `article_count`/`source_count`/embeddings are cleared on losers, direct survivor↔loser edges are deleted, and third-party `event_relationships` rows are bulk-repointed to the survivor (`_repoint_many_relationships`). The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
 
-`CONSOLIDATE` runs after threading and before relationship discovery. Pairwise scoring and judging only compare one pair at a time, so coverage forms of a single occurrence can survive as separate pins. This stage loads story threads with at least two recently touched events, sends up to `EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT` (default 20) events to one LLM call per thread, and merges events assigned to the same `occurrence` number.
+### 6.6 Pairwise Event Relationships (`RELATIONSHIP` stage)
 
-- The prompt distinguishes occurrence from storyline: a preview, the milestone, and reactions to it are one occurrence; a separate hearing, policy decision, protest, retaliation, or cross-border official statement is a distinct occurrence.
-- Events below `CONSOLIDATION_MIN_CONFIDENCE = 0.60` and groups that span multiple country codes stay separate.
-- Survivor selection follows the merge policy (most members, then earliest report). The survivor is rescored and the thread is recomputed in the same transaction.
-- Clean all-distinct results are cached in `cluster_decisions` keyed by thread id, event ids, member hashes, and prompt version. The key changes after a merge because the loser leaves the thread, so stale groupings cannot suppress a later consolidation.
-- Per-run spend is capped by `EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN` (default 20) and the shared `MAX_LLM_CALLS_PER_RUN` budget.
+> Note: `ConsolidateStage` (`jobs/stages/events/consolidate.py`) was detached from the `build-events` pipeline; duplicate resolution is handled by `RECONCILE` and `SAME_INCIDENT` auto-merges inside `RELATIONSHIP`.
 
-#### Pairwise Event Relationships (`RELATIONSHIP` stage)
-
-After duplicate merges settle in `RECONCILE` and same-occurrence coverage collapses in `CONSOLIDATE`, `RelationshipStage` recalls distinct active/stale non-dropped event pairs within `RELATIONSHIP_WINDOW_DAYS` (default `10`) using:
+`RelationshipStage` runs after `ThreadStage` and recalls distinct active/stale non-dropped event pairs within `RELATIONSHIP_WINDOW_DAYS` (default `10`) using:
 1. pgvector ANN similarity (`>= RELATIONSHIP_MIN_EMBEDDING_SIM`, default `0.62`, up to `RELATIONSHIP_NEIGHBORS_PER_EVENT = 8` per anchor),
 2. Shared extracted actors (`MAX_ACTOR_NEIGHBORS_PER_EVENT = 6` per anchor), and
 3. Soft shared-entity fallback without country restrictions (pairs sharing only 1 entity require embedding cosine `>= 0.50` when both vectors share a model).
 
-Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1>|<id2>|<hash1>|<hash2>|<prompt_version>"`, capped at `RELATIONSHIP_LLM_PAIRS_PER_RUN = 30`) are classified via `HermesAi.relationships` into `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, or `NONE`. Confidence-gated relationships (`>= RELATIONSHIP_MIN_CONFIDENCE = 0.70`) persist to `event_relationships`, while high-confidence `SAME_INCIDENT` classifications trigger guarded `_try_auto_merge_same_incident` merges followed by survivor rescoring and thread recomputation.
+Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1>|<id2>|<version_key1>|<version_key2>|<prompt_version>"`, where `<version_key>` combines `member_hash` or `v{version}` with sorted normalized actor keys; capped at `RELATIONSHIP_LLM_PAIRS_PER_RUN = 30`) are classified via `HermesAi.relationships` into `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, or `NONE`. Confidence-gated relationships (`>= RELATIONSHIP_MIN_CONFIDENCE = 0.70`) and cache entries persist in one transaction, while confident `SAME_INCIDENT` pairs execute guarded batch merges via `relationships.live_merge_events` + `merge.apply_merges` followed by survivor rescoring (`event_scoring.rescore_events`) and `ThreadService.recompute_many`.
 
 ### 6.7 Maintenance (Phase 7)
 

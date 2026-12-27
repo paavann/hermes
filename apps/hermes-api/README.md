@@ -70,7 +70,7 @@ Returns events sorted by `importance_score`:
 - `limit` (`integer`, optional): Max events to return (default: `50`, max: `200`).
 
 #### 3. Thread Queries (`GET /api/v1/threads/`, `GET /api/v1/threads/{thread_id}`)
-`/threads/` lists `ACTIVE` and `DORMANT` threads by importance. `/{thread_id}` returns the thread metadata plus its member events ordered by `event_time`; the map story panel uses this to filter and focus pins. Threads never replace event pins.
+`/threads/` lists `ACTIVE` and `DORMANT` threads by importance. `/{thread_id}` returns the thread metadata plus its member events ordered by `first_reported_at`; the map story panel uses this to filter and focus pins. Threads never replace event pins.
 
 #### 4. Event Relationships (`GET /api/v1/events/relationships`)
 Accepts the viewport `north`/`south`/`east`/`west` bounds plus an optional `limit` (`1..1000`, default `400`) and returns `MapRelationshipEdgeResponse` objects for cross-event edges (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`) involving active non-dropped events in view. `GET /api/v1/events/{event_id}` resolves `merged_into_id` redirects and returns `actors` and `relationships` alongside articles.
@@ -180,7 +180,7 @@ Settings are managed via `pydantic-settings` in [`core/config.py`](src/hermes_ap
 | `LLM_MODEL` | `""` | Primary LLM identifier (e.g. `mistral/ministral-8b-latest`). |
 | `LLM_API_1` | `None` | Fallback LLM API key (e.g. NVIDIA NIM). |
 | `LLM_MODEL_1` | `None` | Fallback model identifier (e.g. `nvidia_nim/openai/gpt-oss-20b`). |
-| `EMBED_API` / `EMBED_MODEL` | `""` | Primary embedding API key and model identifier (`nvidia_nim/nvidia/nemotron-3-embed-1b`). |
+| `EMBED_API` / `EMBED_MODEL` | `""` | Primary embedding API key and 2048-dim model identifier (e.g. `cohere/embed-v5.0-pro` or `nvidia_nim/...`). |
 | `EMBED_API_1` / `EMBED_MODEL_1` | `None` | Optional fallback embedding route. |
 | `RPM_LIMIT` / `EMBED_RPM_LIMIT` | `26` / `90` | Token-bucket limits (req/min) for extractor LLM and embedding routes. |
 | `NOMINATIM_USER_AGENT` | `Hermes...` | Custom User-Agent header for OpenStreetMap Nominatim. |

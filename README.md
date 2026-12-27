@@ -23,7 +23,7 @@ Hermes is a real-time geospatial intelligence engine that transforms fragmented 
 Traditional news aggregators suffer from narrative duplication, click-driven recency bias, and a lack of physical geographic context. Hermes addresses this through an automated, multi-stage processing pipeline:
 
 1. **Autonomous Ingestion & Labeling**: Fetches articles across global RSS/Atom wire services, news sitemaps, Google News fallbacks, and GDELT (`ingest-articles`), then transiently fetches full text and extracts structured claims, entities, and locations.
-2. **Syndication Families & Incident Clustering**: Embeds claims (`halfvec(2048)`), groups wire reprints into syndication families in PostgreSQL so duplicate wires never inflate corroboration, and clusters articles into physical incident events (`CLUSTER`, `RECONCILE`, and thread-level `CONSOLIDATE`).
+2. **Syndication Families & Incident Clustering**: Embeds claims (`halfvec(2048)`), groups wire reprints into syndication families in PostgreSQL so duplicate wires never inflate corroboration, and clusters articles into physical incident events (`CLUSTER` and `RECONCILE`, plus high-confidence `SAME_INCIDENT` auto-merges during `RELATIONSHIP`).
 3. **Verified Geocoding**: Extracts locations and key actor home cities via LLM and grounds coordinates strictly using OpenStreetMap Nominatim with token-bucket rate limiting and negative caching.
 4. **Objective Ranking**: Computes one explainable `importance_score` (0–100, `score-v2`) from independent-family strength, impact level, verification status, and reporting quality with impact-tiered exponential decay, single-source capping (`65`), and hysteresis visibility tiers (`PRIMARY` / `FILLER` / `DROP`).
 5. **Relationships, Story Threads & Causality Timelines**: Discovers typed cross-event relationships (`CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`), links developing story threads, and reconstructs historical antecedent DAGs via Wikipedia (`POST /api/v1/events/tl/{id}`).
@@ -138,7 +138,7 @@ hermes/
    # Ingest feeds and label/embed articles
    npx nx run hermes-worker:ingest-articles
 
-   # Cluster events, synthesize descriptions/actors, score, merge, thread, consolidate, and link
+   # Cluster events, synthesize descriptions/actors, score, merge, thread, and link
    npx nx run hermes-worker:build-events
 
    # Requeue abandoned article claims and apply event/thread lifecycle transitions

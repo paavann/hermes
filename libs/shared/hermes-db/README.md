@@ -5,7 +5,7 @@ Shared asynchronous persistence library for Hermes. It defines the SQLAlchemy 2.
 ## Responsibilities
 
 - Own the database schema as the single source of truth across 11 ORM models: `Source`, `Article`, `ArticleLabel`, `ArticleFamily`, `Event`, `EventMember`, `EventRelationship`, `ClusterDecision`, `Thread`, `EventTl`, and `GeocodeCache`.
-- Provide async query modules (`queries/articles/*`, `queries/events/*`, `queries/sources.py`) and services (`services/*`) for ingestion queues, article analysis, syndication families, event clustering, verification, deterministic importance scoring, story threads, non-destructive merges, pairwise event relationships, hybrid search, timelines, maintenance/retention, local schema resets, and geocode caching.
+- Provide async query modules (`queries/articles/*`, `queries/events/*`, `queries/sources.py`) and services (`services/*`) for ingestion queues, article analysis, syndication families, event clustering, verification, bulk event assessment/column writes, story threads, non-destructive merges, pairwise event relationships, hybrid search, timelines, maintenance/retention, local schema resets, and geocode caching.
 - Initialize the engine and session factory from a URL supplied by the consumer, register binary `pgvector` codecs, and expose session-level PostgreSQL advisory locks (`advisory_lock`).
 - Apply every schema change through Alembic.
 
@@ -39,14 +39,14 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | `articles/family.py` | Syndication family creation, candidate lookup, and Postgres-side cosine similarity matching (`find_best_embedding_match`). |
 | `articles/label.py` | `ArticleLabel` lookup and idempotent upsert per prompt version. |
 | `articles/queue.py` | `FOR UPDATE SKIP LOCKED` claim acquisition (`claim_for_analysis`), mark/fail/release, stale-claim requeuing, and status counts. |
-| `events/read.py` | Read-side queries (world snapshot, map bbox, FTS, redirect-aware event detail, relationship counts, `MapEventRow`). |
+| `events/read.py` | Read-side queries (world snapshot, map bbox, FTS, redirect-aware event detail, relationship counts, `get_events_with_members`, `active_event_states`, `MapEventRow`). |
 | `events/assignment.py` | Unclustered article loading and batched ANN + country-blocked candidate recall (`load_clustering_batch`), `member_hash`, and `create_events`. |
 | `events/lifecycle.py` | Deterministic `ACTIVE -> STALE -> ARCHIVED` transitions and stale embedding pruning (`purge_archived_embeddings`). |
-| `events/membership.py` | Member attachment/detachment, origin/count aggregation, centroid updates, and `member_hash` tracking. |
-| `events/merge.py` | Non-destructive duplicate event merging, relationship repointing, timeline invalidation, and redirect chain resolution. |
-| `events/relationships.py` | Batched relationship candidate recall (`batch_neighbor_candidates`), similarity/hash checks, upsert, bbox edge projection, and event detail links. |
-| `events/scoring.py` | Deterministic `score-v2` `importance_score` formula, exponential decay, single-source cap, and hysteresis `SelectionTier` classification. |
+| `events/membership.py` | Member attachment/detachment (`assign_members`), `member_attributes`, origin/count aggregation, centroid updates (`recompute_many`), and `member_hash` tracking. |
+| `events/merge.py` | Non-destructive duplicate event merging (`merge` and set-based `apply_merges`), relationship repointing, timeline invalidation, and redirect chain resolution. |
+| `events/relationships.py` | Batched relationship candidate recall (`batch_neighbor_candidates`), similarity/hash checks, `upsert_relationships`, bbox edge projection, and event detail links. |
 | `events/verification.py` | Independent origin-group derivation (`compute_verification`) and `VerificationStatus` classification. |
+| `events/write.py` | Generic partial `Event` column updates (`EventUpdate`, `update_events`) and bulk score/tier assessment persistence (`EventAssessment`, `write_event_assessments`). |
 | `sources.py` | Prefetched `sources.json` catalog sync, due-source selection, and fetch health tracking. |
 
 ### Services & Infrastructure (`src/hermes_db/services/`, `locks.py`, `pgvector_codecs.py`)
