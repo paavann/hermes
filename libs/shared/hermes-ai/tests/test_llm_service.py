@@ -611,6 +611,68 @@ def test_gen_embeddings_passage_input_type(
     )
 
 
+@patch("litellm.Router.aembedding")
+def test_gen_embeddings_cohere_maps_input_type(
+    mock_aembedding: AsyncMock,
+) -> None:
+    cfg = AiConfig(
+        routes={
+            "embed": ModelRoute(
+                primary=ModelTarget(model="cohere/embed-v5.0-pro", api_key="embed-key")
+            )
+        }
+    )
+    mock_res = MagicMock()
+    mock_res.data = [{"embedding": [0.1, 0.2]}]
+    mock_aembedding.return_value = mock_res
+
+    svc = LlmService(cfg)
+    assert asyncio.run(svc.gen_embeddings(["article"], input_type="passage")) == [
+        [0.1, 0.2]
+    ]
+    assert asyncio.run(svc.gen_embeddings(["search"], input_type="query")) == [
+        [0.1, 0.2]
+    ]
+
+    assert mock_aembedding.await_args_list[0].kwargs == {
+        "model": "embed",
+        "input": ["article"],
+        "input_type": "search_document",
+    }
+    assert mock_aembedding.await_args_list[1].kwargs == {
+        "model": "embed",
+        "input": ["search"],
+        "input_type": "search_query",
+    }
+
+
+@patch("litellm.Router.aembedding")
+def test_gen_embeddings_default_provider_omits_provider_specific_kwargs(
+    mock_aembedding: AsyncMock,
+) -> None:
+    cfg = AiConfig(
+        routes={
+            "embed": ModelRoute(
+                primary=ModelTarget(
+                    model="openai/text-embedding-3-large", api_key="embed-key"
+                )
+            )
+        }
+    )
+    mock_res = MagicMock()
+    mock_res.data = [{"embedding": [0.7, 0.8]}]
+    mock_aembedding.return_value = mock_res
+
+    svc = LlmService(cfg)
+    results = asyncio.run(svc.gen_embeddings(["article body"], input_type="passage"))
+
+    assert results == [[0.7, 0.8]]
+    mock_aembedding.assert_awaited_once_with(
+        model="embed",
+        input=["article body"],
+    )
+
+
 def _task_config() -> AiConfig:
     return AiConfig(
         routes={

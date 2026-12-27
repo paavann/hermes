@@ -397,7 +397,7 @@ def _article_country_lateral() -> LateralFromClause:
     ).table_valued(
         column("value", JSONB),
         with_ordinality="ord",
-    )
+    ).render_derived(name="loc")
     return (
         select(
             func.upper(elem.c.value.op("->>")("country_code")).label("country_code")

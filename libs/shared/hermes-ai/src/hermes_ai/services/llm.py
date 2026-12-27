@@ -34,6 +34,26 @@ class LlmUsage:
 
 EmbeddingInputType = Literal["query", "passage"]
 
+_EMBED_INPUT_TYPES: dict[str, dict[EmbeddingInputType, str]] = {
+    "nvidia_nim/": {"passage": "passage", "query": "query"},
+    "cohere/": {"passage": "search_document", "query": "search_query"},
+}
+
+
+def _embed_kwargs(
+    model: str,
+    input_type: EmbeddingInputType,
+) -> dict[str, object]:
+    """Translate internal embedding options into provider-specific router kwargs."""
+    kwargs: dict[str, object] = {}
+    for prefix, mapping in _EMBED_INPUT_TYPES.items():
+        if model.startswith(prefix):
+            kwargs["input_type"] = mapping[input_type]
+            break
+    if model.startswith("nvidia_nim/"):
+        kwargs["encoding_format"] = "float"
+    return kwargs
+
 
 def _deployment(
     name: str,
@@ -336,16 +356,11 @@ class LlmService:
             await self._embed_rate_limiter.acquire()
         try:
             embed_route = self._config.routes.get("embed")
-            encoding_format = (
-                "float"
-                if (embed_route and embed_route.primary.model.startswith("nvidia_nim/"))
-                else None
-            )
+            embed_model = embed_route.primary.model if embed_route else ""
             res = await self._router.aembedding(
                 model="embed",
                 input=texts,
-                encoding_format=encoding_format,
-                input_type=input_type,
+                **_embed_kwargs(embed_model, input_type),
             )
             embeddings: list[list[float] | None] = [
                 item["embedding"] for item in res.data

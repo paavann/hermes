@@ -248,6 +248,7 @@ def test_load_clustering_batch_hydrates_shared_events_and_signals_in_two_round_t
     assert "WITH unclustered_articles AS" in first_sql
     assert "FROM events, articles" not in first_sql
     assert "events.embedding_model =" in first_sql
+    assert "WITH ORDINALITY AS loc(value, ord)" in first_sql
     assert "events.country_code =" in first_sql
     assert "jsonb_agg(" in first_sql
     assert "feed_summary" not in first_sql

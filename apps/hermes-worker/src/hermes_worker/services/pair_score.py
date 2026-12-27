@@ -421,7 +421,6 @@ def event_pair_passes_prefilter(
     left: EventPairState,
     right: EventPairState,
 ) -> bool:
-    """Return whether two events pass deterministic time and location vetoes."""
     _, time_veto = _time_proximity(
         left.event_time or left.latest_published_at,
         right.event_time or right.latest_published_at,
