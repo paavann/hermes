@@ -12,6 +12,13 @@
       "skillPath": "skills/langfuse/SKILL.md",
       "source": "langfuse/skills",
       "sourceType": "github"
+    },
+    "thermo-nuclear-code-quality-review": {
+      "commit": "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
+      "computedHash": "705eb32106f0fec9c9e9b4afccb6156f17f6e8829368e54cd5b53f10e4374340",
+      "skillPath": "cursor-team-kit/skills/thermo-nuclear-code-quality-review/SKILL.md",
+      "source": "cursor/plugins",
+      "sourceType": "github"
     }
   },
   "version": 2
