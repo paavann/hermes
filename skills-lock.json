@@ -1,11 +1,18 @@
 {
-  "version": 1,
   "skills": {
+    "improve-codebase-architecture": {
+      "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+      "computedHash": "ba3c687d1f7e318ce14494332edac52d2ee8acc79ed5026b2772ee2fbc4212d3",
+      "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
     "langfuse": {
-      "source": "langfuse/skills",
-      "sourceType": "github",
+      "computedHash": "ef0c5460193df3d300c201354ec17ea03d2980957df967ff2bfb40745f48a8ac",
       "skillPath": "skills/langfuse/SKILL.md",
-      "computedHash": "ff5c606d22961ae0c70968e8944c73ce576a3a0a8422415861d6d7839a45539d"
+      "source": "langfuse/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
