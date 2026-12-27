@@ -1,9 +1,8 @@
 from __future__ import annotations
-
-import uuid
 import hashlib
-from datetime import datetime
+import uuid
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 
 
 def _digest(*parts: str) -> str:

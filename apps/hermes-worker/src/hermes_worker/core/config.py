@@ -1,11 +1,10 @@
 import os
-from pathlib import Path
 from functools import lru_cache
-
-from sqlalchemy import URL
+from pathlib import Path
 from typing import Literal, Self
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import AliasChoices, Field, HttpUrl, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
