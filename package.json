@@ -12,8 +12,12 @@
     "test": "nx run workspace:test",
     "lint:py": "nx run workspace:lint:py",
     "test:py": "nx run workspace:test:py",
-    "env:push:ui": "gh secret set HERMES_PROD_ENV < apps/hermes/.env.production",
-    "env:push:api": "(cat .env.production; echo \"\"; cat apps/hermes-api/.env.production; echo \"\") | gh secret set HERMES_API_PROD_ENV"
+    "env:push": "python3 scripts/push_envs.py --target all",
+    "env:push:aws": "python3 scripts/push_envs.py --target aws",
+    "env:push:ui": "python3 scripts/push_envs.py --target ui",
+    "env:push:api": "python3 scripts/push_envs.py --target api",
+    "env:push:worker": "python3 scripts/push_envs.py --target worker",
+    "env:push:deploy": "python3 scripts/push_envs.py --target all --deploy"
   },
   "private": true,
   "dependencies": {
