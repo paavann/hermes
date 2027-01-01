@@ -1,12 +1,11 @@
 from __future__ import annotations
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from hermes_db.enums import IngestStatus
+from hermes_db.queries import health as health_queries
 from hermes_db.queries.articles import queue
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.errors import SchemaCheckError
 from hermes_worker.jobs.stages.types import StageName, StageStats
@@ -67,26 +66,6 @@ EXPECTED_COLUMNS: Final[dict[str, frozenset[str]]] = {
     ),
 }
 
-_COLUMNS_SQL = text(
-    "SELECT table_name, column_name "
-    "FROM information_schema.columns "
-    "WHERE table_schema = 'public' "
-    "AND table_name IN ("
-    "'articles', 'sources', 'article_labels', 'article_families')"
-)
-_INGEST_CONSTRAINT_SQL = text(
-    "SELECT pg_get_constraintdef(c.oid) "
-    "FROM pg_constraint c "
-    "JOIN pg_class t ON t.oid = c.conrelid "
-    "WHERE t.relname = 'articles' AND c.conname = 'ingeststatus'"
-)
-_CLAIM_INDEX_SQL = text(
-    "SELECT to_regclass('public.idx_articles_analyzing_claimed_at') IS NOT NULL"
-)
-_URL_IDENTITY_INDEX_SQL = text(
-    "SELECT to_regclass('public.uq_articles_canonical_url_hash') IS NOT NULL"
-)
-
 
 @dataclass(frozen=True, slots=True)
 class SchemaReport:
@@ -99,14 +78,14 @@ class SchemaReport:
 
 def evaluate_schema(
     *,
-    columns: Mapping[str, set[str]],
+    columns: Mapping[str, Collection[str]],
     ingest_constraint: str | None,
     claim_index_exists: bool,
     url_identity_index_exists: bool,
 ) -> SchemaReport:
     missing: list[str] = []
     for table, expected in EXPECTED_COLUMNS.items():
-        present = columns.get(table, set())
+        present = frozenset(columns.get(table, ()))
         for column in sorted(expected - present):
             missing.append(f"{table}.{column}")
 
@@ -126,19 +105,6 @@ def evaluate_schema(
     return SchemaReport(tuple(missing))
 
 
-async def _load_columns(session: AsyncSession) -> dict[str, set[str]]:
-    rows = (await session.execute(_COLUMNS_SQL)).all()
-    columns: dict[str, set[str]] = {}
-    for table_name, column_name in rows:
-        columns.setdefault(table_name, set()).add(column_name)
-    return columns
-
-
-async def _load_ingest_constraint(session: AsyncSession) -> str | None:
-    value = await session.scalar(_INGEST_CONSTRAINT_SQL)
-    return str(value) if value is not None else None
-
-
 class HealthcheckStage:
     name = StageName.HEALTHCHECK
 
@@ -147,16 +113,17 @@ class HealthcheckStage:
         now = datetime.now(UTC)
 
         async with ctx.session_factory() as session:
-            await session.execute(text("SELECT 1"))
+            schema = await health_queries.probe_schema(
+                session,
+                tuple(EXPECTED_COLUMNS),
+            )
             stats.add("db_ok")
 
             report = evaluate_schema(
-                columns=await _load_columns(session),
-                ingest_constraint=await _load_ingest_constraint(session),
-                claim_index_exists=bool(await session.scalar(_CLAIM_INDEX_SQL)),
-                url_identity_index_exists=bool(
-                    await session.scalar(_URL_IDENTITY_INDEX_SQL)
-                ),
+                columns=schema.columns,
+                ingest_constraint=schema.ingest_constraint,
+                claim_index_exists=schema.claim_index_exists,
+                url_identity_index_exists=schema.url_identity_index_exists,
             )
             stats.add("schema_ok", 1 if report.ok else 0)
             if not report.ok:
