@@ -1,5 +1,6 @@
 import json
 import logging
+from contextlib import nullcontext
 from datetime import datetime
 from urllib.parse import urlparse
 import httpx
@@ -77,21 +78,17 @@ class GDELTFetcher(BaseFetcher):
             "format": "json",
             "sort": "datedesc",
         }
-        if self._client:
-            res = await self._client.get(
+        async with (
+            nullcontext(self._client)
+            if self._client is not None
+            else httpx.AsyncClient()
+        ) as client:
+            res = await client.get(
                 GDELT_DOC_API_URL,
                 params=params,
                 timeout=30.0,
                 headers={"User-Agent": self._settings.article_fetch_user_agent},
             )
-        else:
-            async with httpx.AsyncClient() as client:
-                res = await client.get(
-                    GDELT_DOC_API_URL,
-                    params=params,
-                    timeout=30.0,
-                    headers={"User-Agent": self._settings.article_fetch_user_agent},
-                )
 
         if res.status_code in (429, 403):
             self._limiter.trip_circuit_breaker(duration=30.0)

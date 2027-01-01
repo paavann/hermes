@@ -11,6 +11,7 @@ from hermes_db.enums import ClusterDecisionKind
 from hermes_db.models.events.cluster_decision import ClusterDecision
 from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
 from sqlalchemy.ext.asyncio import AsyncSession
+from hermes_worker.jobs.errors import BudgetExhaustedError
 
 
 if TYPE_CHECKING:
@@ -149,8 +150,6 @@ async def judge_pairs[T, I, R](
     if skipped:
         deferred.update(item.pair_hash for item in skipped)
         stats.add("judge_deferred", len(skipped))
-
-    from hermes_worker.jobs.errors import BudgetExhaustedError
 
     budget_exhausted = False
     for batch in batched(allowed, batch_size, strict=False):

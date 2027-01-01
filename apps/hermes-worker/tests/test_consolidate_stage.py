@@ -18,7 +18,6 @@ from hermes_worker.jobs.stages.events.consolidate import (
     _clean_partition,
     _occurrence_groups,
     _survivor,
-    _thread_hash,
 )
 from hermes_worker.jobs.stages.types import StageStats
 
@@ -166,29 +165,6 @@ class TestSurvivor:
         assert _survivor([newer, older]).id == older.id
 
 
-class TestThreadHash:
-    def test_changes_when_member_hash_changes(self) -> None:
-        thread_id = uuid.uuid4()
-        events = [_state(thread_id=thread_id), _state(thread_id=thread_id)]
-        changed = [events[0], events[1].model_copy(update={"member_hash": "other"})]
-
-        assert _thread_hash(thread_id, events, "v1") != _thread_hash(
-            thread_id,
-            changed,
-            "v1",
-        )
-
-    def test_changes_when_prompt_version_changes(self) -> None:
-        thread_id = uuid.uuid4()
-        events = [_state(thread_id=thread_id), _state(thread_id=thread_id)]
-
-        assert _thread_hash(thread_id, events, "v1") != _thread_hash(
-            thread_id,
-            events,
-            "v2",
-        )
-
-
 class TestConsolidateRun:
     def test_merges_same_occurrence_group_and_recomputes_thread(self) -> None:
         async def _test() -> None:
@@ -277,7 +253,9 @@ class TestConsolidateRun:
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                merge_mod.thread_states = AsyncMock(return_value={thread_id: [left, right]})
+                merge_mod.thread_states = AsyncMock(
+                    return_value={thread_id: [left, right]}
+                )
                 merge_mod.candidate_entities = AsyncMock(
                     return_value={left.id: {"singapore"}, right.id: {"washington"}}
                 )
@@ -320,7 +298,9 @@ class TestConsolidateRun:
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                merge_mod.thread_states = AsyncMock(return_value={thread_id: [left, right]})
+                merge_mod.thread_states = AsyncMock(
+                    return_value={thread_id: [left, right]}
+                )
                 merge_mod.candidate_entities = AsyncMock(
                     return_value={left.id: {"kyiv"}, right.id: {"kyiv"}}
                 )
@@ -360,7 +340,9 @@ class TestConsolidateRun:
                     "hermes_worker.jobs.stages.events.consolidate.ClusterDecisionService"
                 ) as cache_cls,
             ):
-                merge_mod.thread_states = AsyncMock(return_value={thread_id: [left, right]})
+                merge_mod.thread_states = AsyncMock(
+                    return_value={thread_id: [left, right]}
+                )
                 merge_mod.candidate_entities = AsyncMock(
                     return_value={left.id: {"kyiv"}, right.id: {"kyiv"}}
                 )

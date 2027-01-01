@@ -11,8 +11,7 @@ def _truncate_to_words(text: str, max_words: int) -> str:
     words = text.split()
     if len(words) <= max_words:
         return text
-    else:
-        return " ".join(words[:max_words]) + "..."
+    return " ".join(words[:max_words]) + "..."
 
 
 class ParsedArticle(BaseModel):

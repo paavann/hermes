@@ -60,15 +60,13 @@ class ClusterStage:
         stats = StageStats()
 
         async with ctx.session_factory() as session:
-            articles, candidates_by_article = (
-                await assignment.load_clustering_batch(
-                    session,
-                    limit=settings.EVENT_CLUSTER_BATCH_SIZE,
-                    since=since,
-                    ann_limit=settings.EVENT_CLUSTER_ANN_LIMIT,
-                    country_limit=settings.EVENT_CLUSTER_COUNTRY_LIMIT,
-                    cap=settings.EVENT_CLUSTER_CANDIDATE_CAP,
-                )
+            articles, candidates_by_article = await assignment.load_clustering_batch(
+                session,
+                limit=settings.EVENT_CLUSTER_BATCH_SIZE,
+                since=since,
+                ann_limit=settings.EVENT_CLUSTER_ANN_LIMIT,
+                country_limit=settings.EVENT_CLUSTER_COUNTRY_LIMIT,
+                cap=settings.EVENT_CLUSTER_CANDIDATE_CAP,
             )
             if not articles:
                 return stats
@@ -101,9 +99,7 @@ class ClusterStage:
             )
 
         existing_event_ids = list(
-            dict.fromkeys(
-                match.candidate.id for match in resolved.matches
-            )
+            dict.fromkeys(match.candidate.id for match in resolved.matches)
         )
         seeds = [_event_seed(cluster, now) for cluster in clusters]
         assignments = [
@@ -298,9 +294,7 @@ async def _cluster_unmatched_articles(
             cluster_judge.deferred,
         ).deferred
     }
-    eligible = [
-        article for article in unmatched if article.id not in deferred_ids
-    ]
+    eligible = [article for article in unmatched if article.id not in deferred_ids]
     if not eligible:
         return ()
     return cluster_unmatched(

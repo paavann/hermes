@@ -188,10 +188,14 @@ def test_claim_skips_rows_held_by_another_worker() -> None:
 
             async with factory() as session:
                 claimed_rows = (
-                    await session.execute(
-                        select(Article).where(Article.id.in_(first_ids))
+                    (
+                        await session.execute(
+                            select(Article).where(Article.id.in_(first_ids))
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
             assert all(
                 article.ingest_status is IngestStatus.ANALYZING
                 for article in claimed_rows

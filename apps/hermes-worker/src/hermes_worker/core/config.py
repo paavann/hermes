@@ -140,7 +140,7 @@ class Settings(BaseSettings):
     ARTICLE_FUTURE_SKEW_HOURS: int = Field(default=2, ge=0)
     SOURCE_FETCH_CONCURRENCY: int = Field(default=5, gt=0)
 
-    # article analysis: fetch, labeling, embeddings, families.
+    # article analysis: fetch, labeling, embeddings, families, and user-agent.
     ARTICLE_ANALYZE_BATCH_SIZE: int = Field(default=50, gt=0)
     ARTICLE_LABEL_BATCH_SIZE: int = Field(default=5, gt=0, le=20)
     ARTICLE_BODY_MIN_CHARS: int = Field(default=300, ge=0)
@@ -151,7 +151,6 @@ class Settings(BaseSettings):
     ARTICLE_FETCH_PER_HOST_CONCURRENCY: int = Field(default=2, gt=0)
     ARTICLE_FAMILY_WINDOW_DAYS: int = Field(default=7, gt=0)
     ARTICLE_FAMILY_MAX_CANDIDATES: int = Field(default=300, gt=0)
-    # article analysis user-agent.
     @property
     def article_fetch_user_agent(self) -> str:
         return (
@@ -205,10 +204,9 @@ class Settings(BaseSettings):
         )
 
 
-# anchor paths relative to this file rather than the current working directory.
-# adjust `.parents[3]` depending on how deep this file sits inside your repo.
 SERVICE_DIR = Path(__file__).resolve().parents[3]
 REPO_ROOT = SERVICE_DIR.parents[1]
+
 
 def _resolve_env_files(env: str) -> tuple[Path, ...]:
     return (

@@ -21,10 +21,10 @@ from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.reconcile import (
     ReconcileStage,
     _candidate_pairs,
-    _event_side,
-    _pair_hash,
     _survivor_rank,
 )
+from hermes_worker.jobs.stages.types import StageStats
+from hermes_worker.services.pair_score import PairScore
 
 
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -200,43 +200,6 @@ class TestSurvivor:
         assert max([newer, older], key=_survivor_rank) is older
 
 
-class TestPairHash:
-    def test_is_order_independent(self) -> None:
-        left = _state()
-        right = _state()
-        pair = MagicMock(left=left, right=right)
-        reversed_pair = MagicMock(left=right, right=left)
-
-        assert _pair_hash(pair, "v1") == _pair_hash(reversed_pair, "v1")
-
-    def test_changes_when_member_hash_changes(self) -> None:
-        left = _state()
-        right = _state()
-        pair = MagicMock(left=left, right=right)
-        baseline = _pair_hash(pair, "v1")
-
-        changed = MagicMock(
-            left=left.model_copy(update={"member_hash": "new-hash"}),
-            right=right,
-        )
-
-        assert _pair_hash(changed, "v1") != baseline
-
-    def test_changes_when_prompt_version_changes(self) -> None:
-        pair = MagicMock(left=_state(), right=_state())
-
-        assert _pair_hash(pair, "v1") != _pair_hash(pair, "v2")
-
-
-class TestEventSide:
-    def test_includes_entities_and_location(self) -> None:
-        side = _event_side(_state(), frozenset({"kyiv", "mayor"}))
-
-        assert side.entities == ["kyiv", "mayor"]
-        assert side.location == "Kyiv"
-        assert side.fact is not None
-
-
 class TestJudgeBudget:
     def test_stops_without_calling_llm_when_budget_is_empty(self) -> None:
         async def _test() -> None:
@@ -249,8 +212,6 @@ class TestJudgeBudget:
 
             ctx, _session = _context(_settings(), budget=0, ai=ai)
             stage = ReconcileStage()
-            from hermes_worker.jobs.stages.types import StageStats
-
             stats = StageStats()
 
             pair = MagicMock()
@@ -258,8 +219,6 @@ class TestJudgeBudget:
             pair.right = _state()
             pair.left_entities = frozenset({"kyiv"})
             pair.right_entities = frozenset({"kyiv"})
-            from hermes_worker.services.pair_score import PairScore
-
             pair.score = PairScore(
                 score=0.88,
                 components={},
@@ -286,9 +245,7 @@ class TestReconcileRun:
         async def _test() -> None:
             ctx, _session = _context(_settings())
 
-            with patch(
-                "hermes_worker.jobs.stages.events.reconcile.merge"
-            ) as merge_mod:
+            with patch("hermes_worker.jobs.stages.events.reconcile.merge") as merge_mod:
                 merge_mod.recent_states = AsyncMock(return_value=[_state()])
                 merge_mod.member_pair_inputs = AsyncMock(return_value=({}, {}))
 
@@ -361,9 +318,7 @@ class TestReconcileRun:
             )
 
             with (
-                patch(
-                    "hermes_worker.jobs.stages.events.reconcile.merge"
-                ) as merge_mod,
+                patch("hermes_worker.jobs.stages.events.reconcile.merge") as merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.reconcile.relationships"
                 ) as rel_mod,
@@ -379,9 +334,7 @@ class TestReconcileRun:
                 rel_mod.pair_cosine_similarities = AsyncMock(
                     return_value={canonical_pair_key(left.id, right.id): 0.78}
                 )
-                merge_mod.apply_merges = AsyncMock(
-                    return_value={right.id: aggregate}
-                )
+                merge_mod.apply_merges = AsyncMock(return_value={right.id: aggregate})
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
                 scoring_mod.rescore_events = AsyncMock(return_value=[])
@@ -421,12 +374,8 @@ class TestReconcileRun:
         async def _test() -> None:
             thread_a = uuid.uuid4()
             thread_b = uuid.uuid4()
-            ev_survivor = _state(article_count=5).model_copy(
-                update={"thread_id": None}
-            )
-            ev_mid = _state(article_count=2).model_copy(
-                update={"thread_id": thread_a}
-            )
+            ev_survivor = _state(article_count=5).model_copy(update={"thread_id": None})
+            ev_mid = _state(article_count=2).model_copy(update={"thread_id": thread_a})
             ev_outer = _state(article_count=1).model_copy(
                 update={"thread_id": thread_b}
             )
@@ -458,9 +407,7 @@ class TestReconcileRun:
             )
 
             with (
-                patch(
-                    "hermes_worker.jobs.stages.events.reconcile.merge"
-                ) as merge_mod,
+                patch("hermes_worker.jobs.stages.events.reconcile.merge") as merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.reconcile.relationships"
                 ) as rel_mod,

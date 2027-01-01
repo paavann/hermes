@@ -10,6 +10,7 @@ from hermes_db.queries.articles import article as article_queries
 from hermes_db.queries.sources import DueSource
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.jobs.context import JobContext
+from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.fetchers import (
     BaseFetcher,
@@ -43,9 +44,7 @@ def _select_feed_summary(
     content: str | None,
 ) -> str | None:
     clean_desc = strip_html_text(description, limit=MAX_SUMMARY_CHARS)
-    clean_content = (
-        strip_html_text(content, limit=MAX_SUMMARY_CHARS) if content else ""
-    )
+    clean_content = strip_html_text(content, limit=MAX_SUMMARY_CHARS) if content else ""
     if _is_redundant_summary(title, clean_desc):
         if clean_content and not _is_redundant_summary(title, clean_content):
             return clean_content
@@ -247,7 +246,7 @@ class IngestStage:
         counters: dict[str, int],
         exc: Exception,
     ) -> dict[str, int]:
-        message = f"{type(exc).__name__}: {exc}"
+        message = format_error(exc)
         logger.warning("source '%s' failed: %s.", source.name, message)
         counters["errors"] += 1
         await self._record_health(ctx, source, error=message)

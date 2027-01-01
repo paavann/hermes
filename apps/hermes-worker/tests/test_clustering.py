@@ -28,6 +28,7 @@ from hermes_worker.services.clustering import (
     virtual_candidate,
 )
 from hermes_worker.services.pair_judge import JudgeDecision
+from hermes_worker.services.pair_score import PairScore
 
 
 NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -591,7 +592,5 @@ class TestClusterUnmatched:
         assert all(pair.article.id == target.id for pair in result.gray_pairs)
 
 
-def _gray_score(score: float = 0.72):
-    from hermes_worker.services.pair_score import PairScore
-
+def _gray_score(score: float = 0.72) -> PairScore:
     return PairScore(score=score, components={"embedding": 0.5})

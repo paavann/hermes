@@ -134,14 +134,12 @@ class TestWorkerGeocodingService:
                 return expected
 
             with patch.object(service, "_call_nominatim", side_effect=slow_nominatim):
-                # Issue two concurrent requests for the exact same location
                 res1, res2 = await asyncio.gather(
                     service.geocode("New York, USA"),
                     service.geocode("New York, USA"),
                 )
                 assert res1 == expected
                 assert res2 == expected
-                # Nominatim should only have been called once due to in-flight deduplication
                 assert call_count == 1
 
         asyncio.run(run())

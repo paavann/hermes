@@ -163,11 +163,12 @@ class TestWorkerAiClientFactory:
     def test_gen_embeddings_without_route_degrades_to_none(self) -> None:
         async def run() -> None:
             client = create_ai_client(_settings(EMBED_API="", EMBED_MODEL=""))
-            res = await client.llm.gen_embeddings(["alpha", "beta"], input_type="passage")
+            res = await client.llm.gen_embeddings(
+                ["alpha", "beta"], input_type="passage"
+            )
             assert res == [None, None]
 
         asyncio.run(run())
-
 
     def test_create_ai_client_forwards_model_kwargs_and_timeout(self) -> None:
         settings = _settings(
@@ -179,7 +180,6 @@ class TestWorkerAiClientFactory:
         )
         client = create_ai_client(settings)
 
-        assert settings.EVENT_DESCRIBE_BATCH_SIZE == 5
         describe = client.config.routes["describe"].primary
         judge = client.config.routes["judge"].primary
         assert describe.model_kwargs == {"temperature": 0}

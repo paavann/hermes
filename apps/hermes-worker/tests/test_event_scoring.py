@@ -150,10 +150,7 @@ def test_base_combines_strength_impact_verification_and_quality() -> None:
     expected_strength = 5.0 / 9.0
     expected_quality = 0.9
     expected_base = 100.0 * (
-        0.40 * expected_strength
-        + 0.30 * 0.8
-        + 0.15 * 1.0
-        + 0.15 * expected_quality
+        0.40 * expected_strength + 0.30 * 0.8 + 0.15 * 1.0 + 0.15 * expected_quality
     )
     assert result.base == pytest.approx(expected_base, rel=1e-4)
     assert result.score == pytest.approx(expected_base, abs=0.01)

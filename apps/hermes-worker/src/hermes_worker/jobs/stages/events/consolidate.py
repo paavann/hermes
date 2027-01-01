@@ -1,11 +1,10 @@
 from __future__ import annotations
-import hashlib
 import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from hermes_ai import OccurrenceGroupAssignment, OccurrenceGroupInput, PairSide
+from hermes_ai import OccurrenceGroupAssignment, OccurrenceGroupInput
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.queries.events import merge
 from hermes_db.queries.events.merge import EventPairState
@@ -18,7 +17,8 @@ from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services import event_scoring
-from hermes_worker.services.actors import actor_name_keys, format_actor_label
+from hermes_worker.services.event_views import entities_with_actors, event_pair_side
+from hermes_worker.services.pair_hashes import consolidate_thread_hash
 
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,15 @@ class ConsolidateStage:
                 continue
             state.stats.add("threads_considered")
             considered.append(
-                (thread_id, limited, _thread_hash(thread_id, limited, prompt_version))
+                (
+                    thread_id,
+                    limited,
+                    consolidate_thread_hash(
+                        thread_id,
+                        [(event.id, event.member_hash) for event in limited],
+                        prompt_version,
+                    ),
+                )
             )
         if not considered:
             return state.stats
@@ -96,11 +104,7 @@ class ConsolidateStage:
                     "consolidation_budget_spent",
                     len(uncached) - len(allowed),
                 )
-            all_event_ids = [
-                event.id
-                for _, limited, _ in allowed
-                for event in limited
-            ]
+            all_event_ids = [event.id for _, limited, _ in allowed for event in limited]
             entities = (
                 await merge.candidate_entities(session, all_event_ids)
                 if all_event_ids
@@ -144,17 +148,13 @@ class ConsolidateStage:
         cache_entries: list[ClusterDecisionEntry],
         state: _RunState,
     ) -> None:
-        thread_entities: dict[uuid.UUID, frozenset[str]] = {}
-        for event in events:
-            combined = set(entities.get(event.id, set()))
-            if event.actors:
-                combined.update(actor_name_keys(event.actors))
-            thread_entities[event.id] = frozenset(combined)
-
         inputs = [
             OccurrenceGroupInput(
                 index=index,
-                event=_event_side(event, thread_entities[event.id]),
+                event=event_pair_side(
+                    event,
+                    entities_with_actors(entities.get(event.id, ()), event.actors),
+                ),
             )
             for index, event in enumerate(events)
         ]
@@ -308,39 +308,3 @@ def _survivor(group: Sequence[EventPairState]) -> EventPairState:
             -event.first_reported_at.timestamp(),
         ),
     )
-
-
-def _event_side(state: EventPairState, entities: frozenset[str]) -> PairSide:
-    occurred_at = state.event_time or state.latest_published_at
-    summary = state.ai_summary
-    actors = [
-        formatted
-        for actor in state.actors[:8]
-        if (formatted := format_actor_label(actor))
-    ]
-    return PairSide(
-        headline=state.ai_headline[:500],
-        fact=(summary or "")[:400] or None,
-        summary=summary,
-        entities=sorted(entities)[:8],
-        actors=actors,
-        location=state.location_name,
-        occurred_at=occurred_at.isoformat() if occurred_at is not None else None,
-        category=state.category,
-    )
-
-
-def _thread_hash(
-    thread_id: uuid.UUID,
-    events: Sequence[EventPairState],
-    prompt_version: str,
-) -> str:
-    payload = "|".join(
-        [
-            "consolidate",
-            str(thread_id),
-            *(f"{event.id}:{event.member_hash or 'none'}" for event in events),
-            prompt_version,
-        ]
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()

@@ -15,6 +15,9 @@ from hermes_ai import (
 from hermes_db.enums import (
     ClusterDecisionKind,
     EventRelationshipType,
+    EventStatus,
+    ImpactLevel,
+    SelectionTier,
     VerificationStatus,
 )
 from hermes_db.queries.events import (
@@ -30,8 +33,8 @@ from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.events.relationship import (
     RelationshipStage,
     _build_candidate_pair,
-    _event_side,
 )
+from hermes_worker.services.event_views import relationship_event_side
 
 
 NOW = datetime(2026, 11, 25, 12, 0, 0, tzinfo=UTC)
@@ -166,7 +169,7 @@ class TestPairHashAndEventSide:
             location_name="Islamabad, Pakistan",
             entities=frozenset({"suparco", "zeeshan ali"}),
         )
-        side = _event_side(anchor)
+        side = relationship_event_side(anchor)
 
         assert side.country_code == "PK"
         assert side.location == "Islamabad, Pakistan"
@@ -309,7 +312,7 @@ class TestRelationshipRecall:
                 )
 
             assert canonical_pair_key(gaza.id, israel.id) in recalled
-            assert _event_side(gaza).actors == ["Israel (STATE/ACTOR/IL)"]
+            assert relationship_event_side(gaza).actors == ["Israel (STATE/ACTOR/IL)"]
 
         asyncio.run(_test())
 
@@ -322,9 +325,7 @@ class TestRelationshipStageRun:
             with patch(
                 "hermes_worker.jobs.stages.events.relationship.relationships"
             ) as rel_mod:
-                rel_mod.recent_anchor_events = AsyncMock(
-                    return_value=[_anchor()]
-                )
+                rel_mod.recent_anchor_events = AsyncMock(return_value=[_anchor()])
                 stats = await RelationshipStage().run(ctx)
 
             assert stats.counters == {"events": 1}
@@ -527,8 +528,6 @@ class TestRelationshipStageRun:
 
     def test_auto_merges_safe_same_incident_and_skips_thread_conflict(self) -> None:
         async def _test() -> None:
-            from hermes_db.enums import EventStatus, ImpactLevel, SelectionTier
-
             a_id = uuid.UUID("00000000-0000-0000-0000-000000000011")
             b_id = uuid.UUID("00000000-0000-0000-0000-000000000012")
             c_id = uuid.UUID("00000000-0000-0000-0000-000000000013")

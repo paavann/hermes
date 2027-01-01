@@ -231,9 +231,7 @@ def evaluate_gate(label: LabelPayload) -> GateDecision:
     rejection: tuple[RejectStage, str] | None = None
     if not label.is_event:
         reason = (
-            f"not_event: {label.reject_reason}"
-            if label.reject_reason
-            else "not_event"
+            f"not_event: {label.reject_reason}" if label.reject_reason else "not_event"
         )
         rejection = (RejectStage.LABEL, reason[:MAX_GATE_REASON_CHARS])
     elif not label.fact:

@@ -1,12 +1,11 @@
 from __future__ import annotations
-import hashlib
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import batched
-from hermes_ai import PairJudgeInput, PairSide
+from hermes_ai import PairJudgeInput
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.queries.events import (
     EventPairState,
@@ -25,7 +24,8 @@ from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services import event_scoring
-from hermes_worker.services.actors import actor_name_keys, format_actor_label
+from hermes_worker.services.event_views import entities_with_actors, event_pair_side
+from hermes_worker.services.pair_hashes import merge_pair_hash
 from hermes_worker.services.pair_score import (
     MERGE_AUTO_THRESHOLD,
     MERGE_GRAY_THRESHOLD,
@@ -75,9 +75,10 @@ class ReconcileStage:
                 else {}
             )
 
-        for item in states:
-            if item.actors:
-                entities.setdefault(item.id, set()).update(actor_name_keys(item.actors))
+        entities = {
+            item.id: entities_with_actors(entities.get(item.id, ()), item.actors)
+            for item in states
+        }
 
         pairs = _candidate_pairs(states, families, entities, cosines)
         stats.add("pairs", len(pairs))
@@ -122,16 +123,25 @@ class ReconcileStage:
 
         judge = ctx.require_ai().judge
         prompt_version = judge.merge_prompt_version
-        pair_hashes = [_pair_hash(pair, prompt_version) for pair in pairs]
+        pair_hashes = [
+            merge_pair_hash(
+                pair.left.id,
+                pair.left.member_hash,
+                pair.right.id,
+                pair.right.member_hash,
+                prompt_version,
+            )
+            for pair in pairs
+        ]
         async with ctx.session_factory() as session:
             cached_by_hash = await ClusterDecisionService(session).get_many(pair_hashes)
 
         decisions: dict[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]] = {}
-        uncached: list[_EventPair] = []
+        uncached: list[tuple[_EventPair, str]] = []
         for pair, pair_hash in zip(pairs, pair_hashes, strict=True):
             cached = cached_by_hash.get(pair_hash)
             if cached is None:
-                uncached.append(pair)
+                uncached.append((pair, pair_hash))
                 continue
             decisions[(pair.left.id, pair.right.id)] = (
                 cached.decision.value,
@@ -148,10 +158,10 @@ class ReconcileStage:
             inputs = [
                 PairJudgeInput(
                     index=index,
-                    left=_event_side(pair.left, pair.left_entities),
-                    right=_event_side(pair.right, pair.right_entities),
+                    left=event_pair_side(pair.left, pair.left_entities),
+                    right=event_pair_side(pair.right, pair.right_entities),
                 )
-                for index, pair in enumerate(batch)
+                for index, (pair, _pair_hash) in enumerate(batch)
             ]
             try:
                 ctx.budget.reserve_llm_calls(1)
@@ -165,7 +175,7 @@ class ReconcileStage:
                 stats.add("judge_failed")
                 continue
             by_index = {decision.index: decision for decision in response.decisions}
-            for index, pair in enumerate(batch):
+            for index, (pair, pair_hash) in enumerate(batch):
                 decision = by_index.get(index)
                 if decision is None:
                     stats.add("judge_missing")
@@ -174,7 +184,7 @@ class ReconcileStage:
                 decisions[(pair.left.id, pair.right.id)] = (kind, decision.confidence)
                 cache_entries.append(
                     ClusterDecisionEntry(
-                        pair_hash=_pair_hash(pair, prompt_version),
+                        pair_hash=pair_hash,
                         decision=ClusterDecisionKind(kind),
                         confidence=decision.confidence,
                         model=judge.model_name,
@@ -390,41 +400,3 @@ def _candidate_pairs(
             )
     pairs.sort(key=lambda pair: pair.score.score, reverse=True)
     return pairs
-
-
-def _event_side(state: EventPairState, entities: frozenset[str]) -> PairSide:
-    occurred_at = state.event_time or state.latest_published_at
-    summary = state.ai_summary
-    actors = [
-        formatted
-        for actor in state.actors[:8]
-        if (formatted := format_actor_label(actor))
-    ]
-    return PairSide(
-        headline=state.ai_headline[:500],
-        fact=(summary or "")[:400] or None,
-        summary=summary,
-        entities=sorted(entities)[:8],
-        actors=actors,
-        location=state.location_name,
-        occurred_at=occurred_at.isoformat() if occurred_at is not None else None,
-        category=state.category,
-    )
-
-
-def _pair_hash(pair: _EventPair, prompt_version: str) -> str:
-    ordered = sorted(
-        (pair.left, pair.right),
-        key=lambda state: state.id,
-    )
-    payload = "|".join(
-        [
-            "merge",
-            str(ordered[0].id),
-            str(ordered[1].id),
-            ordered[0].member_hash or "none",
-            ordered[1].member_hash or "none",
-            prompt_version,
-        ]
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()

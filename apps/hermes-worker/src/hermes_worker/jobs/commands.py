@@ -1,6 +1,8 @@
 import logging
-from collections.abc import Sequence
 from datetime import datetime
+
+from collections.abc import Sequence
+
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import create_job_context
 from hermes_worker.jobs.locks import LockName
@@ -33,6 +35,7 @@ def _summarize(results: Sequence[StageResult]) -> str:
     return ", ".join(
         f"{result.stage.value}={result.outcome.value}" for result in results
     )
+
 
 async def run_ingest_articles(settings: Settings, force: bool) -> None:
     async with create_job_context(settings, with_ai=True) as ctx:
@@ -70,15 +73,15 @@ async def run_maintain_events(
     *,
     requeue_since: datetime | None = None,
 ) -> None:
-    MAINTAIN_STAGES: tuple[Stage, ...] = (
+    base_stages: tuple[Stage, ...] = (
         RequeueStaleClaimsStage(),
         EventLifecycleStage(),
         ThreadLifecycleStage(),
         MaintenanceStage(),
     )
-    stages: tuple[Stage, ...] = MAINTAIN_STAGES
+    stages = base_stages
     if requeue_since is not None:
-        stages = (RequeueArticlesStage(since=requeue_since), *MAINTAIN_STAGES)
+        stages = (RequeueArticlesStage(since=requeue_since), *base_stages)
     async with create_job_context(settings) as ctx:
         results = await run_stages(
             ctx,

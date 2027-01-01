@@ -108,14 +108,12 @@ class AnalyzeStage:
         stats = StageStats()
         max_articles = min(
             settings.ARTICLE_ANALYZE_BATCH_SIZE,
-            # maximum articles that can be processed considering the available llm calls.
             ctx.budget.remaining_llm_calls * settings.ARTICLE_LABEL_BATCH_SIZE,
         )
         if max_articles <= 0:
             stats.add("budget_empty")
             return stats
 
-        # 1. claim new articles and load their source fetch policies.
         async with ctx.session_factory() as session:
             articles = await queue_queries.claim_for_analysis(
                 session,
@@ -129,8 +127,7 @@ class AnalyzeStage:
                 return stats
             await session.commit()
 
-        # 2. split into prompt-sized groups and run http/llm work concurrently
-        # with no DB connections held open.
+        # run http/llm work concurrently without holding db connections open.
         ai = ctx.require_ai()
         groups = [
             list(group)
@@ -170,7 +167,7 @@ class AnalyzeStage:
                 return_exceptions=True,
             )
 
-        # 3. persist each group sequentially so syndication families stay consistent.
+        # persist each group sequentially so syndication families stay consistent.
         failures: list[tuple[AnalysisArticle, str]] = []
         budget_exhausted = False
         cached_candidates: list[FamilyCandidate] | None = None
@@ -183,10 +180,10 @@ class AnalyzeStage:
                 await self._release_group(ctx, group)
                 budget_exhausted = True
                 continue
-            if isinstance(result, ConfigurationError):
-                raise result
             if isinstance(result, BaseException):
-                if not isinstance(result, Exception):
+                if isinstance(result, ConfigurationError) or not isinstance(
+                    result, Exception
+                ):
                     raise result
                 logger.error(
                     "analyze group failed: %s.",
@@ -221,7 +218,6 @@ class AnalyzeStage:
                 )
                 failures.extend((article, format_error(exc)) for article in group)
 
-        # 4. requeue or fail any articles that errored in steps 2–3.
         if failures:
             await self._fail_articles(ctx, failures, stats)
         if budget_exhausted:
@@ -252,9 +248,7 @@ class AnalyzeStage:
         stats: StageStats,
     ) -> _PreparedGroup:
         async with semaphore:
-            selected_by_id = await self._fetch_and_save_text(
-                ctx, group, fetcher, stats
-            )
+            selected_by_id = await self._fetch_and_save_text(ctx, group, fetcher, stats)
             payloads, group_failures = await self._label_group(
                 ctx,
                 ai=ai,
@@ -282,9 +276,7 @@ class AnalyzeStage:
         stats: StageStats,
     ) -> dict[uuid.UUID, SelectedText]:
         async def fetch_one(article: AnalysisArticle) -> FetchResult | None:
-            if (
-                article.paywall or article.fetch_policy != SourceFetchPolicy.FULL_TEXT
-            ):
+            if article.paywall or article.fetch_policy != SourceFetchPolicy.FULL_TEXT:
                 stats.add("fetch_skipped")
                 return None
             result = await fetcher.fetch(article.url)
@@ -321,10 +313,7 @@ class AnalyzeStage:
                 )
             await session.commit()
 
-        return {
-            article.id: text
-            for article, text in zip(group, selected, strict=True)
-        }
+        return {article.id: text for article, text in zip(group, selected, strict=True)}
 
     async def _label_group(
         self,
@@ -414,7 +403,9 @@ class AnalyzeStage:
         group: Sequence[AnalysisArticle],
         payloads: Mapping[uuid.UUID, LabelPayload],
         stats: StageStats,
-    ) -> tuple[dict[uuid.UUID, GateDecision], list[tuple[AnalysisArticle, LabelPayload]]]:
+    ) -> tuple[
+        dict[uuid.UUID, GateDecision], list[tuple[AnalysisArticle, LabelPayload]]
+    ]:
         decisions: dict[uuid.UUID, GateDecision] = {}
         accepted: list[tuple[AnalysisArticle, LabelPayload]] = []
         for article in group:
@@ -587,13 +578,13 @@ class AnalyzeStage:
         adopted_candidates: dict[uuid.UUID, FamilyCandidate],
         stats: StageStats,
     ) -> None:
+        if article.family_id is not None:
+            stats.add("family_existing")
+            return
         title_hash, body_hash = build_text_hashes(
             title=article.title,
             text=text.text,
         )
-        if article.family_id is not None:
-            stats.add("family_existing")
-            return
         if title_hash is None:
             stats.add("family_skipped")
             return

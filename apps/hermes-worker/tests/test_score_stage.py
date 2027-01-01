@@ -46,9 +46,7 @@ def test_score_stage_pages_until_short_page() -> None:
         second_page = [_state()]
 
         with (
-            patch(
-                "hermes_worker.jobs.stages.events.score.read"
-            ) as read_mod,
+            patch("hermes_worker.jobs.stages.events.score.read") as read_mod,
             patch(
                 "hermes_worker.jobs.stages.events.score.event_scoring"
             ) as scoring_mod,
@@ -85,9 +83,7 @@ def test_score_stage_counts_capped_and_breaking() -> None:
         ctx, _session = _context(_settings(EVENT_SCORE_PAGE_SIZE=10))
 
         with (
-            patch(
-                "hermes_worker.jobs.stages.events.score.read"
-            ) as read_mod,
+            patch("hermes_worker.jobs.stages.events.score.read") as read_mod,
             patch(
                 "hermes_worker.jobs.stages.events.score.event_scoring"
             ) as scoring_mod,
@@ -113,9 +109,7 @@ def test_score_stage_with_no_events_is_idempotent() -> None:
         ctx, session = _context(_settings())
 
         with (
-            patch(
-                "hermes_worker.jobs.stages.events.score.read"
-            ) as read_mod,
+            patch("hermes_worker.jobs.stages.events.score.read") as read_mod,
             patch(
                 "hermes_worker.jobs.stages.events.score.event_scoring"
             ) as scoring_mod,

@@ -1,5 +1,12 @@
 {
   "skills": {
+    "create-verification-skill": {
+      "commit": "6806285baa693aa11896f68bdb1b9d12d54ff779",
+      "computedHash": "31c6b5b22baa59f8963c21acef73ff225d557dc76b01465ea41abc870607c9de",
+      "skillPath": "harness/pstack/claude-code/skills/create-verification-skill/SKILL.md",
+      "source": "cursor/plugins",
+      "sourceType": "github"
+    },
     "deslop": {
       "commit": "6806285baa693aa11896f68bdb1b9d12d54ff779",
       "computedHash": "104e1041830c5ad58da3805289a77dbba4eee7dd96d4547b3eaeecbd761618d8",

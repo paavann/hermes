@@ -201,7 +201,6 @@ def test_ingest_stage_skips_stale_entries_before_insert() -> None:
         assert counters["inserted"] == 0
         article_mod.insert_ledger_rows.assert_not_awaited()
 
-
     asyncio.run(_test())
 
 
@@ -420,7 +419,9 @@ def test_ingest_stage_insert_count_drives_duplicate_counter(
     asyncio.run(_test())
 
 
-def test_prepare_rows_drops_redundant_title_summary_and_prefers_richer_content() -> None:
+def test_prepare_rows_drops_redundant_title_summary_and_prefers_richer_content() -> (
+    None
+):
     source = _source()
     rows, stale, invalid = prepare_rows(
         source=source,

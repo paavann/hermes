@@ -380,7 +380,9 @@ class TestGeocodeEvent:
 
 
 class TestActorsSeparationAndGeocoding:
-    def test_apply_description_retains_actors_and_geocodes_only_external_origin(self) -> None:
+    def test_apply_description_retains_actors_and_geocodes_only_external_origin(
+        self,
+    ) -> None:
         async def _test() -> None:
             geocoder = MagicMock()
             geocoder.geocode = AsyncMock(

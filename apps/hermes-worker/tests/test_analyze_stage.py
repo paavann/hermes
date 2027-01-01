@@ -518,9 +518,7 @@ def test_analyze_loads_recent_candidates_once_across_batches() -> None:
 
     assert families.recent_candidates.await_count == 1
     assert families.recent_candidates.await_args.kwargs["limit"] is None
-    assert (
-        families.recent_candidates.await_args.kwargs["include_embeddings"] is False
-    )
+    assert families.recent_candidates.await_args.kwargs["include_embeddings"] is False
     assert stats["families_created"] == 1
     assert stats["family_members"] == 1
 

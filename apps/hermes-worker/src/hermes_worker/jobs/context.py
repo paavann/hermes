@@ -41,6 +41,7 @@ class LlmBudget:
 class WorkerId:
     hostname: str
     pid: int
+
     @property
     def id(self) -> str:
         return f"{self.hostname}:{self.pid}"[:128]

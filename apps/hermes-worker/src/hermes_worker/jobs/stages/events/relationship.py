@@ -1,5 +1,4 @@
 from __future__ import annotations
-import hashlib
 import logging
 import uuid
 from collections.abc import Sequence
@@ -9,7 +8,6 @@ from itertools import batched
 from hermes_ai import (
     RelationshipDirection,
     RelationshipEvalInput,
-    RelationshipEventSide,
     RelationshipKind,
 )
 from hermes_db.enums import (
@@ -38,8 +36,12 @@ from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services import event_scoring
-from hermes_worker.services.actors import format_actor_label
-from hermes_worker.services.pair_score import entities_compatible
+from hermes_worker.services.event_views import relationship_event_side
+from hermes_worker.services.pair_hashes import (
+    relationship_pair_hash,
+    relationship_version_key,
+)
+from hermes_worker.services.pair_score import soft_match_count
 
 
 logger = logging.getLogger(__name__)
@@ -119,9 +121,7 @@ class RelationshipStage:
                 [pair.pair_hash for pair in remaining_pairs]
             )
             uncached = [
-                pair
-                for pair in remaining_pairs
-                if pair.pair_hash not in cached_by_hash
+                pair for pair in remaining_pairs if pair.pair_hash not in cached_by_hash
             ]
             skipped_cached = len(remaining_pairs) - len(uncached)
             if skipped_cached:
@@ -176,7 +176,7 @@ class RelationshipStage:
                 continue
             left, right = _ordered_pair(anchor, neighbor)
             key = canonical_pair_key(left.id, right.id)
-            entity_matches = _soft_match_count(left.entities, right.entities)
+            entity_matches = soft_match_count(left.entities, right.entities)
             existing = pair_scores.get(key)
             if existing is None or similarity > existing[2]:
                 pair_scores[key] = (left, right, similarity, entity_matches)
@@ -199,12 +199,12 @@ class RelationshipStage:
                 continue
             for right_anchor in anchors[idx + 1 :]:
                 entity_matches = (
-                    _soft_match_count(left_anchor.entities, right_anchor.entities)
+                    soft_match_count(left_anchor.entities, right_anchor.entities)
                     if has_entities and right_anchor.entities
                     else 0
                 )
                 actor_matches = (
-                    _soft_match_count(left_anchor.actor_keys, right_anchor.actor_keys)
+                    soft_match_count(left_anchor.actor_keys, right_anchor.actor_keys)
                     if has_actors and right_anchor.actor_keys
                     else 0
                 )
@@ -217,11 +217,7 @@ class RelationshipStage:
                 overlap_candidates.append(
                     (key, left, right, entity_matches, actor_matches)
                 )
-                if (
-                    left.embedding_model is not None
-                    and right.embedding_model is not None
-                    and left.embedding_model == right.embedding_model
-                ):
+                if _same_embedding_model(left, right):
                     cosine_keys.append(key)
 
         cosines = (
@@ -246,14 +242,9 @@ class RelationshipStage:
                 )
                 continue
 
-            has_both_embeddings = (
-                left.embedding_model is not None
-                and right.embedding_model is not None
-                and left.embedding_model == right.embedding_model
-            )
             if (
                 entity_matches < 2
-                and has_both_embeddings
+                and _same_embedding_model(left, right)
                 and similarity < _ENTITY_RECALL_MIN_COSINE
             ):
                 continue
@@ -298,8 +289,8 @@ class RelationshipStage:
             inputs = [
                 RelationshipEvalInput(
                     index=index,
-                    left=_event_side(pair.left),
-                    right=_event_side(pair.right),
+                    left=relationship_event_side(pair.left),
+                    right=relationship_event_side(pair.right),
                 )
                 for index, pair in enumerate(batch)
             ]
@@ -415,9 +406,7 @@ async def _apply_same_incident_merges(
         return
 
     live_ids = [
-        event_id
-        for pair in confident
-        for event_id in (pair.left.id, pair.right.id)
+        event_id for pair in confident for event_id in (pair.left.id, pair.right.id)
     ]
     live_events = await relationships.live_merge_events(session, live_ids)
     effective_threads = {
@@ -429,10 +418,13 @@ async def _apply_same_incident_merges(
     for pair in confident:
         left_ev = live_events.get(pair.left.id)
         right_ev = live_events.get(pair.right.id)
-        if not _can_auto_merge(left_ev, right_ev, merged_ids, effective_threads):
+        if (
+            left_ev is None
+            or right_ev is None
+            or not _can_auto_merge(left_ev, right_ev, merged_ids, effective_threads)
+        ):
             rejected += 1
             continue
-        assert left_ev is not None and right_ev is not None
 
         survivor, loser = _pick_merge_survivor(left_ev, right_ev)
         if (
@@ -513,26 +505,21 @@ async def _apply_same_incident_merges(
         await ThreadService(session).recompute_many(sorted(affected_threads), now=now)
 
 
+def _same_embedding_model(
+    left: RelationshipAnchorEvent,
+    right: RelationshipAnchorEvent,
+) -> bool:
+    return (
+        left.embedding_model is not None
+        and left.embedding_model == right.embedding_model
+    )
+
+
 def _ordered_pair(
     left: RelationshipAnchorEvent,
     right: RelationshipAnchorEvent,
 ) -> tuple[RelationshipAnchorEvent, RelationshipAnchorEvent]:
     return (left, right) if left.id <= right.id else (right, left)
-
-
-def _soft_match_count(left: frozenset[str], right: frozenset[str]) -> int:
-    matches = 0
-    for l_item in left:
-        if any(entities_compatible(l_item, r_item) > 0.0 for r_item in right):
-            matches += 1
-    return matches
-
-
-def _event_version_key(event: RelationshipAnchorEvent) -> str:
-    base = event.member_hash or f"v{event.version}"
-    if event.actor_keys:
-        return f"{base}|actors={','.join(sorted(event.actor_keys))}"
-    return base
 
 
 def _build_candidate_pair(
@@ -544,17 +531,21 @@ def _build_candidate_pair(
 ) -> _CandidatePair:
     ordered_left, ordered_right = _ordered_pair(left, right)
     key = canonical_pair_key(ordered_left.id, ordered_right.id)
-    payload = "|".join(
-        [
-            "rel",
-            str(key[0]),
-            str(key[1]),
-            _event_version_key(ordered_left),
-            _event_version_key(ordered_right),
-            prompt_version,
-        ]
+    pair_hash = relationship_pair_hash(
+        ordered_left.id,
+        relationship_version_key(
+            ordered_left.member_hash,
+            ordered_left.version,
+            ordered_left.actor_keys,
+        ),
+        ordered_right.id,
+        relationship_version_key(
+            ordered_right.member_hash,
+            ordered_right.version,
+            ordered_right.actor_keys,
+        ),
+        prompt_version,
     )
-    pair_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     return _CandidatePair(
         key=key,
         left=ordered_left,
@@ -565,36 +556,13 @@ def _build_candidate_pair(
     )
 
 
-def _event_side(event: RelationshipAnchorEvent) -> RelationshipEventSide:
-    occurred_at = (
-        event.event_time or event.latest_published_at or event.first_reported_at
-    )
-    actors = [
-        formatted
-        for actor in event.actors[:8]
-        if (formatted := format_actor_label(actor))
-    ]
-    return RelationshipEventSide(
-        headline=event.ai_headline[:500],
-        summary=event.ai_summary,
-        entities=sorted(event.entities)[:10],
-        actors=actors,
-        location=event.location_name,
-        country_code=event.country_code,
-        occurred_at=occurred_at.isoformat(),
-        category=event.category,
-    )
-
-
 def _can_auto_merge(
-    left: RelationshipMergeEvent | None,
-    right: RelationshipMergeEvent | None,
+    left: RelationshipMergeEvent,
+    right: RelationshipMergeEvent,
     merged_ids: set[uuid.UUID],
     effective_threads: dict[uuid.UUID, uuid.UUID | None],
 ) -> bool:
-    if left is None or right is None or left.id == right.id:
-        return False
-    if left.id in merged_ids or right.id in merged_ids:
+    if left.id == right.id or left.id in merged_ids or right.id in merged_ids:
         return False
     allowed_statuses = (EventStatus.ACTIVE, EventStatus.STALE)
     for event in (left, right):

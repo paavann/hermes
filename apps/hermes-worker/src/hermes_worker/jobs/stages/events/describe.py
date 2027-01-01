@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from hermes_ai import (
     DescribeEventInput,
+    DescribeExtractor,
     DescribeMemberFact,
     EventDescription,
     EventDescriptionBatchResponse,
@@ -137,19 +138,23 @@ class DescribeStage:
 
             ctx.budget.reserve_llm_calls(len(batches))
             stats.add("describe_calls", len(batches))
-            ctx.require_ai()
+            describer = ctx.require_ai().describer
 
             async def _describe_one(
                 batch: Sequence[_EventFacts],
+                extractor: DescribeExtractor,
             ) -> tuple[Sequence[_EventFacts], EventDescriptionBatchResponse | None]:
                 inputs = [
                     _describe_input(index, item, settings)
                     for index, item in enumerate(batch)
                 ]
                 async with semaphore:
-                    return batch, await ctx.require_ai().describer.describe(inputs)
+                    return batch, await extractor.describe(inputs)
 
-            tasks = [asyncio.create_task(_describe_one(batch)) for batch in batches]
+            tasks = [
+                asyncio.create_task(_describe_one(batch, describer))
+                for batch in batches
+            ]
             try:
                 for done in asyncio.as_completed(tasks):
                     batch, response = await done
@@ -239,8 +244,7 @@ class DescribeStage:
                     cache=geocode_cache,
                 )
                 if not geocoded and (
-                    description is not None
-                    or event.location_name != previous_location
+                    description is not None or event.location_name != previous_location
                 ):
                     event.location = None
                     event.clear_location = True
@@ -451,7 +455,9 @@ def _apply_description(
     members: Sequence[LabeledMember],
     settings: Settings,
 ) -> None:
-    event.ai_headline = description.headline[: settings.EVENT_DESCRIBE_MAX_HEADLINE_CHARS]
+    event.ai_headline = description.headline[
+        : settings.EVENT_DESCRIBE_MAX_HEADLINE_CHARS
+    ]
     event.ai_summary = description.summary[: settings.EVENT_DESCRIBE_MAX_SUMMARY_CHARS]
     event.impact_level = ImpactLevel(description.impact_level.value)
     event.scope = EventScope(description.scope.value)
@@ -508,7 +514,9 @@ def _apply_fallback(
         headline = headline[: headline_limit - 3].rstrip() + "..."
     event.ai_headline = headline
     if facts:
-        event.ai_summary = " ".join(facts[:2])[: settings.EVENT_DESCRIBE_MAX_SUMMARY_CHARS]
+        event.ai_summary = " ".join(facts[:2])[
+            : settings.EVENT_DESCRIBE_MAX_SUMMARY_CHARS
+        ]
     locations = _member_locations(
         item.members,
         max_locations=settings.EVENT_DESCRIBE_MAX_LOCATIONS,
@@ -530,21 +538,19 @@ def _actor_query_target(
     raw_loc = actor.get("location_name")
     raw_name = actor.get("name")
     kind = str(actor.get("kind") or "").upper()
-    loc_name = (
-        raw_loc.strip()
-        if isinstance(raw_loc, str) and raw_loc.strip()
-        else (
-            raw_name.strip()
-            if kind == "STATE" and isinstance(raw_name, str) and raw_name.strip()
-            else None
-        )
-    )
+    loc_name: str | None = None
+    if isinstance(raw_loc, str) and raw_loc.strip():
+        loc_name = raw_loc.strip()
+    elif kind == "STATE" and isinstance(raw_name, str) and raw_name.strip():
+        loc_name = raw_name.strip()
     if loc_name is None:
         return None
     actor_cc = _country_code(actor.get("country_code"))
     event_cc = _country_code(event.country_code)
     event_loc = (event.location_name or "").strip().casefold()
-    same_country = actor_cc is not None and event_cc is not None and actor_cc == event_cc
+    same_country = (
+        actor_cc is not None and event_cc is not None and actor_cc == event_cc
+    )
     same_place = bool(event_loc) and loc_name.casefold() == event_loc
     if same_place or (same_country and (raw_loc is None or kind == "STATE")):
         return None

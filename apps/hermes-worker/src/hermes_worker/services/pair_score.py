@@ -518,8 +518,6 @@ def score_pair(
     *,
     article_location: GeoLocation | None,
 ) -> PairScore:
-    components: dict[str, float] = {}
-
     incompatible_form = bool(
         article.event_form is not None
         and candidate.event_form is not None

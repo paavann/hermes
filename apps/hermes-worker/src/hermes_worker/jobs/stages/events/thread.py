@@ -1,5 +1,4 @@
 from __future__ import annotations
-import hashlib
 import logging
 import uuid
 from collections.abc import Sequence
@@ -10,8 +9,6 @@ from hermes_ai import (
     PREDEFINED_CATEGORIES,
     ThreadAssignmentInput,
     ThreadDecision,
-    ThreadEventSide,
-    ThreadSide,
 )
 from hermes_db.enums import ClusterDecisionKind, ThreadKind
 from hermes_db.services import (
@@ -24,6 +21,8 @@ from hermes_db.services import (
 )
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
+from hermes_worker.services.event_views import thread_event_side, thread_side
+from hermes_worker.services.pair_hashes import thread_pair_hash
 
 
 logger = logging.getLogger(__name__)
@@ -152,7 +151,12 @@ class ThreadStage:
             (
                 item.event,
                 match,
-                _pair_hash(item.event.id, match, prompt_version),
+                thread_pair_hash(
+                    item.event.id,
+                    match.candidate.id,
+                    match.candidate.last_event_at,
+                    prompt_version,
+                ),
             )
             for item in pending
             for match in item.matches
@@ -180,7 +184,7 @@ class ThreadStage:
 
         cache_entries: list[ClusterDecisionEntry] = []
         if uncached:
-            allowed = list(uncached)[: max(0, ctx.settings.THREAD_LLM_PAIRS_PER_RUN)]
+            allowed = uncached[: max(0, ctx.settings.THREAD_LLM_PAIRS_PER_RUN)]
             if len(allowed) < len(uncached):
                 stats.add("judge_budget_spent")
             for batch in batched(
@@ -191,8 +195,8 @@ class ThreadStage:
                 inputs = [
                     ThreadAssignmentInput(
                         index=index,
-                        event=_event_side(event),
-                        thread=_thread_side(match),
+                        event=thread_event_side(event),
+                        thread=thread_side(match),
                     )
                     for index, (event, match) in enumerate(batch)
                 ]
@@ -218,16 +222,15 @@ class ThreadStage:
                         kind=decision.decision,
                         confidence=decision.confidence,
                     )
-                    if key in hash_by_pair:
-                        cache_entries.append(
-                            ClusterDecisionEntry(
-                                pair_hash=hash_by_pair[key],
-                                decision=ClusterDecisionKind(decision.decision.value),
-                                confidence=decision.confidence,
-                                model=assigner.model_name,
-                                prompt_version=prompt_version,
-                            )
+                    cache_entries.append(
+                        ClusterDecisionEntry(
+                            pair_hash=hash_by_pair[key],
+                            decision=ClusterDecisionKind(decision.decision.value),
+                            confidence=decision.confidence,
+                            model=assigner.model_name,
+                            prompt_version=prompt_version,
                         )
+                    )
                     stats.add(f"decision_{decision.decision.value.lower()}")
 
         llm_assignments: list[tuple[uuid.UUID, uuid.UUID]] = []
@@ -317,53 +320,3 @@ def _group_entities(group: Sequence[ThreadEventSnapshot]) -> list[str]:
     shared = [(entity, count) for entity, count in counts.items() if count >= 2]
     shared.sort(key=lambda item: (-item[1], item[0]))
     return [entity for entity, _count in shared[:3]]
-
-
-def _pair_hash(
-    event_id: uuid.UUID,
-    candidate: ThreadMatch,
-    prompt_version: str,
-) -> str:
-    last_event_at = (
-        candidate.candidate.last_event_at.isoformat()
-        if candidate.candidate.last_event_at is not None
-        else "none"
-    )
-    payload = "|".join(
-        [
-            "thread",
-            str(event_id),
-            str(candidate.candidate.id),
-            last_event_at,
-            prompt_version,
-        ]
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _event_side(event: ThreadEventSnapshot) -> ThreadEventSide:
-    location = event.locations[0] if event.locations else None
-    occurred_at = event.event_time or event.latest_published_at
-    return ThreadEventSide(
-        headline=event.ai_headline[:500],
-        summary=event.ai_summary,
-        entities=sorted(event.entities)[:8],
-        location=location,
-        occurred_at=occurred_at.isoformat() if occurred_at is not None else None,
-        category=event.category,
-    )
-
-
-def _thread_side(match: ThreadMatch) -> ThreadSide:
-    candidate = match.candidate
-    return ThreadSide(
-        name=candidate.name,
-        description=candidate.description,
-        entities=sorted(candidate.entities)[:12],
-        last_event_at=(
-            candidate.last_event_at.isoformat()
-            if candidate.last_event_at is not None
-            else None
-        ),
-        event_count=candidate.event_count,
-    )

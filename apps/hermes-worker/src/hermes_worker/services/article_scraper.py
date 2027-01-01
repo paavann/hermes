@@ -186,9 +186,6 @@ def is_public_ip(address: IpAddress) -> bool:
     )
 
 
-
-
-
 async def _default_resolver(host: str, port: int) -> list[IpAddress]:
     loop = asyncio.get_running_loop()
     infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)

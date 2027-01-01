@@ -347,7 +347,9 @@ class TestFetchFeed:
             mock_resp.url = "https://news.google.com/rss/search"
             mock_resp.raise_for_status = MagicMock()
 
-            with patch("httpx.AsyncClient.get", new_callable=AsyncMock, return_value=mock_resp):
+            with patch(
+                "httpx.AsyncClient.get", new_callable=AsyncMock, return_value=mock_resp
+            ):
                 articles = await fetch_feed("https://news.google.com/rss/search")
 
             assert len(articles) == 1

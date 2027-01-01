@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import ipaddress
 from collections.abc import Sequence
 import httpx
@@ -247,10 +248,8 @@ def test_fetch_rejects_credentials_and_unusual_ports() -> None:
 
 
 def test_decode_legacy_google_news_url_extracts_publisher_link() -> None:
-    import base64
-
     publisher = "https://www.reuters.com/technology/nvidia-report-2026"
-    payload = b"\x08\x13\"\x35" + publisher.encode("utf-8") + b"\xd2\x01\x00"
+    payload = b'\x08\x13"\x35' + publisher.encode("utf-8") + b"\xd2\x01\x00"
     token = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
     decoded = decode_legacy_google_news_url(
         f"https://news.google.com/rss/articles/{token}?oc=5"
@@ -270,16 +269,15 @@ def test_fetch_resolves_google_news_batchexecute_wrapper() -> None:
             'data-n-a-sg="sig_xyz"></c-wiz></body></html>'
         )
         batchexecute_body = (
-            ")]}\'\n\n"
+            ")]}'\n\n"
             '[["wrb.fr","Fbv4je","[\\"garturlres\\",\\"https://publisher.example.com/story\\"]",null,null,null,"generic"]]'
         )
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/robots.txt":
                 return httpx.Response(200, text="User-agent: *\nAllow: /\n")
-            if (
-                request.url.host == "news.google.com"
-                and request.url.path.startswith("/rss/articles/")
+            if request.url.host == "news.google.com" and request.url.path.startswith(
+                "/rss/articles/"
             ):
                 return httpx.Response(
                     200,

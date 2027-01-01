@@ -1,5 +1,6 @@
 import logging
 import xml.etree.ElementTree as ET
+from contextlib import nullcontext
 from datetime import datetime
 import httpx
 import trafilatura
@@ -88,68 +89,51 @@ class SitemapFetcher(BaseFetcher):
             sitemap_url,
         )
 
-        if self._client:
-            res = await self._client.get(
+        async with (
+            nullcontext(self._client)
+            if self._client is not None
+            else httpx.AsyncClient()
+        ) as client:
+            res = await client.get(
                 sitemap_url,
                 timeout=30.0,
                 follow_redirects=True,
                 headers={"User-Agent": self._settings.article_fetch_user_agent},
             )
             res.raise_for_status()
-            xml_text = res.text
-        else:
-            async with httpx.AsyncClient() as client:
-                res = await client.get(
-                    sitemap_url,
-                    timeout=30.0,
-                    follow_redirects=True,
-                    headers={"User-Agent": self._settings.article_fetch_user_agent},
+
+            urls = _parse_sitemap_urls(res.text, max_urls=self._max_articles)
+            if not urls:
+                logger.warning(
+                    "no valid article URLs found in sitemap for '%s'.",
+                    source.name,
                 )
-                res.raise_for_status()
-                xml_text = res.text
+                return []
 
-        urls = _parse_sitemap_urls(xml_text, max_urls=self._max_articles)
-        if not urls:
-            logger.warning(
-                "no valid article URLs found in sitemap for '%s'.",
-                source.name,
-            )
-            return []
-
-        articles: list[ParsedArticle] = []
-        for url in urls:
-            try:
-                if self._client:
-                    html_res = await self._client.get(
+            articles: list[ParsedArticle] = []
+            for url in urls:
+                try:
+                    html_res = await client.get(
                         url,
                         timeout=15.0,
                         follow_redirects=True,
                         headers={"User-Agent": self._settings.article_fetch_user_agent},
                     )
-                else:
-                    async with httpx.AsyncClient() as client:
-                        html_res = await client.get(
+                    if html_res.status_code in (403, 429):
+                        logger.warning(
+                            "status %s received fetching %s. skipping.",
+                            html_res.status_code,
                             url,
-                            timeout=15.0,
-                            follow_redirects=True,
-                            headers={"User-Agent": self._settings.article_fetch_user_agent},
                         )
+                        continue
 
-                if html_res.status_code in (403, 429):
-                    logger.warning(
-                        "status %s received fetching %s. skipping.",
-                        html_res.status_code,
-                        url,
-                    )
+                    html_res.raise_for_status()
+                    article = _extract_article_from_html(html_res.text, url)
+                    if article:
+                        articles.append(article)
+                except httpx.HTTPError as exc:
+                    logger.warning("failed to fetch article page %s: %s.", url, exc)
                     continue
-
-                html_res.raise_for_status()
-                article = _extract_article_from_html(html_res.text, url)
-                if article:
-                    articles.append(article)
-            except httpx.HTTPError as exc:
-                logger.warning("failed to fetch article page %s: %s.", url, exc)
-                continue
 
         logger.info(
             "extracted %d articles from sitemap for '%s'.",

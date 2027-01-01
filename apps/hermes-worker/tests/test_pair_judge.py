@@ -113,9 +113,7 @@ def test_cached_decisions_are_reused_without_llm_calls() -> None:
 
 def test_batches_map_indexed_responses_and_reserve_budget() -> None:
     ctx = _ctx()
-    items = [
-        JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)
-    ]
+    items = [JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)]
     call = AsyncMock(
         side_effect=[
             _response([(0, PairDecision.SAME, 0.9), (1, PairDecision.DIFFERENT, 0.7)]),
@@ -199,9 +197,7 @@ def test_failed_and_missing_responses_are_reported_without_decisions() -> None:
 
 def test_per_stage_limit_defers_remaining_items() -> None:
     ctx = _ctx()
-    items = [
-        JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)
-    ]
+    items = [JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)]
     call = AsyncMock(return_value=_response([(0, PairDecision.SAME, 0.9)]))
     stats = StageStats()
 
@@ -233,9 +229,7 @@ def test_per_stage_limit_defers_remaining_items() -> None:
 
 def test_global_budget_exhaustion_defers_remaining_batches() -> None:
     ctx = _ctx(max_calls=1)
-    items = [
-        JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)
-    ]
+    items = [JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)]
     call = AsyncMock(return_value=_response([(0, PairDecision.SAME, 0.9)]))
     stats = StageStats()
 
