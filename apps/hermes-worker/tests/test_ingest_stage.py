@@ -12,7 +12,7 @@ from hermes_worker.jobs.stages.ingestion.ingest import (
     normalize_published_at,
     prepare_rows,
 )
-from hermes_worker.services.fetchers.base import ParsedArticle
+from hermes_worker.services.fetchers.base import BaseFetcher, ParsedArticle
 
 
 def _settings(**overrides: object) -> Settings:
@@ -94,6 +94,7 @@ async def _run_stage(
     ctx: JobContext,
     *,
     due: list[DueSource],
+    fetcher: BaseFetcher | None = None,
     insert_count: int | list[int] = 1,
     sync_stats: dict[str, int] | None = None,
     fetch_result: AsyncMock | None = None,
@@ -126,6 +127,10 @@ async def _run_stage(
             "hermes_worker.jobs.stages.ingestion.ingest.article_queries",
             article_mod,
         ),
+        patch(
+            "hermes_worker.jobs.stages.ingestion.ingest.RSSFetcher",
+            return_value=fetcher or _Fetcher(),
+        ),
     ):
         stats = await stage.run(ctx)
 
@@ -140,9 +145,10 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         fetch_result = AsyncMock()
 
         counters, source_mod, article_mod = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[source],
+            fetcher=fetcher,
             fetch_result=fetch_result,
         )
 
@@ -184,10 +190,14 @@ def test_ingest_stage_counts_duplicates_on_repeat_run() -> None:
         ctx, _ = _context(_settings())
         source = _source()
         fetcher = _Fetcher([_article()])
-        stage = IngestStage(fetchers={SourceType.RSS: fetcher})
+        stage = IngestStage()
 
-        first, _, _ = await _run_stage(stage, ctx, due=[source], insert_count=1)
-        second, _, _ = await _run_stage(stage, ctx, due=[source], insert_count=0)
+        first, _, _ = await _run_stage(
+            stage, ctx, due=[source], fetcher=fetcher, insert_count=1
+        )
+        second, _, _ = await _run_stage(
+            stage, ctx, due=[source], fetcher=fetcher, insert_count=0
+        )
 
         assert first["inserted"] == 1
         assert first["duplicates"] == 0
@@ -205,9 +215,10 @@ def test_ingest_stage_skips_stale_entries_before_insert() -> None:
         fetcher = _Fetcher([stale])
 
         counters, _, article_mod = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[_source()],
+            fetcher=fetcher,
         )
 
         assert counters["stale"] == 1
@@ -228,9 +239,10 @@ def test_ingest_stage_skips_invalid_entries_before_insert() -> None:
         )
 
         counters, _, article_mod = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[_source()],
+            fetcher=fetcher,
         )
 
         assert counters["invalid"] == 2
@@ -251,9 +263,10 @@ def test_ingest_stage_collapses_duplicate_urls_within_one_feed() -> None:
         )
 
         counters, _, article_mod = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[_source()],
+            fetcher=fetcher,
         )
 
         rows = article_mod.insert_ledger_rows.await_args.args[1]
@@ -271,9 +284,10 @@ def test_ingest_stage_records_fetch_failure() -> None:
         fetch_result = AsyncMock()
 
         counters, _, article_mod = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[_source()],
+            fetcher=fetcher,
             fetch_result=fetch_result,
         )
 
@@ -295,9 +309,9 @@ def test_ingest_stage_records_missing_fetcher() -> None:
         fetch_result = AsyncMock()
 
         counters, _, _ = await _run_stage(
-            IngestStage(fetchers={}),
+            IngestStage(),
             ctx,
-            due=[_source()],
+            due=[_source(source_type=SourceType.API)],
             fetch_result=fetch_result,
         )
 
@@ -318,9 +332,10 @@ def test_ingest_stage_batches_health_updates_for_failed_sources() -> None:
         fetch_result = AsyncMock()
 
         counters, source_mod, _ = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[first, second],
+            fetcher=fetcher,
             fetch_result=fetch_result,
         )
 
@@ -351,9 +366,10 @@ def test_ingest_stage_batches_mixed_health_updates_in_one_call() -> None:
 
         fetch_result = AsyncMock()
         counters, _, _ = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: _MixedFetcher()}),
+            IngestStage(),
             ctx,
             due=[ok, failed],
+            fetcher=_MixedFetcher(),
             fetch_result=fetch_result,
         )
 
@@ -379,9 +395,10 @@ def test_ingest_stage_returns_early_when_no_sources_are_due() -> None:
         fetcher = _Fetcher([_article()])
 
         counters, _, _ = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[],
+            fetcher=fetcher,
         )
 
         assert counters["sources_due"] == 0
@@ -395,7 +412,7 @@ def test_ingest_stage_counts_source_sync() -> None:
         ctx, _ = _context(_settings())
 
         counters, _, _ = await _run_stage(
-            IngestStage(fetchers={}),
+            IngestStage(),
             ctx,
             due=[],
             sync_stats={"inserted": 2, "updated": 1, "disabled": 3},
@@ -488,9 +505,10 @@ def test_ingest_stage_insert_count_drives_duplicate_counter(
         )
 
         counters, _, _ = await _run_stage(
-            IngestStage(fetchers={SourceType.RSS: fetcher}),
+            IngestStage(),
             ctx,
             due=[_source()],
+            fetcher=fetcher,
             insert_count=insert_count,
         )
 

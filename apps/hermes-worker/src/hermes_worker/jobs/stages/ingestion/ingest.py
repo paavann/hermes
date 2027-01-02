@@ -160,13 +160,8 @@ def prepare_rows(
 class IngestStage:
     name = StageName.INGEST
 
-    def __init__(
-        self,
-        force: bool = False,
-        fetchers: Mapping[SourceType, BaseFetcher] | None = None,
-    ) -> None:
+    def __init__(self, force: bool = False) -> None:
         self._force = force
-        self._fetchers = fetchers
 
     async def run(self, ctx: JobContext) -> StageStats:
         stats = StageStats()
@@ -182,29 +177,24 @@ class IngestStage:
         if not sources:
             return stats
 
-        fetchers: dict[SourceType, BaseFetcher] = (
-            dict(self._fetchers)
-            if self._fetchers is not None
-            else {
+        batch = _IngestBatch(
+            ctx=ctx,
+            fetchers={
                 SourceType.RSS: RSSFetcher(
                     user_agent=ctx.settings.article_fetch_user_agent
                 ),
                 SourceType.GDELT: GDELTFetcher(settings=ctx.settings),
                 SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
-            }
-        )
-        batch = _IngestBatch(
-            ctx=ctx,
-            fetchers=fetchers,
+            },
             semaphore=asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY),
             now=datetime.now(UTC),
             max_age=timedelta(hours=ctx.settings.ARTICLE_MAX_AGE_HOURS),
             future_skew=timedelta(hours=ctx.settings.ARTICLE_FUTURE_SKEW_HOURS),
         )
+
         outcomes = await asyncio.gather(
             *(self._ingest_source(batch, source) for source in sources)
         )
-
         for outcome in outcomes:
             for name, value in outcome.counters.items():
                 stats.add(name, value)
