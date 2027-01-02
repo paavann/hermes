@@ -2,16 +2,28 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import column, func, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import IngestStatus, SourceFetchPolicy
 from hermes_db.models.articles.article import Article
 from hermes_db.models.source import Source
+from hermes_db.queries.articles._values import typed_values
 from hermes_db.queries.articles.article import AnalysisArticle
+
+
+MAX_ERROR_CHARS = 2000
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleFailure:
+    article_id: uuid.UUID
+    attempt_count: int
+    error: str
 
 
 async def claim_for_analysis(
@@ -134,37 +146,50 @@ async def mark(
     return 0
 
 
-async def fail_id(
+async def fail_many(
     session: AsyncSession,
-    *,
-    article_id: uuid.UUID,
-    attempt_count: int,
-    error: str,
-    max_attempts: int,
-) -> IngestStatus:
-    """Requeue or terminally fail an article based on attempt_count."""
-    status = (
-        IngestStatus.NEW if attempt_count < max_attempts else IngestStatus.FAILED
-    )
-    await mark(session, [article_id], status, error=error)
-    return status
-
-
-async def fail(
-    session: AsyncSession,
-    article: Article,
-    error: str,
+    failures: Sequence[ArticleFailure],
     *,
     max_attempts: int,
-) -> IngestStatus:
-    """Requeue or terminally fail an Article instance based on attempt_count."""
-    return await fail_id(
-        session,
-        article_id=article.id,
-        attempt_count=article.attempt_count,
-        error=error,
-        max_attempts=max_attempts,
+) -> tuple[int, int]:
+    """Requeue or fail articles based on attempt_count; return retry/terminal counts."""
+    if not failures:
+        return 0, 0
+    rows: list[tuple[uuid.UUID, IngestStatus, str]] = []
+    retries = 0
+    terminal = 0
+    for item in failures:
+        status = (
+            IngestStatus.NEW
+            if item.attempt_count < max_attempts
+            else IngestStatus.FAILED
+        )
+        if status == IngestStatus.NEW:
+            retries += 1
+        else:
+            terminal += 1
+        rows.append((item.article_id, status, item.error[:MAX_ERROR_CHARS]))
+    v = typed_values(
+        "article_failures",
+        (
+            column("article_id", Article.id.type),
+            column("ingest_status", Article.ingest_status.type),
+            column("last_error", Article.last_error.type),
+        ),
+        rows,
     )
+    await session.execute(
+        update(Article)
+        .where(Article.id == v.c.article_id)
+        .values(
+            ingest_status=v.c.ingest_status,
+            claimed_at=None,
+            claimed_by=None,
+            last_error=v.c.last_error,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return retries, terminal
 
 
 async def release(

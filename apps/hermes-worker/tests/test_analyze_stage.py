@@ -28,6 +28,7 @@ from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
 from hermes_worker.services.article_scraper import FetchResult
+from hermes_worker.services.families import MIN_EMBEDDING_SIMILARITY
 from hermes_worker.services.fingerprints import simhash_hex
 from hermes_worker.services.labels import build_label_input, label_input_hash
 
@@ -190,23 +191,27 @@ def _patch_services(
     candidates: list[object] | None = None,
 ) -> tuple[MagicMock, MagicMock, MagicMock, MagicMock]:
     analysis = MagicMock()
-    analysis.save_text = AsyncMock()
-    analysis.save_embedding = AsyncMock()
-    analysis.finalize = AsyncMock()
+    analysis.save_texts = AsyncMock()
+    analysis.save_embeddings = AsyncMock()
+    analysis.finalize_articles = AsyncMock()
 
     labels = MagicMock()
     labels.list_labels = AsyncMock(return_value=label_rows or [])
-    labels.upsert_label = AsyncMock()
+    labels.upsert_labels = AsyncMock()
 
     families = MagicMock()
     families.recent_candidates = AsyncMock(return_value=candidates or [])
-    families.find_best_embedding_match = AsyncMock(return_value=None)
-    families.create = AsyncMock(return_value=uuid.uuid4())
-    families.add_member = AsyncMock()
+    families.find_embedding_matches = AsyncMock(return_value={})
+    families.apply_family_assignments = AsyncMock()
 
     queue = MagicMock()
     queue.claim_for_analysis = AsyncMock(return_value=articles)
-    queue.fail_id = AsyncMock(return_value=IngestStatus.NEW)
+    queue.fail_many = AsyncMock(
+        side_effect=lambda _session, failures, *, max_attempts: (
+            sum(item.attempt_count < max_attempts for item in failures),
+            sum(item.attempt_count >= max_attempts for item in failures),
+        )
+    )
     queue.release = AsyncMock()
     return analysis, labels, families, queue
 
@@ -265,20 +270,31 @@ def test_analyze_accepts_event_and_creates_family() -> None:
     assert stats["families_created"] == 1
     assert ai.llm.input_types == ["passage"]
 
-    analysis.save_text.assert_awaited_once()
-    save_text_kwargs = analysis.save_text.await_args.kwargs
-    assert save_text_kwargs["body_source"] == ArticleBodySource.FEED_SUMMARY
+    analysis.save_texts.assert_awaited_once()
+    text_row = analysis.save_texts.await_args.args[1][0]
+    assert text_row.article_id == article.id
+    assert text_row.body_source == ArticleBodySource.FEED_SUMMARY
 
-    labels.upsert_label.assert_awaited_once()
-    assert labels.upsert_label.await_args.args[2] == PROMPT_VERSION
-    assert labels.upsert_label.await_args.kwargs["returning"] is False
+    labels.upsert_labels.assert_awaited_once()
+    label_call = labels.upsert_labels.await_args
+    assert label_call.kwargs["prompt_version"] == PROMPT_VERSION
+    assert label_call.kwargs["model"] == "test/label-model"
+    assert label_call.args[1][0].article_id == article.id
 
-    analysis.save_embedding.assert_awaited_once()
-    assert analysis.save_embedding.await_args.kwargs["model"] == "test/embed-model"
+    analysis.save_embeddings.assert_awaited_once()
+    embedding_row = analysis.save_embeddings.await_args.args[1][0]
+    assert embedding_row.article_id == article.id
+    assert embedding_row.model == "test/embed-model"
 
-    families.create.assert_awaited_once()
-    analysis.finalize.assert_awaited_once()
-    assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.LABELED
+    families.apply_family_assignments.assert_awaited_once()
+    family_call = families.apply_family_assignments.await_args.kwargs
+    assert len(family_call["creations"]) == 1
+    assert family_call["creations"][0].representative_article_id == article.id
+    assert family_call["assignments"][0].article_id == article.id
+
+    analysis.finalize_articles.assert_awaited_once()
+    finalization = analysis.finalize_articles.await_args.args[1][0]
+    assert finalization.status == IngestStatus.LABELED
     assert len(ai.llm.calls) == 1
 
 
@@ -310,12 +326,13 @@ def test_analyze_persists_rejected_label_without_embedding() -> None:
 
     assert stats["rejected_label"] == 1
     assert "embedded" not in stats
-    labels.upsert_label.assert_awaited_once()
-    families.create.assert_not_awaited()
-    analysis.save_embedding.assert_not_awaited()
-    analysis.finalize.assert_awaited_once()
-    assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.REJECTED
-    assert analysis.finalize.await_args.kwargs["reject_reason"].startswith("not_event:")
+    labels.upsert_labels.assert_awaited_once()
+    families.apply_family_assignments.assert_not_awaited()
+    analysis.save_embeddings.assert_not_awaited()
+    analysis.finalize_articles.assert_awaited_once()
+    finalization = analysis.finalize_articles.await_args.args[1][0]
+    assert finalization.status == IngestStatus.REJECTED
+    assert finalization.reject_reason.startswith("not_event:")
     assert ai.llm.calls == []
 
 
@@ -364,9 +381,10 @@ def test_analyze_reuses_matching_label_without_calling_llm() -> None:
     assert "label_calls" not in stats
     assert ctx.budget.used_llm_calls == 0
     assert ai.labels.calls == []
-    labels.upsert_label.assert_awaited_once()
-    analysis.finalize.assert_awaited_once()
-    assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.LABELED
+    labels.upsert_labels.assert_awaited_once()
+    analysis.finalize_articles.assert_awaited_once()
+    finalization = analysis.finalize_articles.await_args.args[1][0]
+    assert finalization.status == IngestStatus.LABELED
 
 
 def test_analyze_requeues_when_embedding_is_unavailable() -> None:
@@ -390,10 +408,11 @@ def test_analyze_requeues_when_embedding_is_unavailable() -> None:
 
     assert stats["embed_failed"] == 1
     assert stats["embed_retry"] == 1
-    families.create.assert_not_awaited()
-    analysis.finalize.assert_awaited_once()
-    assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.NEW
-    assert analysis.finalize.await_args.kwargs["error"] == "embedding unavailable"
+    families.apply_family_assignments.assert_not_awaited()
+    analysis.finalize_articles.assert_awaited_once()
+    finalization = analysis.finalize_articles.await_args.args[1][0]
+    assert finalization.status == IngestStatus.NEW
+    assert finalization.error == "embedding unavailable"
 
 
 def test_analyze_marks_terminal_after_max_attempts() -> None:
@@ -416,7 +435,8 @@ def test_analyze_marks_terminal_after_max_attempts() -> None:
     )
 
     assert stats["embed_terminal"] == 1
-    assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.FAILED
+    finalization = analysis.finalize_articles.await_args.args[1][0]
+    assert finalization.status == IngestStatus.FAILED
 
 
 def test_analyze_skips_when_budget_is_empty() -> None:
@@ -456,10 +476,10 @@ def test_analyze_adds_member_to_existing_family() -> None:
     )
 
     assert stats["family_existing"] == 1
-    families.add_member.assert_not_awaited()
-    families.create.assert_not_awaited()
-    analysis.finalize.assert_awaited_once()
-    assert analysis.finalize.await_args.kwargs["status"] == IngestStatus.LABELED
+    families.apply_family_assignments.assert_not_awaited()
+    analysis.finalize_articles.assert_awaited_once()
+    finalization = analysis.finalize_articles.await_args.args[1][0]
+    assert finalization.status == IngestStatus.LABELED
 
 
 class _SequenceLabeler:
@@ -554,8 +574,16 @@ def test_analyze_does_not_leak_uncommitted_families_on_rollback() -> None:
     )
 
     assert stats["failed_retry"] == 1
-    assert families.create.await_count == 2
-    families.add_member.assert_not_awaited()
+    assert families.apply_family_assignments.await_count == 2
+    first_creation = families.apply_family_assignments.await_args_list[0].kwargs[
+        "creations"
+    ][0]
+    second_creation = families.apply_family_assignments.await_args_list[1].kwargs[
+        "creations"
+    ][0]
+    assert first_creation.representative_article_id == articles[0].id
+    assert second_creation.representative_article_id == articles[1].id
+    assert first_creation.family_id != second_creation.family_id
 
 
 def test_analyze_updates_adopted_representative_across_batches() -> None:
@@ -603,10 +631,16 @@ def test_analyze_updates_adopted_representative_across_batches() -> None:
 
     assert stats["family_members"] == 2
     assert families.recent_candidates.await_count == 1
-    assert families.add_member.await_args_list[0].kwargs["adopt_representative"] is True
-    assert (
-        families.add_member.await_args_list[1].kwargs["adopt_representative"] is False
-    )
+    first_updates = families.apply_family_assignments.await_args_list[0].kwargs[
+        "updates"
+    ]
+    second_updates = families.apply_family_assignments.await_args_list[1].kwargs[
+        "updates"
+    ]
+    assert first_updates[0].family_id == existing.family_id
+    assert first_updates[0].representative_article_id == article_1.id
+    assert second_updates[0].family_id == existing.family_id
+    assert second_updates[0].representative_article_id is None
 
 
 def test_analyze_applies_same_batch_create_and_adopt_to_next_batch() -> None:
@@ -643,10 +677,16 @@ def test_analyze_applies_same_batch_create_and_adopt_to_next_batch() -> None:
 
     assert stats["families_created"] == 1
     assert stats["family_members"] == 2
-    assert families.add_member.await_args_list[0].kwargs["adopt_representative"] is True
-    assert (
-        families.add_member.await_args_list[1].kwargs["adopt_representative"] is False
-    )
+    first_call = families.apply_family_assignments.await_args_list[0].kwargs
+    second_call = families.apply_family_assignments.await_args_list[1].kwargs
+    created = first_call["creations"][0]
+    assert created.representative_article_id == articles[0].id
+    assert first_call["updates"][0].family_id == created.family_id
+    assert first_call["updates"][0].representative_article_id == articles[1].id
+    assert first_call["updates"][0].added_members == 1
+    assert second_call["updates"][0].family_id == created.family_id
+    assert second_call["updates"][0].representative_article_id is None
+    assert second_call["assignments"][0].article_id == articles[2].id
 
 
 def test_analyze_uses_sql_embedding_match_when_simhash_misses() -> None:
@@ -655,12 +695,14 @@ def test_analyze_uses_sql_embedding_match_when_simhash_misses() -> None:
     ai = _Ai(ArticleLabelBatchResponse(labels=[_label()]))
     ctx = _context(ai)
     analysis, labels, families, queue = _patch_services(articles=[article])
-    families.find_best_embedding_match = AsyncMock(
-        return_value=FamilyEmbeddingMatch(
-            family_id=matched_family_id,
-            similarity=0.985,
-            representative_time=NOW,
-        )
+    families.find_embedding_matches = AsyncMock(
+        return_value={
+            article.id: FamilyEmbeddingMatch(
+                family_id=matched_family_id,
+                similarity=0.985,
+                representative_time=NOW,
+            )
+        }
     )
 
     stats = _run(
@@ -674,12 +716,21 @@ def test_analyze_uses_sql_embedding_match_when_simhash_misses() -> None:
 
     assert stats["family_members"] == 1
     assert "families_created" not in stats
-    families.create.assert_not_awaited()
-    families.find_best_embedding_match.assert_awaited_once()
-    assert families.add_member.await_args.kwargs["family_id"] == matched_family_id
+    families.apply_family_assignments.assert_awaited_once()
+    family_call = families.apply_family_assignments.await_args.kwargs
+    assert family_call["creations"] == []
+    assert family_call["updates"][0].family_id == matched_family_id
+    assert family_call["assignments"][0].family_id == matched_family_id
+    families.find_embedding_matches.assert_awaited_once()
+    queries = families.find_embedding_matches.await_args.args[1]
+    assert queries[0].article_id == article.id
+    assert (
+        families.find_embedding_matches.await_args.kwargs["min_similarity"]
+        == MIN_EMBEDDING_SIMILARITY
+    )
 
 
-def test_analyze_skips_sql_embedding_lookup_on_exact_simhash_match() -> None:
+def test_analyze_matches_exact_simhash_while_batch_lookup_runs() -> None:
     article = _article()
     title_hash = simhash_hex(article.title)
     assert title_hash is not None
@@ -709,7 +760,10 @@ def test_analyze_skips_sql_embedding_lookup_on_exact_simhash_match() -> None:
     )
 
     assert stats["family_members"] == 1
-    families.find_best_embedding_match.assert_not_awaited()
+    families.find_embedding_matches.assert_awaited_once()
+    family_call = families.apply_family_assignments.await_args.kwargs
+    assert family_call["creations"] == []
+    assert family_call["assignments"][0].family_id == existing.family_id
 
 
 def test_analyze_prefers_higher_scoring_sql_embedding_over_partial_simhash() -> None:
@@ -736,12 +790,14 @@ def test_analyze_prefers_higher_scoring_sql_embedding_over_partial_simhash() -> 
         articles=[article],
         candidates=[partial],
     )
-    families.find_best_embedding_match = AsyncMock(
-        return_value=FamilyEmbeddingMatch(
-            family_id=better_family_id,
-            similarity=0.99,
-            representative_time=NOW,
-        )
+    families.find_embedding_matches = AsyncMock(
+        return_value={
+            article.id: FamilyEmbeddingMatch(
+                family_id=better_family_id,
+                similarity=0.99,
+                representative_time=NOW,
+            )
+        }
     )
 
     stats = _run(
@@ -755,7 +811,9 @@ def test_analyze_prefers_higher_scoring_sql_embedding_over_partial_simhash() -> 
 
     assert stats["family_members"] == 1
     assert (
-        families.find_best_embedding_match.await_args.kwargs["min_similarity"]
-        == 1.0 - 1 / 64
+        families.find_embedding_matches.await_args.kwargs["min_similarity"]
+        == MIN_EMBEDDING_SIMILARITY
     )
-    assert families.add_member.await_args.kwargs["family_id"] == better_family_id
+    family_call = families.apply_family_assignments.await_args.kwargs
+    assert family_call["assignments"][0].family_id == better_family_id
+    assert family_call["updates"][0].family_id == better_family_id

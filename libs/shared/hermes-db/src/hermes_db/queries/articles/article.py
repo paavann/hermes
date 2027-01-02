@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypedDict
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, column, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ from hermes_db.enums import (
     SourceFetchPolicy,
 )
 from hermes_db.models.articles.article import Article
+from hermes_db.queries.articles._values import typed_values
 from hermes_db.utils.datetime import ensure_utc
 
 
@@ -51,6 +52,34 @@ class AnalysisArticle:
     source_origin_group: str | None
     fetch_policy: SourceFetchPolicy
     paywall: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleTextUpdate:
+    article_id: uuid.UUID
+    body_source: ArticleBodySource | None
+    body_simhash: str | None
+    title_simhash: str | None
+    word_count: int
+    input_quality: float
+    fetch_http_status: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleEmbeddingUpdate:
+    article_id: uuid.UUID
+    model: str
+    embedding: Sequence[float]
+    input_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleFinalization:
+    article_id: uuid.UUID
+    status: IngestStatus
+    reject_stage: RejectStage | None = None
+    reject_reason: str | None = None
+    error: str | None = None
 
 
 async def insert_ledger_rows(
@@ -214,78 +243,130 @@ async def list_by_ingest_status(
     return list(result.scalars().all())
 
 
-async def save_text(
+async def save_texts(
     session: AsyncSession,
-    article_id: uuid.UUID,
-    *,
-    body_source: ArticleBodySource | None,
-    body_simhash: str | None,
-    title_simhash: str | None,
-    word_count: int,
-    input_quality: float,
-    fetch_http_status: int | None,
+    rows: Sequence[ArticleTextUpdate],
 ) -> None:
-    stmt = (
+    """Persist transient-text metadata for a batch of articles."""
+    if not rows:
+        return
+    v = typed_values(
+        "article_texts",
+        (
+            column("article_id", Article.id.type),
+            Article.body_source,
+            Article.body_simhash,
+            Article.title_simhash,
+            Article.word_count,
+            Article.input_quality,
+            Article.fetch_http_status,
+        ),
+        [
+            (
+                row.article_id,
+                row.body_source,
+                row.body_simhash,
+                row.title_simhash,
+                row.word_count,
+                row.input_quality,
+                row.fetch_http_status,
+            )
+            for row in rows
+        ],
+    )
+    await session.execute(
         update(Article)
-        .where(Article.id == article_id)
+        .where(Article.id == v.c.article_id)
         .values(
-            body_source=body_source,
-            body_simhash=body_simhash,
-            title_simhash=title_simhash,
-            word_count=word_count,
-            input_quality=input_quality,
-            fetch_http_status=fetch_http_status,
+            body_source=v.c.body_source,
+            body_simhash=v.c.body_simhash,
+            title_simhash=v.c.title_simhash,
+            word_count=v.c.word_count,
+            input_quality=v.c.input_quality,
+            fetch_http_status=v.c.fetch_http_status,
         )
         .execution_options(synchronize_session=False)
     )
-    await session.execute(stmt)
 
 
-async def save_embedding(
+async def save_embeddings(
     session: AsyncSession,
-    article_id: uuid.UUID,
-    *,
-    model: str,
-    embedding: Sequence[float],
-    input_hash: str,
+    rows: Sequence[ArticleEmbeddingUpdate],
 ) -> None:
-    """Persist an article's embedding vector and input hash."""
-    stmt = (
+    """Persist embedding vectors and metadata for a batch of articles."""
+    if not rows:
+        return
+    v = typed_values(
+        "article_embeddings",
+        (
+            column("article_id", Article.id.type),
+            Article.embedding_model,
+            Article.embedding,
+            Article.embedding_input_hash,
+        ),
+        [
+            (
+                row.article_id,
+                row.model,
+                list(row.embedding),
+                row.input_hash,
+            )
+            for row in rows
+        ],
+    )
+    await session.execute(
         update(Article)
-        .where(Article.id == article_id)
+        .where(Article.id == v.c.article_id)
         .values(
-            embedding=list(embedding),
-            embedding_model=model,
-            embedding_input_hash=input_hash,
+            embedding=v.c.embedding,
+            embedding_model=v.c.embedding_model,
+            embedding_input_hash=v.c.embedding_input_hash,
         )
         .execution_options(synchronize_session=False)
     )
-    await session.execute(stmt)
 
 
-async def finalize(
+async def finalize_articles(
     session: AsyncSession,
-    article_id: uuid.UUID,
-    *,
-    status: IngestStatus,
-    reject_stage: RejectStage | None = None,
-    reject_reason: str | None = None,
-    error: str | None = None,
+    rows: Sequence[ArticleFinalization],
 ) -> None:
-    """Finalize an article's ingest status and clear in-flight claim metadata."""
-    rejected = status == IngestStatus.REJECTED
-    stmt = (
+    """Finalize ingest status and clear in-flight claim metadata in one batch."""
+    if not rows:
+        return
+    v = typed_values(
+        "article_finalizations",
+        (
+            column("article_id", Article.id.type),
+            Article.ingest_status,
+            Article.reject_stage,
+            Article.reject_reason,
+            Article.last_error,
+        ),
+        [
+            (
+                row.article_id,
+                row.status,
+                row.reject_stage if row.status == IngestStatus.REJECTED else None,
+                row.reject_reason if row.status == IngestStatus.REJECTED else None,
+                row.error,
+            )
+            for row in rows
+        ],
+    )
+    await session.execute(
         update(Article)
-        .where(Article.id == article_id)
+        .where(Article.id == v.c.article_id)
         .values(
-            ingest_status=status,
+            ingest_status=v.c.ingest_status,
             claimed_at=None,
             claimed_by=None,
-            last_error=error,
-            reject_stage=reject_stage if rejected else None,
-            reject_reason=reject_reason if rejected else None,
-            rejected_at=func.now() if rejected else None,
+            last_error=v.c.last_error,
+            reject_stage=v.c.reject_stage,
+            reject_reason=v.c.reject_reason,
+            rejected_at=case(
+                (v.c.ingest_status == IngestStatus.REJECTED.value, func.now()),
+                else_=None,
+            ),
         )
         .execution_options(synchronize_session=False)
     )
-    await session.execute(stmt)

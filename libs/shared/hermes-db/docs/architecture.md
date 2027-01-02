@@ -352,7 +352,7 @@ Wire services (Reuters, AP, AFP) are syndicated across hundreds of regional publ
   2. Any one of the following holds:
      - Title SimHash Hamming distance $\le 3$; OR
      - Body SimHash Hamming distance $\le 6$; OR
-     - Text embedding cosine similarity $\ge 0.97$ (matched in Postgres via `queries.articles.family.find_best_embedding_match` without downloading candidate vectors).
+     - Text embedding cosine similarity $\ge 0.97$ (matched in Postgres via `queries.articles.family.find_embedding_matches` without downloading candidate vectors).
 - **Verification Impact**: When corroborating an event, multiple articles belonging to the same `family_id` count as a single piece of origin evidence.
 
 ---

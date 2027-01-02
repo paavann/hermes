@@ -3,6 +3,7 @@
 All tests use a mocked AsyncSession so no database is involved.
 """
 
+import uuid
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
@@ -16,6 +17,7 @@ from hermes_db.enums import (
     EventScope,
 )
 from hermes_db.models.articles.article_label import ArticleLabel
+from hermes_db.queries.articles import LabelUpsert
 from hermes_db.queries.articles import label as label_queries
 
 
@@ -43,76 +45,88 @@ class _Label:
         self.evidence_quote = "A magnitude 6.1 earthquake struck the coast."
 
 
-class TestUpsertLabel:
-    def test_returns_label_from_returning_clause(self):
-        stored = MagicMock(spec=ArticleLabel)
-        session = make_async_session(execute_scalar_one_or_none=stored)
-
-        result = run(
-            label_queries.upsert_label(
-                session,
-                article_id=make_uuid(),
-                prompt_version="label-v1",
-                model="test/model",
-                label=_Label(),
-            )
-        )
-
-        assert result is stored
-        session.execute.assert_awaited_once()
-        session.add.assert_not_called()
-
-    def test_values_include_label_payload(self):
-        session = make_async_session(execute_scalar_one_or_none=MagicMock())
+class TestUpsertLabels:
+    def test_inserts_batch_with_label_payload(self):
         article_id = make_uuid()
-
-        run(
-            label_queries.upsert_label(
-                session,
-                article_id=article_id,
-                prompt_version="label-v1",
-                model="test/model",
-                label=_Label(),
-            )
-        )
-
-        stmt = session.execute.call_args.args[0]
-        params = stmt.compile().params
-        assert params["article_id"] == article_id
-        assert params["prompt_version"] == "label-v1"
-        assert params["model"] == "test/model"
-        assert params["is_event"] is True
-        assert params["severity"] == 4
-        assert params["fact"] == "A magnitude 6.1 earthquake struck the coast."
-        assert params["scale_facts"] == {"magnitude": 6.1}
-        assert params["category"] == ArticleCategory.DISASTER
-        assert params["event_form"] == EventForm.INCIDENT
-        assert params["specificity"] == 5
-        assert params["consequence"] == 4
-        assert params["certainty"] == ArticleCertainty.REPORTED
-        assert params["input_hash"] == "a" * 64
-        assert params["evidence_quote"] == (
-            "A magnitude 6.1 earthquake struck the coast."
-        )
-        assert params["reject_reason"] is None
-
-    def test_skips_returning_clause_when_disabled(self):
         session = make_async_session()
 
-        result = run(
-            label_queries.upsert_label(
+        run(
+            label_queries.upsert_labels(
                 session,
-                article_id=make_uuid(),
+                [LabelUpsert(article_id, _Label())],
                 prompt_version="label-v1",
                 model="test/model",
-                label=_Label(),
-                returning=False,
             )
         )
 
-        assert result is None
+        session.execute.assert_awaited_once()
+        session.add.assert_not_called()
         stmt = session.execute.call_args.args[0]
-        assert "RETURNING" not in str(stmt)
+        sql = str(stmt)
+        assert "INSERT INTO article_labels" in sql
+        assert "RETURNING" not in sql
+        params = stmt.compile().params
+        assert params["article_id_m0"] == article_id
+        assert isinstance(params["id_m0"], uuid.UUID)
+        assert params["id_m0"] != article_id
+        assert params["prompt_version_m0"] == "label-v1"
+        assert params["model_m0"] == "test/model"
+        assert params["is_event_m0"] is True
+        assert params["severity_m0"] == 4
+        assert params["fact_m0"] == "A magnitude 6.1 earthquake struck the coast."
+        assert params["scale_facts_m0"] == {"magnitude": 6.1}
+        assert params["category_m0"] == ArticleCategory.DISASTER
+        assert params["event_form_m0"] == EventForm.INCIDENT
+        assert params["specificity_m0"] == 5
+        assert params["consequence_m0"] == 4
+        assert params["certainty_m0"] == ArticleCertainty.REPORTED
+        assert params["input_hash_m0"] == "a" * 64
+        assert params["evidence_quote_m0"] == (
+            "A magnitude 6.1 earthquake struck the coast."
+        )
+        assert params["reject_reason_m0"] is None
+
+    def test_conflict_update_keeps_ids_distinct_and_refreshes_labeled_at(self):
+        first_id = make_uuid()
+        second_id = make_uuid()
+        session = make_async_session()
+
+        run(
+            label_queries.upsert_labels(
+                session,
+                [
+                    LabelUpsert(first_id, _Label()),
+                    LabelUpsert(second_id, _Label()),
+                ],
+                prompt_version="label-v1",
+                model="test/model",
+            )
+        )
+
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert (
+            "ON CONFLICT ON CONSTRAINT uq_article_labels_article_prompt DO UPDATE SET"
+            in sql
+        )
+        assert "labeled_at = now()" in sql
+        params = stmt.compile().params
+        assert params["id_m0"] != params["id_m1"]
+        assert params["article_id_m0"] == first_id
+        assert params["article_id_m1"] == second_id
+
+    def test_empty_batch_does_not_query(self):
+        session = make_async_session()
+
+        run(
+            label_queries.upsert_labels(
+                session,
+                [],
+                prompt_version="label-v1",
+                model="test/model",
+            )
+        )
+        session.execute.assert_not_awaited()
 
 
 class TestReadLabels:

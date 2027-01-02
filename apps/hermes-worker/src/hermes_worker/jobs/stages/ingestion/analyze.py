@@ -11,7 +11,16 @@ from hermes_ai.models.labels import LabelArticleInput
 from hermes_db.enums import ArticleBodySource, IngestStatus, SourceFetchPolicy
 from hermes_db.queries.articles import (
     AnalysisArticle,
+    ArticleEmbeddingUpdate,
+    ArticleFailure,
+    ArticleFamilyAssignment,
+    ArticleFinalization,
+    ArticleTextUpdate,
     FamilyCandidate,
+    FamilyCreation,
+    FamilyEmbeddingQuery,
+    FamilyUpdate,
+    LabelUpsert,
 )
 from hermes_db.queries.articles import (
     article as article_queries,
@@ -25,7 +34,6 @@ from hermes_db.queries.articles import (
 from hermes_db.queries.articles import (
     queue as queue_queries,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
@@ -69,6 +77,42 @@ class _PreparedGroup:
     embedding_texts: dict[uuid.UUID, str]
     selected: dict[uuid.UUID, SelectedText]
     failures: tuple[tuple[AnalysisArticle, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _FamilyRequest:
+    article: AnalysisArticle
+    payload: LabelPayload
+    vector: list[float]
+    title_hash: str | None
+    body_hash: str | None
+
+
+@dataclass(slots=True)
+class _FamilyChange:
+    added_members: int = 0
+    adopted: FamilyCandidate | None = None
+
+
+def _family_candidate(
+    family_id: uuid.UUID,
+    *,
+    article_id: uuid.UUID,
+    vector: Sequence[float],
+    title_hash: str,
+    body_hash: str | None,
+    origin: str,
+    event_time: datetime | None,
+) -> FamilyCandidate:
+    return FamilyCandidate(
+        family_id=family_id,
+        representative_article_id=article_id,
+        title_simhash=title_hash,
+        body_simhash=body_hash,
+        origin_group=origin,
+        representative_time=event_time,
+        representative_embedding=tuple(vector),
+    )
 
 
 def _apply_candidate_updates(
@@ -290,20 +334,20 @@ class AnalyzeStage:
             for article, result in zip(group, fetched, strict=True)
         ]
 
-        async with ctx.session_factory() as session:
-            for article, text in zip(group, selected, strict=True):
-                stats.add(
-                    f"text_{text.body_source.value.lower()}"
-                    if text.body_source is not None
-                    else "text_missing"
-                )
-                title_hash, body_hash = build_text_hashes(
-                    title=article.title,
-                    text=text.text,
-                )
-                await article_queries.save_text(
-                    session,
-                    article.id,
+        text_rows: list[ArticleTextUpdate] = []
+        for article, text in zip(group, selected, strict=True):
+            stats.add(
+                f"text_{text.body_source.value.lower()}"
+                if text.body_source is not None
+                else "text_missing"
+            )
+            title_hash, body_hash = build_text_hashes(
+                title=article.title,
+                text=text.text,
+            )
+            text_rows.append(
+                ArticleTextUpdate(
+                    article_id=article.id,
                     body_source=text.body_source,
                     body_simhash=body_hash,
                     title_simhash=title_hash,
@@ -311,6 +355,10 @@ class AnalyzeStage:
                     input_quality=text.input_quality,
                     fetch_http_status=text.http_status,
                 )
+            )
+
+        async with ctx.session_factory() as session:
+            await article_queries.save_texts(session, text_rows)
             await session.commit()
 
         return {article.id: text for article, text in zip(group, selected, strict=True)}
@@ -462,6 +510,7 @@ class AnalyzeStage:
         settings = ctx.settings
         labeler = ctx.require_ai().labels
         model_name = labeler.model_name or settings.LLM_MODEL or "unknown"
+        embed_model = settings.EMBED_MODEL or "unknown"
 
         # Work on a per-transaction copy so a failed commit never pollutes the shared cache.
         group_candidates = (
@@ -470,68 +519,227 @@ class AnalyzeStage:
         created_candidates: list[FamilyCandidate] = []
         adopted_candidates: dict[uuid.UUID, FamilyCandidate] = {}
 
-        async with ctx.session_factory() as session:
-            for article in prepared.articles:
-                payload = prepared.payloads.get(article.id)
-                if payload is None:
-                    continue
+        label_rows: list[LabelUpsert] = []
+        embedding_rows: list[ArticleEmbeddingUpdate] = []
+        finalizations: list[ArticleFinalization] = []
+        family_requests: list[_FamilyRequest] = []
 
-                await label_queries.upsert_label(
-                    session,
-                    article.id,
-                    labeler.prompt_version,
-                    model_name,
-                    payload,
-                    returning=False,
-                )
-                decision = prepared.decisions[article.id]
-                if decision.rejected:
-                    await article_queries.finalize(
-                        session,
+        for article in prepared.articles:
+            payload = prepared.payloads.get(article.id)
+            if payload is None:
+                continue
+
+            label_rows.append(LabelUpsert(article.id, payload))
+            decision = prepared.decisions[article.id]
+            if decision.rejected:
+                finalizations.append(
+                    ArticleFinalization(
                         article.id,
-                        status=IngestStatus.REJECTED,
+                        IngestStatus.REJECTED,
                         reject_stage=decision.stage,
                         reject_reason=decision.reason,
                     )
-                    continue
-
-                vector = prepared.vectors.get(article.id)
-                if vector is None:
-                    await self._finalize_missing_embedding(
-                        session,
-                        article,
-                        max_attempts=settings.ARTICLE_MAX_ATTEMPTS,
-                        stats=stats,
-                    )
-                    continue
-
-                await article_queries.save_embedding(
-                    session,
-                    article.id,
-                    model=settings.EMBED_MODEL or "unknown",
-                    embedding=vector,
-                    input_hash=embedding_input_hash(
-                        prepared.embedding_texts[article.id]
-                    ),
                 )
-                await self._assign_family(
-                    session,
+                continue
+
+            vector = prepared.vectors.get(article.id)
+            if vector is None:
+                retry_status = (
+                    IngestStatus.NEW
+                    if article.attempt_count < settings.ARTICLE_MAX_ATTEMPTS
+                    else IngestStatus.FAILED
+                )
+                stats.add(
+                    "embed_retry"
+                    if retry_status == IngestStatus.NEW
+                    else "embed_terminal"
+                )
+                finalizations.append(
+                    ArticleFinalization(
+                        article.id,
+                        retry_status,
+                        error="embedding unavailable",
+                    )
+                )
+                continue
+
+            finalizations.append(ArticleFinalization(article.id, IngestStatus.LABELED))
+            embedding_rows.append(
+                ArticleEmbeddingUpdate(
+                    article.id,
+                    embed_model,
+                    vector,
+                    embedding_input_hash(prepared.embedding_texts[article.id]),
+                )
+            )
+            title_hash, body_hash = build_text_hashes(
+                title=article.title,
+                text=prepared.selected[article.id].text,
+            )
+            family_requests.append(
+                _FamilyRequest(
                     article=article,
                     payload=payload,
-                    text=prepared.selected[article.id],
                     vector=vector,
-                    candidate_since=candidate_since,
-                    group_candidates=group_candidates,
-                    created_candidates=created_candidates,
-                    adopted_candidates=adopted_candidates,
-                    stats=stats,
+                    title_hash=title_hash,
+                    body_hash=body_hash,
                 )
-                await article_queries.finalize(
+            )
+
+        async with ctx.session_factory() as session:
+            queries = [
+                FamilyEmbeddingQuery(
+                    article_id=req.article.id,
+                    embedding=req.vector,
+                    event_time=req.payload.event_time or req.article.published_at,
+                )
+                for req in family_requests
+                if req.article.family_id is None and req.title_hash is not None
+            ]
+            embedding_matches = (
+                await family_queries.find_embedding_matches(
                     session,
-                    article.id,
-                    status=IngestStatus.LABELED,
+                    queries,
+                    since=candidate_since,
+                    min_similarity=MIN_EMBEDDING_SIMILARITY,
+                    max_day_delta=MAX_DAY_DELTA,
+                )
+                if queries
+                else {}
+            )
+
+            creations: list[FamilyCreation] = []
+            changes: dict[uuid.UUID, _FamilyChange] = {}
+            assignments: list[ArticleFamilyAssignment] = []
+            mutated_families: set[uuid.UUID] = set()
+
+            for req in family_requests:
+                article = req.article
+                if article.family_id is not None:
+                    stats.add("family_existing")
+                    continue
+                title_hash = req.title_hash
+                if title_hash is None:
+                    stats.add("family_skipped")
+                    continue
+
+                origin = origin_group(
+                    source_origin_group=article.source_origin_group,
+                    source_slug=article.source_slug,
+                )
+                event_time = req.payload.event_time or article.published_at
+                match = find_family(
+                    group_candidates,
+                    title_simhash=title_hash,
+                    body_simhash=req.body_hash,
+                    embedding=req.vector,
+                    event_time=event_time,
+                )
+                if match is None or match.score < 1.0:
+                    embedding_match = embedding_matches.get(article.id)
+                    if (
+                        embedding_match is not None
+                        and embedding_match.family_id not in mutated_families
+                        and (match is None or embedding_match.similarity > match.score)
+                    ):
+                        match = FamilyMatch(
+                            family_id=embedding_match.family_id,
+                            rule="embedding",
+                            score=embedding_match.similarity,
+                            representative_time=embedding_match.representative_time,
+                        )
+
+                if match is not None:
+                    adopt = (
+                        event_time is not None
+                        and match.representative_time is not None
+                        and event_time < match.representative_time
+                    )
+                    change = changes.setdefault(match.family_id, _FamilyChange())
+                    change.added_members += 1
+                    if adopt:
+                        updated = _family_candidate(
+                            match.family_id,
+                            article_id=article.id,
+                            vector=req.vector,
+                            title_hash=title_hash,
+                            body_hash=req.body_hash,
+                            origin=origin,
+                            event_time=event_time,
+                        )
+                        change.adopted = updated
+                        adopted_candidates[match.family_id] = updated
+                        mutated_families.add(match.family_id)
+                        _apply_candidate_updates(
+                            group_candidates,
+                            created=(),
+                            adopted={match.family_id: updated},
+                        )
+                    assignments.append(
+                        ArticleFamilyAssignment(article.id, match.family_id)
+                    )
+                    stats.add("family_members")
+                    continue
+
+                family_id = uuid.uuid4()
+                new_candidate = _family_candidate(
+                    family_id,
+                    article_id=article.id,
+                    vector=req.vector,
+                    title_hash=title_hash,
+                    body_hash=req.body_hash,
+                    origin=origin,
+                    event_time=event_time,
+                )
+                created_candidates.append(new_candidate)
+                group_candidates.append(new_candidate)
+                mutated_families.add(family_id)
+                creations.append(
+                    FamilyCreation(
+                        family_id=family_id,
+                        representative_article_id=article.id,
+                        title_simhash=title_hash,
+                        body_simhash=req.body_hash,
+                        origin_group=origin,
+                    )
+                )
+                assignments.append(ArticleFamilyAssignment(article.id, family_id))
+                stats.add("families_created")
+
+            updates: list[FamilyUpdate] = []
+            for family_id, change in changes.items():
+                adopted = change.adopted
+                updates.append(
+                    FamilyUpdate(
+                        family_id=family_id,
+                        added_members=change.added_members,
+                        representative_article_id=(
+                            adopted.representative_article_id if adopted else None
+                        ),
+                        title_simhash=adopted.title_simhash if adopted else None,
+                        body_simhash=adopted.body_simhash if adopted else None,
+                        origin_group=adopted.origin_group if adopted else None,
+                    )
                 )
 
+            if label_rows:
+                await label_queries.upsert_labels(
+                    session,
+                    label_rows,
+                    prompt_version=labeler.prompt_version,
+                    model=model_name,
+                )
+            if embedding_rows:
+                await article_queries.save_embeddings(session, embedding_rows)
+            if creations or updates or assignments:
+                await family_queries.apply_family_assignments(
+                    session,
+                    creations=creations,
+                    updates=updates,
+                    assignments=assignments,
+                )
+            if finalizations:
+                await article_queries.finalize_articles(session, finalizations)
             await session.commit()
 
         if cached_candidates is not None and (created_candidates or adopted_candidates):
@@ -542,155 +750,27 @@ class AnalyzeStage:
             )
 
     @staticmethod
-    async def _finalize_missing_embedding(
-        session: AsyncSession,
-        article: AnalysisArticle,
-        *,
-        max_attempts: int,
-        stats: StageStats,
-    ) -> None:
-        retry_status = (
-            IngestStatus.NEW
-            if article.attempt_count < max_attempts
-            else IngestStatus.FAILED
-        )
-        stats.add(
-            "embed_retry" if retry_status == IngestStatus.NEW else "embed_terminal"
-        )
-        await article_queries.finalize(
-            session,
-            article.id,
-            status=retry_status,
-            error="embedding unavailable",
-        )
-
-    @staticmethod
-    async def _assign_family(
-        session: AsyncSession,
-        *,
-        article: AnalysisArticle,
-        payload: LabelPayload,
-        text: SelectedText,
-        vector: Sequence[float],
-        candidate_since: datetime,
-        group_candidates: list[FamilyCandidate],
-        created_candidates: list[FamilyCandidate],
-        adopted_candidates: dict[uuid.UUID, FamilyCandidate],
-        stats: StageStats,
-    ) -> None:
-        if article.family_id is not None:
-            stats.add("family_existing")
-            return
-        title_hash, body_hash = build_text_hashes(
-            title=article.title,
-            text=text.text,
-        )
-        if title_hash is None:
-            stats.add("family_skipped")
-            return
-
-        origin = origin_group(
-            source_origin_group=article.source_origin_group,
-            source_slug=article.source_slug,
-        )
-        event_time = payload.event_time or article.published_at
-        match = find_family(
-            group_candidates,
-            title_simhash=title_hash,
-            body_simhash=body_hash,
-            embedding=vector,
-            event_time=event_time,
-        )
-        if match is None or match.score < 1.0:
-            min_similarity = max(
-                MIN_EMBEDDING_SIMILARITY,
-                match.score if match is not None else 0.0,
-            )
-            embedding_match = await family_queries.find_best_embedding_match(
-                session,
-                embedding=vector,
-                since=candidate_since,
-                min_similarity=min_similarity,
-                event_time=event_time,
-                max_day_delta=MAX_DAY_DELTA,
-            )
-            if embedding_match is not None and (
-                match is None or embedding_match.similarity > match.score
-            ):
-                match = FamilyMatch(
-                    family_id=embedding_match.family_id,
-                    rule="embedding",
-                    score=embedding_match.similarity,
-                    representative_time=embedding_match.representative_time,
-                )
-
-        def make_candidate(family_id: uuid.UUID) -> FamilyCandidate:
-            return FamilyCandidate(
-                family_id=family_id,
-                representative_article_id=article.id,
-                title_simhash=title_hash,
-                body_simhash=body_hash,
-                origin_group=origin,
-                representative_time=event_time,
-                representative_embedding=tuple(vector),
-            )
-
-        if match is not None:
-            adopt = (
-                event_time is not None
-                and match.representative_time is not None
-                and event_time < match.representative_time
-            )
-            await family_queries.add_member(
-                session,
-                family_id=match.family_id,
-                article_id=article.id,
-                title_simhash=title_hash,
-                body_simhash=body_hash,
-                origin_group=origin,
-                adopt_representative=adopt,
-            )
-            if adopt:
-                updated = make_candidate(match.family_id)
-                adopted_candidates[match.family_id] = updated
-                _apply_candidate_updates(
-                    group_candidates,
-                    created=(),
-                    adopted={match.family_id: updated},
-                )
-            stats.add("family_members")
-            return
-
-        family_id = await family_queries.create(
-            session,
-            article_id=article.id,
-            title_simhash=title_hash,
-            body_simhash=body_hash,
-            origin_group=origin,
-        )
-        new_candidate = make_candidate(family_id)
-        created_candidates.append(new_candidate)
-        group_candidates.append(new_candidate)
-        stats.add("families_created")
-
-    @staticmethod
     async def _fail_articles(
         ctx: JobContext,
         failures: Sequence[tuple[AnalysisArticle, str]],
         stats: StageStats,
     ) -> None:
+        failure_rows = [
+            ArticleFailure(
+                article_id=article.id,
+                attempt_count=article.attempt_count,
+                error=error,
+            )
+            for article, error in failures
+        ]
         async with ctx.session_factory() as session:
-            for article, error in failures:
-                status = await queue_queries.fail_id(
-                    session,
-                    article_id=article.id,
-                    attempt_count=article.attempt_count,
-                    error=error[:2000],
-                    max_attempts=ctx.settings.ARTICLE_MAX_ATTEMPTS,
-                )
-                stats.add(
-                    "failed_terminal"
-                    if status == IngestStatus.FAILED
-                    else "failed_retry"
-                )
+            retries, terminal = await queue_queries.fail_many(
+                session,
+                failure_rows,
+                max_attempts=ctx.settings.ARTICLE_MAX_ATTEMPTS,
+            )
+            if retries:
+                stats.add("failed_retry", retries)
+            if terminal:
+                stats.add("failed_terminal", terminal)
             await session.commit()

@@ -5,11 +5,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, case, column, func, insert, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.models.articles.article import Article
 from hermes_db.models.articles.article_family import ArticleFamily
+from hermes_db.queries.articles._values import typed_values
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,39 @@ class FamilyEmbeddingMatch:
     family_id: uuid.UUID
     similarity: float
     representative_time: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class FamilyEmbeddingQuery:
+    article_id: uuid.UUID
+    embedding: Sequence[float]
+    event_time: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class FamilyCreation:
+    family_id: uuid.UUID
+    representative_article_id: uuid.UUID
+    title_simhash: str
+    body_simhash: str | None
+    origin_group: str
+    member_count: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class FamilyUpdate:
+    family_id: uuid.UUID
+    added_members: int
+    representative_article_id: uuid.UUID | None = None
+    title_simhash: str | None = None
+    body_simhash: str | None = None
+    origin_group: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleFamilyAssignment:
+    article_id: uuid.UUID
+    family_id: uuid.UUID
 
 
 async def recent_candidates(
@@ -85,128 +119,174 @@ async def recent_candidates(
     return candidates
 
 
-async def find_best_embedding_match(
+async def find_embedding_matches(
     session: AsyncSession,
+    queries: Sequence[FamilyEmbeddingQuery],
     *,
-    embedding: Sequence[float],
     since: datetime,
     min_similarity: float,
-    event_time: datetime | None,
     max_day_delta: timedelta,
-) -> FamilyEmbeddingMatch | None:
-    """Find the closest syndication family representative by pgvector cosine similarity."""
-    if not embedding:
-        return None
+) -> dict[uuid.UUID, FamilyEmbeddingMatch]:
+    """Find each query's closest recent family representative by cosine similarity."""
+    rows = [
+        (query.article_id, list(query.embedding), query.event_time)
+        for query in queries
+        if query.embedding
+    ]
+    if not rows:
+        return {}
 
+    query_values = typed_values(
+        "family_match_queries",
+        (
+            column("article_id", Article.id.type),
+            column("embedding", Article.embedding.type),
+            column("event_time", Article.published_at.type),
+        ),
+        rows,
+    )
     representative_time_expr = func.coalesce(
         Article.published_at,
         ArticleFamily.created_at,
     )
+    similarity_expr = 1.0 - Article.embedding.cosine_distance(query_values.c.embedding)
     representative_time = representative_time_expr.label("representative_time")
-    distance = Article.embedding.cosine_distance(list(embedding))
-    similarity_expr = 1.0 - distance
     similarity = similarity_expr.label("similarity")
-
-    stmt = (
+    match = (
         select(
-            ArticleFamily.id,
+            ArticleFamily.id.label("family_id"),
             similarity,
             representative_time,
         )
-        .join(
-            Article,
-            Article.id == ArticleFamily.representative_article_id,
-        )
+        .join(Article, Article.id == ArticleFamily.representative_article_id)
         .where(ArticleFamily.updated_at >= since)
         .where(Article.embedding.is_not(None))
         .where(similarity_expr >= min_similarity)
-    )
-    if event_time is not None:
-        stmt = stmt.where(
+        .where(
             or_(
+                query_values.c.event_time.is_(None),
                 representative_time_expr.is_(None),
                 and_(
-                    representative_time_expr >= event_time - max_day_delta,
-                    representative_time_expr <= event_time + max_day_delta,
+                    representative_time_expr
+                    >= query_values.c.event_time - max_day_delta,
+                    representative_time_expr
+                    <= query_values.c.event_time + max_day_delta,
                 ),
             )
         )
-
-    stmt = stmt.order_by(similarity.desc()).limit(1)
-    row = (await session.execute(stmt)).first()
-    if row is None:
-        return None
-    return FamilyEmbeddingMatch(
-        family_id=row.id,
-        similarity=float(row.similarity),
-        representative_time=row.representative_time,
+        .order_by(similarity.desc(), ArticleFamily.id)
+        .limit(1)
+        .correlate(query_values)
+        .lateral("best_family")
     )
-
-
-async def create(
-    session: AsyncSession,
-    *,
-    article_id: uuid.UUID,
-    title_simhash: str,
-    body_simhash: str | None,
-    origin_group: str,
-) -> uuid.UUID:
-    """Create a new syndication family seeded by a single representative article."""
-    family = ArticleFamily(
-        id=uuid.uuid4(),
-        representative_article_id=article_id,
-        title_simhash=title_simhash,
-        body_simhash=body_simhash,
-        primary_origin_group=origin_group,
-        member_count=1,
-    )
-    session.add(family)
-    await session.flush()
-    family_id = family.id
-    await session.execute(
-        update(Article)
-        .where(Article.id == article_id)
-        .values(family_id=family_id)
-        .execution_options(synchronize_session=False)
-    )
-    return family_id
-
-
-async def add_member(
-    session: AsyncSession,
-    *,
-    family_id: uuid.UUID,
-    article_id: uuid.UUID,
-    title_simhash: str,
-    body_simhash: str | None,
-    origin_group: str,
-    adopt_representative: bool = False,
-) -> None:
-    """Attach an article to an existing syndication family."""
-    values: dict[str, object] = {
-        "member_count": ArticleFamily.member_count + 1,
-    }
-    if adopt_representative:
-        values.update(
-            {
-                "representative_article_id": article_id,
-                "title_simhash": title_simhash,
-                "body_simhash": body_simhash,
-                "primary_origin_group": origin_group,
-            }
+    stmt = select(
+        query_values.c.article_id,
+        match.c.family_id,
+        match.c.similarity,
+        match.c.representative_time,
+    ).select_from(query_values.outerjoin(match, true()))
+    matches: dict[uuid.UUID, FamilyEmbeddingMatch] = {}
+    for row in (await session.execute(stmt)).all():
+        if row.family_id is None:
+            continue
+        matches[row.article_id] = FamilyEmbeddingMatch(
+            family_id=row.family_id,
+            similarity=float(row.similarity),
+            representative_time=row.representative_time,
         )
-    await session.execute(
-        update(ArticleFamily)
-        .where(ArticleFamily.id == family_id)
-        .values(**values)
-        .execution_options(synchronize_session=False)
-    )
-    await session.execute(
-        update(Article)
-        .where(Article.id == article_id)
-        .values(family_id=family_id)
-        .execution_options(synchronize_session=False)
-    )
+    return matches
+
+
+async def apply_family_assignments(
+    session: AsyncSession,
+    *,
+    creations: Sequence[FamilyCreation] = (),
+    updates: Sequence[FamilyUpdate] = (),
+    assignments: Sequence[ArticleFamilyAssignment] = (),
+) -> None:
+    """Persist new families, member counts, and article-family links in batches."""
+    if creations:
+        await session.execute(
+            insert(ArticleFamily).values(
+                [
+                    {
+                        "id": item.family_id,
+                        "representative_article_id": item.representative_article_id,
+                        "title_simhash": item.title_simhash,
+                        "body_simhash": item.body_simhash,
+                        "primary_origin_group": item.origin_group,
+                        "member_count": item.member_count,
+                    }
+                    for item in creations
+                ]
+            )
+        )
+    if updates:
+        v = typed_values(
+            "family_updates",
+            (
+                column("family_id", ArticleFamily.id.type),
+                column("added_members", ArticleFamily.member_count.type),
+                column(
+                    "representative_article_id",
+                    ArticleFamily.representative_article_id.type,
+                ),
+                column("title_simhash", ArticleFamily.title_simhash.type),
+                column("body_simhash", ArticleFamily.body_simhash.type),
+                column("origin_group", ArticleFamily.primary_origin_group.type),
+            ),
+            [
+                (
+                    item.family_id,
+                    item.added_members,
+                    item.representative_article_id,
+                    item.title_simhash,
+                    item.body_simhash,
+                    item.origin_group,
+                )
+                for item in updates
+            ],
+        )
+        adopt = v.c.representative_article_id.is_not(None)
+        await session.execute(
+            update(ArticleFamily)
+            .where(ArticleFamily.id == v.c.family_id)
+            .values(
+                member_count=ArticleFamily.member_count + v.c.added_members,
+                representative_article_id=case(
+                    (adopt, v.c.representative_article_id),
+                    else_=ArticleFamily.representative_article_id,
+                ),
+                title_simhash=case(
+                    (adopt, v.c.title_simhash),
+                    else_=ArticleFamily.title_simhash,
+                ),
+                body_simhash=case(
+                    (adopt, v.c.body_simhash),
+                    else_=ArticleFamily.body_simhash,
+                ),
+                primary_origin_group=case(
+                    (adopt, v.c.origin_group),
+                    else_=ArticleFamily.primary_origin_group,
+                ),
+            )
+            .execution_options(synchronize_session=False)
+        )
+    if assignments:
+        v = typed_values(
+            "family_assignments",
+            (
+                column("article_id", Article.id.type),
+                column("family_id", Article.family_id.type),
+            ),
+            [(item.article_id, item.family_id) for item in assignments],
+        )
+        await session.execute(
+            update(Article)
+            .where(Article.id == v.c.article_id)
+            .values(family_id=v.c.family_id)
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def list_for_articles(

@@ -119,7 +119,7 @@ After the ledger insert commits, the same `ingest-articles` run executes the `AN
 4. Label the batch through the `label` model route, reusing a persisted label when the input hash is unchanged.
 5. Apply the deterministic reject gate and persist every label, including rejected ones.
 6. Embed accepted labels through the `embed` route.
-7. Assign a syndication family by title SimHash, body SimHash, or Postgres-side embedding similarity (`find_best_embedding_match`), then finalize the article as `LABELED`, `REJECTED`, `NEW` (retry), or `FAILED`.
+7. Assign a syndication family by title SimHash, body SimHash, or Postgres-side embedding similarity (`find_embedding_matches`), then finalize the article as `LABELED`, `REJECTED`, `NEW` (retry), or `FAILED`.
 
 **Transient fetch policy**
 

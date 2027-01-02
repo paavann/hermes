@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from hermes_db.enums import IngestStatus, SourceFetchPolicy
 from hermes_db.models.articles.article import Article
-from hermes_db.queries.articles import AnalysisArticle, queue
+from hermes_db.queries.articles import AnalysisArticle, ArticleFailure, queue
 from sqlalchemy import delete, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -144,6 +144,55 @@ class TestClaimForAnalysis:
                 )
             )
         session.execute.assert_not_awaited()
+
+
+class TestFailMany:
+    def test_empty_input_does_not_query(self) -> None:
+        session = AsyncMock()
+
+        assert asyncio.run(queue.fail_many(session, [], max_attempts=3)) == (0, 0)
+        session.execute.assert_not_awaited()
+
+    def test_marks_retries_and_terminal_failures_and_truncates_error(self) -> None:
+        retry_id = uuid.uuid4()
+        terminal_id = uuid.uuid4()
+        long_error = "x" * 2500
+        session = AsyncMock()
+
+        counts = asyncio.run(
+            queue.fail_many(
+                session,
+                [
+                    ArticleFailure(
+                        article_id=retry_id,
+                        attempt_count=1,
+                        error=long_error,
+                    ),
+                    ArticleFailure(
+                        article_id=terminal_id,
+                        attempt_count=3,
+                        error="permanent failure.",
+                    ),
+                ],
+                max_attempts=3,
+            )
+        )
+
+        assert counts == (1, 1)
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "UPDATE articles SET" in sql
+        assert "claimed_at=" in sql
+        assert "claimed_by=" in sql
+        params = stmt.compile().params
+        assert params["claimed_at"] is None
+        assert params["claimed_by"] is None
+        assert params["param_1"] == retry_id
+        assert params["param_2"] == IngestStatus.NEW
+        assert params["param_3"] == long_error[:2000]
+        assert params["param_4"] == terminal_id
+        assert params["param_5"] == IngestStatus.FAILED
+        assert params["param_6"] == "permanent failure."
 
 
 @pytest.mark.integration
@@ -299,22 +348,25 @@ def test_fail_retries_until_attempts_are_exhausted() -> None:
                 await session.commit()
                 ids = [retry.id, exhausted.id]
 
-                retry_status = await queue.fail(
+                retries, terminal = await queue.fail_many(
                     session,
-                    retry,
-                    "temporary failure.",
-                    max_attempts=3,
-                )
-                exhausted_status = await queue.fail(
-                    session,
-                    exhausted,
-                    "permanent failure.",
+                    [
+                        ArticleFailure(
+                            article_id=retry.id,
+                            attempt_count=retry.attempt_count,
+                            error="temporary failure.",
+                        ),
+                        ArticleFailure(
+                            article_id=exhausted.id,
+                            attempt_count=exhausted.attempt_count,
+                            error="permanent failure.",
+                        ),
+                    ],
                     max_attempts=3,
                 )
                 await session.commit()
 
-            assert retry_status is IngestStatus.NEW
-            assert exhausted_status is IngestStatus.FAILED
+            assert (retries, terminal) == (1, 1)
 
             async with factory() as session:
                 rows = (

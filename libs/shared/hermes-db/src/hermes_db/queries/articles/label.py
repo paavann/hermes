@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -10,6 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_db.models.articles.article_label import ArticleLabel
 from hermes_db.protocols import ArticleLabelData
 from hermes_db.utils.datetime import ensure_utc
+
+
+@dataclass(frozen=True, slots=True)
+class LabelUpsert:
+    article_id: uuid.UUID
+    label: ArticleLabelData
 
 
 async def get_label(
@@ -44,60 +51,60 @@ async def has_label(
     return result.scalar_one_or_none() is not None
 
 
-async def upsert_label(
+async def upsert_labels(
     session: AsyncSession,
-    article_id: uuid.UUID,
+    rows: Sequence[LabelUpsert],
+    *,
     prompt_version: str,
     model: str,
-    label: ArticleLabelData,
-    *,
-    returning: bool = True,
-) -> ArticleLabel | None:
-    """Insert or update an article label keyed by (article_id, prompt_version)."""
-    values = {
-        "article_id": article_id,
-        "prompt_version": prompt_version,
-        "model": model,
-        "is_event": label.is_event,
-        "article_type": label.article_type,
-        "event_time": (
-            ensure_utc(label.event_time) if label.event_time is not None else None
-        ),
-        "severity": label.severity,
-        "scope": label.scope,
-        "confidence": label.confidence,
-        "fact": label.fact,
-        "scale_facts": label.scale_facts,
-        "category": label.category,
-        "event_form": label.event_form,
-        "specificity": label.specificity,
-        "consequence": label.consequence,
-        "certainty": label.certainty,
-        "reject_reason": label.reject_reason,
-        "input_hash": label.input_hash,
-        "evidence_quote": label.evidence_quote,
-        "entities": label.entities,
-        "locations": label.locations,
-        "labeled_at": func.now(),
-    }
-    stmt = (
-        pg_insert(ArticleLabel)
-        .values(**values)
-        .on_conflict_do_update(
+) -> None:
+    """Insert or update article labels keyed by (article_id, prompt_version)."""
+    if not rows:
+        return
+    payloads = [
+        {
+            "id": uuid.uuid4(),
+            "article_id": row.article_id,
+            "prompt_version": prompt_version,
+            "model": model,
+            "is_event": row.label.is_event,
+            "article_type": row.label.article_type,
+            "event_time": (
+                ensure_utc(row.label.event_time)
+                if row.label.event_time is not None
+                else None
+            ),
+            "severity": row.label.severity,
+            "scope": row.label.scope,
+            "confidence": row.label.confidence,
+            "fact": row.label.fact,
+            "scale_facts": row.label.scale_facts,
+            "category": row.label.category,
+            "event_form": row.label.event_form,
+            "specificity": row.label.specificity,
+            "consequence": row.label.consequence,
+            "certainty": row.label.certainty,
+            "reject_reason": row.label.reject_reason,
+            "input_hash": row.label.input_hash,
+            "evidence_quote": row.label.evidence_quote,
+            "entities": row.label.entities,
+            "locations": row.label.locations,
+        }
+        for row in rows
+    ]
+    stmt = pg_insert(ArticleLabel).values(payloads)
+    update_keys = [
+        key for key in payloads[0] if key not in {"id", "article_id", "prompt_version"}
+    ]
+    await session.execute(
+        stmt.on_conflict_do_update(
             constraint="uq_article_labels_article_prompt",
             set_={
-                key: value
-                for key, value in values.items()
-                if key not in {"article_id", "prompt_version"}
+                **{key: stmt.excluded[key] for key in update_keys},
+                "labeled_at": func.now(),
             },
         )
     )
-    if returning:
-        stmt = stmt.returning(ArticleLabel)
-        result = await session.execute(stmt)
-        return result.scalar_one_or_none()
-    await session.execute(stmt)
-    return None
 
 
 async def list_labels(

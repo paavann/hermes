@@ -2,11 +2,15 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 from conftest import make_async_session, make_uuid, run
 
-from hermes_db.models.articles.article_family import ArticleFamily
+from hermes_db.queries.articles import (
+    ArticleFamilyAssignment,
+    FamilyCreation,
+    FamilyEmbeddingQuery,
+    FamilyUpdate,
+)
 from hermes_db.queries.articles import family as family_queries
 from hermes_db.queries.articles.family import FamilyEmbeddingMatch
 
@@ -100,157 +104,248 @@ class TestRecentCandidates:
         assert "LIMIT" not in sql
 
 
-class TestFindBestEmbeddingMatch:
+class TestFindEmbeddingMatches:
     def test_empty_embedding_skips_query(self):
         session = make_async_session()
 
-        match = run(
-            family_queries.find_best_embedding_match(
+        matches = run(
+            family_queries.find_embedding_matches(
                 session,
-                embedding=[],
+                [FamilyEmbeddingQuery(make_uuid(), [], NOW)],
                 since=NOW - timedelta(days=7),
                 min_similarity=0.97,
-                event_time=NOW,
                 max_day_delta=timedelta(hours=36),
             )
         )
 
-        assert match is None
+        assert matches == {}
         session.execute.assert_not_awaited()
 
-    def test_returns_best_match_with_time_window_filter(self):
-        family_id = make_uuid()
-        row = SimpleNamespace(
-            id=family_id,
-            similarity=0.985,
-            representative_time=NOW,
-        )
+    def test_empty_queries_skip_query(self):
         session = make_async_session()
-        session.execute.return_value.first = MagicMock(return_value=row)
 
-        match = run(
-            family_queries.find_best_embedding_match(
+        matches = run(
+            family_queries.find_embedding_matches(
                 session,
-                embedding=[1.0, 0.0, 0.0],
+                [],
                 since=NOW - timedelta(days=7),
                 min_similarity=0.97,
-                event_time=NOW,
                 max_day_delta=timedelta(hours=36),
             )
         )
 
-        assert match == FamilyEmbeddingMatch(
-            family_id=family_id,
-            similarity=0.985,
-            representative_time=NOW,
+        assert matches == {}
+        session.execute.assert_not_awaited()
+
+    def test_maps_matches_by_query_article_id(self):
+        article_id = make_uuid()
+        unmatched_id = make_uuid()
+        family_id = make_uuid()
+        session = make_async_session(
+            execute_all=[
+                SimpleNamespace(
+                    article_id=article_id,
+                    family_id=family_id,
+                    similarity=0.985,
+                    representative_time=NOW,
+                ),
+                SimpleNamespace(
+                    article_id=unmatched_id,
+                    family_id=None,
+                    similarity=None,
+                    representative_time=None,
+                ),
+            ]
         )
-        sql = str(session.execute.call_args.args[0])
+
+        matches = run(
+            family_queries.find_embedding_matches(
+                session,
+                [
+                    FamilyEmbeddingQuery(article_id, [1.0, 0.0, 0.0], NOW),
+                    FamilyEmbeddingQuery(unmatched_id, [0.0, 1.0, 0.0], None),
+                ],
+                since=NOW - timedelta(days=7),
+                min_similarity=0.97,
+                max_day_delta=timedelta(hours=36),
+            )
+        )
+
+        assert matches == {
+            article_id: FamilyEmbeddingMatch(
+                family_id=family_id,
+                similarity=0.985,
+                representative_time=NOW,
+            )
+        }
+        session.execute.assert_awaited_once()
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
         assert "articles.embedding <=>" in sql
+        assert "LEFT OUTER JOIN LATERAL" in sql
         assert "ORDER BY similarity DESC" in sql
         assert "LIMIT" in sql
-        assert "IS NULL" in sql
-
-    def test_omits_event_time_filter_when_none_and_handles_no_match(self):
-        session = make_async_session()
-        session.execute.return_value.first = MagicMock(return_value=None)
-
-        match = run(
-            family_queries.find_best_embedding_match(
-                session,
-                embedding=[1.0, 0.0],
-                since=NOW - timedelta(days=7),
-                min_similarity=0.97,
-                event_time=None,
-                max_day_delta=timedelta(hours=36),
-            )
-        )
-
-        assert match is None
-        sql = str(session.execute.call_args.args[0])
-        assert "representative_time IS NULL" not in sql
-
-
-class TestCreate:
-    def test_adds_family_and_assigns_article(self):
-        article_id = make_uuid()
-        session = make_async_session()
-
-        family_id = run(
-            family_queries.create(
-                session,
-                article_id=article_id,
-                title_simhash="a" * 16,
-                body_simhash="b" * 16,
-                origin_group="example",
-            )
-        )
-
-        session.add.assert_called_once()
-        family = session.add.call_args.args[0]
-        assert isinstance(family, ArticleFamily)
-        assert family.id == family_id
-        assert family.representative_article_id == article_id
-        assert family.title_simhash == "a" * 16
-        assert family.body_simhash == "b" * 16
-        assert family.primary_origin_group == "example"
-        assert family.member_count == 1
-        session.flush.assert_awaited_once()
-
-        stmt = session.execute.call_args.args[0]
+        assert "family_match_queries.event_time IS NULL" in sql
         params = stmt.compile().params
-        assert params["family_id"] == family_id
+        assert params["param_1"] == article_id
+        assert params["param_3"] == NOW
+        assert params["param_6"] is None
+        assert 0.97 in params.values()
+        assert NOW - timedelta(days=7) in params.values()
+        assert timedelta(hours=36) in params.values()
 
 
-class TestAddMember:
-    def test_increments_count_and_assigns_article(self):
-        family_id = make_uuid()
-        article_id = make_uuid()
+class TestApplyFamilyAssignments:
+    def test_empty_input_does_not_query(self):
+        session = make_async_session()
+
+        run(family_queries.apply_family_assignments(session))
+        session.execute.assert_not_awaited()
+
+    def test_inserts_creations_batch(self):
+        article_ids = [make_uuid(), make_uuid()]
+        family_ids = [make_uuid(), make_uuid()]
         session = make_async_session()
 
         run(
-            family_queries.add_member(
+            family_queries.apply_family_assignments(
                 session,
-                family_id=family_id,
-                article_id=article_id,
-                title_simhash="a" * 16,
-                body_simhash=None,
-                origin_group="example",
+                creations=[
+                    FamilyCreation(
+                        family_id=family_ids[0],
+                        representative_article_id=article_ids[0],
+                        title_simhash="a" * 16,
+                        body_simhash="b" * 16,
+                        origin_group="example",
+                    ),
+                    FamilyCreation(
+                        family_id=family_ids[1],
+                        representative_article_id=article_ids[1],
+                        title_simhash="c" * 16,
+                        body_simhash=None,
+                        origin_group="wire",
+                        member_count=2,
+                    ),
+                ],
             )
         )
 
-        assert session.execute.await_count == 2
-        family_stmt = session.execute.call_args_list[0].args[0]
-        family_params = family_stmt.compile().params
-        assert family_id in family_params.values()
-        assert "representative_article_id" not in family_params
+        session.execute.assert_awaited_once()
+        stmt = session.execute.call_args.args[0]
+        assert "INSERT INTO article_families" in str(stmt)
+        params = stmt.compile().params
+        assert params["id_m0"] == family_ids[0]
+        assert params["representative_article_id_m0"] == article_ids[0]
+        assert params["title_simhash_m0"] == "a" * 16
+        assert params["body_simhash_m0"] == "b" * 16
+        assert params["primary_origin_group_m0"] == "example"
+        assert params["member_count_m0"] == 1
+        assert params["id_m1"] == family_ids[1]
+        assert params["representative_article_id_m1"] == article_ids[1]
+        assert params["title_simhash_m1"] == "c" * 16
+        assert params["body_simhash_m1"] is None
+        assert params["primary_origin_group_m1"] == "wire"
+        assert params["member_count_m1"] == 2
 
-        article_stmt = session.execute.call_args_list[1].args[0]
-        article_params = article_stmt.compile().params
-        assert article_params["family_id"] == family_id
-
-    def test_can_adopt_earlier_representative(self):
-        family_id = make_uuid()
-        article_id = make_uuid()
+    def test_updates_members_and_conditionally_adopts_representative(self):
+        family_ids = [make_uuid(), make_uuid()]
+        adopted_article_id = make_uuid()
         session = make_async_session()
 
         run(
-            family_queries.add_member(
+            family_queries.apply_family_assignments(
                 session,
-                family_id=family_id,
-                article_id=article_id,
-                title_simhash="a" * 16,
-                body_simhash="b" * 16,
-                origin_group="example",
-                adopt_representative=True,
+                updates=[
+                    FamilyUpdate(
+                        family_id=family_ids[0],
+                        added_members=2,
+                        representative_article_id=adopted_article_id,
+                        title_simhash="a" * 16,
+                        body_simhash="b" * 16,
+                        origin_group="example",
+                    ),
+                    FamilyUpdate(
+                        family_id=family_ids[1],
+                        added_members=1,
+                    ),
+                ],
             )
         )
 
-        family_stmt = session.execute.call_args_list[0].args[0]
-        params = family_stmt.compile().params
-        assert params["representative_article_id"] == article_id
-        assert params["title_simhash"] == "a" * 16
-        assert params["body_simhash"] == "b" * 16
-        assert params["primary_origin_group"] == "example"
+        session.execute.assert_awaited_once()
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "UPDATE article_families SET" in sql
+        assert (
+            "member_count=(article_families.member_count + "
+            "family_updates.added_members)" in sql
+        )
+        assert "CASE WHEN (family_updates.representative_article_id IS NOT NULL)" in sql
+        params = stmt.compile().params
+        assert params["param_1"] == family_ids[0]
+        assert params["param_2"] == 2
+        assert params["param_3"] == adopted_article_id
+        assert params["param_4"] == "a" * 16
+        assert params["param_5"] == "b" * 16
+        assert params["param_6"] == "example"
+        assert params["param_7"] == family_ids[1]
+        assert params["param_8"] == 1
+        assert params["param_9"] is None
+        assert params["param_10"] is None
+        assert params["param_11"] is None
+        assert params["param_12"] is None
+
+    def test_assigns_articles_batch(self):
+        family_id = make_uuid()
+        article_ids = [make_uuid(), make_uuid()]
+        session = make_async_session()
+
+        run(
+            family_queries.apply_family_assignments(
+                session,
+                assignments=[
+                    ArticleFamilyAssignment(article_ids[0], family_id),
+                    ArticleFamilyAssignment(article_ids[1], family_id),
+                ],
+            )
+        )
+
+        session.execute.assert_awaited_once()
+        stmt = session.execute.call_args.args[0]
+        assert "UPDATE articles SET family_id=family_assignments.family_id" in str(stmt)
+        params = stmt.compile().params
+        assert params["param_1"] == article_ids[0]
+        assert params["param_2"] == family_id
+        assert params["param_3"] == article_ids[1]
+        assert params["param_4"] == family_id
+
+    def test_applies_creations_then_updates_then_assignments(self):
+        article_id = make_uuid()
+        family_id = make_uuid()
+        session = make_async_session()
+
+        run(
+            family_queries.apply_family_assignments(
+                session,
+                creations=[
+                    FamilyCreation(
+                        family_id=family_id,
+                        representative_article_id=article_id,
+                        title_simhash="a" * 16,
+                        body_simhash=None,
+                        origin_group="example",
+                    )
+                ],
+                updates=[FamilyUpdate(family_id=family_id, added_members=1)],
+                assignments=[ArticleFamilyAssignment(article_id, family_id)],
+            )
+        )
+
+        assert session.execute.await_count == 3
+        statements = [call.args[0] for call in session.execute.call_args_list]
+        assert "INSERT INTO article_families" in str(statements[0])
+        assert "UPDATE article_families" in str(statements[1])
+        assert "UPDATE articles SET family_id=" in str(statements[2])
 
 
 class TestListForArticles:

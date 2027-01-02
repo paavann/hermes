@@ -17,6 +17,11 @@ from hermes_db.enums import (
     RejectStage,
 )
 from hermes_db.models.articles.article import Article
+from hermes_db.queries.articles import (
+    ArticleEmbeddingUpdate,
+    ArticleFinalization,
+    ArticleTextUpdate,
+)
 from hermes_db.queries.articles import article as article_queries
 
 
@@ -440,94 +445,172 @@ class TestListArticles:
 # ---------------------------------------------------------------------------
 
 
-class TestSaveText:
-    def test_updates_fingerprints_and_fetch_fields(self):
+class TestSaveTexts:
+    def test_updates_fingerprints_and_fetch_fields_in_one_batch(self):
+        first_id = make_uuid()
+        second_id = make_uuid()
+        session = make_async_session()
+
+        run(
+            article_queries.save_texts(
+                session,
+                [
+                    ArticleTextUpdate(
+                        article_id=first_id,
+                        body_source=ArticleBodySource.FULL_TEXT,
+                        body_simhash="b" * 16,
+                        title_simhash="a" * 16,
+                        word_count=420,
+                        input_quality=0.82,
+                        fetch_http_status=200,
+                    ),
+                    ArticleTextUpdate(
+                        article_id=second_id,
+                        body_source=None,
+                        body_simhash=None,
+                        title_simhash=None,
+                        word_count=0,
+                        input_quality=0.0,
+                        fetch_http_status=None,
+                    ),
+                ],
+            )
+        )
+
+        session.execute.assert_awaited_once()
+        stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "UPDATE articles SET" in sql
+        assert "body_source=article_texts.body_source" in sql
+        assert "body_simhash=article_texts.body_simhash" in sql
+        assert "title_simhash=article_texts.title_simhash" in sql
+        assert "word_count=article_texts.word_count" in sql
+        assert "input_quality=article_texts.input_quality" in sql
+        assert "fetch_http_status=article_texts.fetch_http_status" in sql
+        params = stmt.compile().params
+        assert params["param_1"] == first_id
+        assert params["param_2"] == ArticleBodySource.FULL_TEXT
+        assert params["param_3"] == "b" * 16
+        assert params["param_4"] == "a" * 16
+        assert params["param_5"] == 420
+        assert params["param_6"] == 0.82
+        assert params["param_7"] == 200
+        assert params["param_8"] == second_id
+        assert params["param_9"] is None
+        assert params["param_14"] is None
+
+    def test_empty_batch_does_not_query(self):
+        session = make_async_session()
+
+        run(article_queries.save_texts(session, []))
+        session.execute.assert_not_awaited()
+
+
+class TestSaveEmbeddings:
+    def test_upserts_current_embeddings_in_one_batch(self):
         article_id = make_uuid()
         session = make_async_session()
 
         run(
-            article_queries.save_text(
+            article_queries.save_embeddings(
                 session,
-                article_id,
-                body_source=ArticleBodySource.FULL_TEXT,
-                body_simhash="b" * 16,
-                title_simhash="a" * 16,
-                word_count=420,
-                input_quality=0.82,
-                fetch_http_status=200,
+                [
+                    ArticleEmbeddingUpdate(
+                        article_id=article_id,
+                        model="test/embed",
+                        embedding=[0.1, 0.2, 0.3],
+                        input_hash="c" * 64,
+                    )
+                ],
             )
         )
 
+        session.execute.assert_awaited_once()
         stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "UPDATE articles SET" in sql
+        assert "embedding=article_embeddings.embedding" in sql
         params = stmt.compile().params
-        assert params["body_source"] == ArticleBodySource.FULL_TEXT
-        assert params["body_simhash"] == "b" * 16
-        assert params["title_simhash"] == "a" * 16
-        assert params["word_count"] == 420
-        assert params["input_quality"] == 0.82
-        assert params["fetch_http_status"] == 200
+        assert params["param_1"] == article_id
+        assert params["param_2"] == "test/embed"
+        assert params["param_3"] == [0.1, 0.2, 0.3]
+        assert params["param_4"] == "c" * 64
+
+    def test_empty_batch_does_not_query(self):
+        session = make_async_session()
+
+        run(article_queries.save_embeddings(session, []))
+        session.execute.assert_not_awaited()
 
 
-class TestSaveEmbedding:
-    def test_upserts_current_embedding(self):
-        article_id = make_uuid()
+class TestFinalizeArticles:
+    def test_rejected_sets_reason_and_normalizes_accepted_row(self):
+        rejected_id = make_uuid()
+        accepted_id = make_uuid()
         session = make_async_session()
 
         run(
-            article_queries.save_embedding(
+            article_queries.finalize_articles(
                 session,
-                article_id,
-                model="test/embed",
-                embedding=[0.1, 0.2, 0.3],
-                input_hash="c" * 64,
+                [
+                    ArticleFinalization(
+                        article_id=rejected_id,
+                        status=IngestStatus.REJECTED,
+                        reject_stage=RejectStage.GATE,
+                        reject_reason="low_specificity_2",
+                    ),
+                    ArticleFinalization(
+                        article_id=accepted_id,
+                        status=IngestStatus.LABELED,
+                        reject_stage=RejectStage.GATE,
+                        reject_reason="stale",
+                        error="ignored",
+                    ),
+                ],
             )
         )
 
+        session.execute.assert_awaited_once()
         stmt = session.execute.call_args.args[0]
+        sql = str(stmt)
+        assert "rejected_at=CASE WHEN" in sql
         params = stmt.compile().params
-        assert params["embedding_model"] == "test/embed"
-        assert params["embedding_input_hash"] == "c" * 64
-        assert list(params["embedding"]) == [0.1, 0.2, 0.3]
-
-
-class TestFinalize:
-    def test_rejected_sets_reason_and_timestamp(self):
-        article_id = make_uuid()
-        session = make_async_session()
-
-        run(
-            article_queries.finalize(
-                session,
-                article_id,
-                status=IngestStatus.REJECTED,
-                reject_stage=RejectStage.GATE,
-                reject_reason="low_specificity_2",
-            )
-        )
-
-        stmt = session.execute.call_args.args[0]
-        params = stmt.compile().params
-        assert params["ingest_status"] == IngestStatus.REJECTED
-        assert params["reject_stage"] == RejectStage.GATE
-        assert params["reject_reason"] == "low_specificity_2"
         assert params["claimed_at"] is None
         assert params["claimed_by"] is None
+        assert params["param_1"] == rejected_id
+        assert params["param_2"] == IngestStatus.REJECTED
+        assert params["param_3"] == RejectStage.GATE
+        assert params["param_4"] == "low_specificity_2"
+        assert params["param_5"] is None
+        assert params["param_6"] == accepted_id
+        assert params["param_7"] == IngestStatus.LABELED
+        assert params["param_8"] is None
+        assert params["param_9"] is None
+        assert params["param_10"] == "ignored"
 
-    def test_accepted_clears_reject_fields(self):
+    def test_persists_retry_error(self):
         article_id = make_uuid()
         session = make_async_session()
 
         run(
-            article_queries.finalize(
+            article_queries.finalize_articles(
                 session,
-                article_id,
-                status=IngestStatus.LABELED,
+                [
+                    ArticleFinalization(
+                        article_id=article_id,
+                        status=IngestStatus.NEW,
+                        error="embedding unavailable",
+                    )
+                ],
             )
         )
 
-        stmt = session.execute.call_args.args[0]
-        params = stmt.compile().params
-        assert params["ingest_status"] == IngestStatus.LABELED
-        assert params["reject_stage"] is None
-        assert params["reject_reason"] is None
-        assert params["rejected_at"] is None
+        params = session.execute.call_args.args[0].compile().params
+        assert params["param_2"] == IngestStatus.NEW
+        assert params["param_5"] == "embedding unavailable"
+
+    def test_empty_batch_does_not_query(self):
+        session = make_async_session()
+
+        run(article_queries.finalize_articles(session, []))
+        session.execute.assert_not_awaited()

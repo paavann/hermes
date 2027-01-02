@@ -36,7 +36,7 @@ All `datetime` columns map to `TIMESTAMPTZ`, and application code writes aware U
 | Module | Focus |
 | :--- | :--- |
 | `articles/article.py` | URL existence checks, ledger insertion, analysis projections (`AnalysisArticle`, `ArticleLedgerRow`), embeddings, and finalization. |
-| `articles/family.py` | Syndication family creation, candidate lookup, and Postgres-side cosine similarity matching (`find_best_embedding_match`). |
+| `articles/family.py` | Syndication family creation, candidate lookup, and batch Postgres-side cosine similarity matching (`find_embedding_matches`). |
 | `articles/label.py` | `ArticleLabel` lookup and idempotent upsert per prompt version. |
 | `articles/queue.py` | `FOR UPDATE SKIP LOCKED` claim acquisition (`claim_for_analysis`), mark/fail/release, stale-claim requeuing, and status counts. |
 | `events/read.py` | Read-side queries (world snapshot, map bbox, FTS, redirect-aware event detail, relationship counts, `get_events_with_members`, `active_event_states`, `MapEventRow`). |
