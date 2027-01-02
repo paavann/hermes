@@ -92,7 +92,7 @@ def test_runner_runs_success(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = _context()
     stage = _FakeStage(StageName.HEALTHCHECK)
 
-    results = asyncio.run(run_stages(ctx, [stage], lock_name=LockName.HEALTHCHECK))
+    results = asyncio.run(run_stages(ctx, [stage], lock_name=LockName.MAINTAIN_EVENTS))
 
     assert stage.calls == 1
     assert len(results) == 1

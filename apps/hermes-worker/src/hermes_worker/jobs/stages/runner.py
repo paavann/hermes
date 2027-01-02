@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hermes_db import advisory_lock
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.errors import format_error
-from hermes_worker.jobs.locks import LockName, lock_key
+from hermes_worker.jobs.locks import LockName
 from hermes_worker.jobs.stages.types import Stage, StageName, StageOutcome
 
 
@@ -64,7 +64,7 @@ async def run_stages(
     if lock_name is None:
         return await _run_sequence(ctx, stages)
 
-    async with advisory_lock(ctx.engine, lock_key(lock_name)) as acquired:
+    async with advisory_lock(ctx.engine, lock_name) as acquired:
         if not acquired:
             return [
                 StageResult(

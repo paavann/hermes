@@ -24,7 +24,7 @@ flowchart TB
 - **ECS Cluster & Task Definition**: Runs on ECS cluster **`hermes-cluster`** using Fargate Task Definition **`hermes-worker`** (`0.25 vCPU`, `0.5 GB RAM`, `hermesWorkerExecutionRole` with `AmazonECSTaskExecutionRolePolicy` + `secretsmanager:GetSecretValue`, egress-only security group `hermesworker-sg` with Auto-assign public IP enabled). CloudWatch Logs stream to `/ecs/hermes-worker`.
 - **Secrets & Task Definition Tuning**: Sensitive credentials (`DB_PASSWORD`, `LLM_API`, `EMBED_API`, Langfuse keys) live in **AWS Secrets Manager (`prod/hermes/worker`)**. Task Definition Revision 2 (`hermes-worker:2`) adds `LLM_MODEL_KWARGS` (`enable_thinking: false`) and `LLM_REQUEST_TIMEOUT_SECONDS=45` to prevent NVIDIA NIM reasoning/timeout hangs.
 - **EventBridge Scheduler**: Three recurring EventBridge Scheduler rules target `hermes-cluster` / `hermes-worker` with JSON `containerOverrides`: `ingest-articles` (hourly), `build-events` (hourly), and `maintain-events` (daily).
-- **Resilient Postgres Advisory Locking**: In [`locks.py`](../../../libs/shared/hermes-db/src/hermes_db/locks.py), `advisory_lock()` catches `SQLAlchemyError` around `pg_advisory_unlock(key)` in case an idle Neon connection closed cleanly mid-job, avoiding spurious exit code `1` failures (session locks release automatically when connections drop). Lock definitions (`LockName`, `lock_key`) live in [`jobs/locks.py`](../src/hermes_worker/jobs/locks.py).
+- **Resilient Postgres Advisory Locking**: In [`locks.py`](../../../libs/shared/hermes-db/src/hermes_db/locks.py), `advisory_lock()` catches `SQLAlchemyError` around `pg_advisory_unlock(key)` in case an idle Neon connection closed cleanly mid-job, avoiding spurious exit code `1` failures (session locks release automatically when connections drop). Lock keys (`LockName`) live in [`jobs/locks.py`](../src/hermes_worker/jobs/locks.py).
 
 ### Lifecycle of an Ephemeral Execution
 
@@ -214,7 +214,7 @@ if SINGLE_SOURCE: score = min(score, 65)
 jobs/
   context.py        JobContext, LlmBudget, WorkerId
   errors.py         job exceptions and error formatting helpers
-  locks.py          LockName enum and lock_key mapping (advisory_lock lives in hermes_db.locks)
+  locks.py          LockName advisory lock keys (advisory_lock lives in hermes_db.locks)
   commands.py       ingest-articles, build-events, maintain-events, healthcheck
   stages/
     types.py        Stage, StageName, StageOutcome, StageStats
