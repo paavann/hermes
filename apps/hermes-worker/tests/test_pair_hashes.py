@@ -4,7 +4,6 @@ import uuid
 from datetime import UTC, datetime
 from hermes_worker.services.pair_hashes import (
     cluster_pair_hash,
-    consolidate_thread_hash,
     merge_pair_hash,
     relationship_pair_hash,
     relationship_version_key,
@@ -77,23 +76,6 @@ class TestPayloadStability:
             digest == "2493de094fd2d12e23e01269a21945c196cc45044947c39f182582798bda132d"
         )
 
-    def test_consolidate_thread_hash_preserves_event_order(self) -> None:
-        digest = consolidate_thread_hash(
-            THREAD_ID,
-            [(EVENT_B, "hash-b"), (EVENT_A, None)],
-            "consolidate-v1",
-        )
-        reordered = consolidate_thread_hash(
-            THREAD_ID,
-            [(EVENT_A, None), (EVENT_B, "hash-b")],
-            "consolidate-v1",
-        )
-
-        assert (
-            digest == "8abd87a196f8de3214ade75cbbe9153923052c4d0e314086e8c09cc476c5ab55"
-        )
-        assert reordered != digest
-
     def test_relationship_pair_hash(self) -> None:
         digest = relationship_pair_hash(
             EVENT_A,
@@ -147,8 +129,6 @@ class TestPayloadStability:
 
 class TestVersioning:
     def test_prompt_version_changes_every_domain_key(self) -> None:
-        events = [(EVENT_A, "hash-a"), (EVENT_B, "hash-b")]
-
         assert cluster_pair_hash(
             ARTICLE_ID, EVENT_A, "hash-a", "v1"
         ) != cluster_pair_hash(ARTICLE_ID, EVENT_A, "hash-a", "v2")
@@ -158,9 +138,6 @@ class TestVersioning:
         assert thread_pair_hash(
             EVENT_A, THREAD_ID, TIMESTAMP, "v1"
         ) != thread_pair_hash(EVENT_A, THREAD_ID, TIMESTAMP, "v2")
-        assert consolidate_thread_hash(
-            THREAD_ID, events, "v1"
-        ) != consolidate_thread_hash(THREAD_ID, events, "v2")
         assert relationship_pair_hash(
             EVENT_A, "hash-a", EVENT_B, "hash-b", "v1"
         ) != relationship_pair_hash(EVENT_A, "hash-a", EVENT_B, "hash-b", "v2")
@@ -175,9 +152,6 @@ class TestVersioning:
         assert thread_pair_hash(
             EVENT_A, THREAD_ID, TIMESTAMP, "v1"
         ) != thread_pair_hash(EVENT_A, THREAD_ID, None, "v1")
-        assert consolidate_thread_hash(
-            THREAD_ID, [(EVENT_A, "hash-a")], "v1"
-        ) != consolidate_thread_hash(THREAD_ID, [(EVENT_A, "hash-b")], "v1")
         assert relationship_pair_hash(
             EVENT_A,
             relationship_version_key(None, 1),
@@ -200,14 +174,9 @@ class TestDomainIsolation:
             cluster_pair_hash(ARTICLE_ID, EVENT_A, "hash-a", prompt_version),
             merge_pair_hash(EVENT_A, "hash-a", EVENT_B, "hash-b", prompt_version),
             thread_pair_hash(EVENT_A, THREAD_ID, TIMESTAMP, prompt_version),
-            consolidate_thread_hash(
-                THREAD_ID,
-                [(EVENT_A, "hash-a"), (EVENT_B, "hash-b")],
-                prompt_version,
-            ),
             relationship_pair_hash(
                 EVENT_A, "hash-a", EVENT_B, "hash-b", prompt_version
             ),
         }
 
-        assert len(digests) == 5
+        assert len(digests) == 4

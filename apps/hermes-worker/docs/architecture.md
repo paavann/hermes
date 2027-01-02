@@ -229,7 +229,6 @@ jobs/
       reconcile.py    event merge deduplication, gray-band pair judging
       relationship.py pairwise cross-event relationship classification and upsert
       thread.py       thread assignment, candidate scoring, creation
-      consolidate.py  same-occurrence consolidation helper (inactive in build-events)
     ops/
       maintenance.py  stale claims, event lifecycle, thread lifecycle,
                       count reconciliation, retention, consistency report
@@ -455,8 +454,6 @@ Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `me
 **Survivor selection**: more members wins (`article_count`); on a tie, the older event (`first_reported_at`) wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), `article_count`/`source_count`/embeddings are cleared on losers, direct survivor↔loser edges are deleted, and third-party `event_relationships` rows are bulk-repointed to the survivor (`_repoint_many_relationships`). The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
 
 ### 6.6 Pairwise Event Relationships (`RELATIONSHIP` stage)
-
-> Note: `ConsolidateStage` (`jobs/stages/events/consolidate.py`) was detached from the `build-events` pipeline; duplicate resolution is handled by `RECONCILE` and `SAME_INCIDENT` auto-merges inside `RELATIONSHIP`.
 
 `RelationshipStage` runs after `ThreadStage` and recalls distinct active/stale non-dropped event pairs within `RELATIONSHIP_WINDOW_DAYS` (default `10`) using:
 1. pgvector ANN similarity (`>= RELATIONSHIP_MIN_EMBEDDING_SIM`, default `0.62`, up to `RELATIONSHIP_NEIGHBORS_PER_EVENT = 8` per anchor),

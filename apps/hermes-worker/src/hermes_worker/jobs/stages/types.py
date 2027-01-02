@@ -13,7 +13,6 @@ class StageName(enum.StrEnum):
     SCORE = "score"
     THREAD = "thread"
     RECONCILE = "reconcile"
-    CONSOLIDATE = "consolidate"
     RELATIONSHIP = "relationship"
     REQUEUE_CLAIMS = "requeue-claims"
     REQUEUE_ARTICLES = "requeue-articles"

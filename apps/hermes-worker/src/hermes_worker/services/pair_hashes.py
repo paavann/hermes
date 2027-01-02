@@ -1,7 +1,7 @@
 from __future__ import annotations
 import hashlib
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import datetime
 
 
@@ -70,22 +70,6 @@ def thread_pair_hash(
         str(event_id),
         str(thread_id),
         last_event_at.isoformat() if last_event_at is not None else "none",
-        prompt_version,
-    )
-
-
-def consolidate_thread_hash(
-    thread_id: uuid.UUID,
-    event_versions: Sequence[tuple[uuid.UUID, str | None]],
-    prompt_version: str,
-) -> str:
-    return _digest(
-        "consolidate",
-        str(thread_id),
-        *(
-            f"{event_id}:{member_hash or 'none'}"
-            for event_id, member_hash in event_versions
-        ),
         prompt_version,
     )
 

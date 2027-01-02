@@ -88,10 +88,6 @@ class TestWorkerSettingsDefaults:
         assert s.EVENT_RECONCILE_WINDOW_HOURS == 72
         assert s.EVENT_RECONCILE_LIMIT == 300
         assert s.EVENT_MERGE_LLM_PAIRS_PER_RUN == 25
-        assert s.EVENT_CONSOLIDATE_WINDOW_HOURS == 72
-        assert s.EVENT_CONSOLIDATE_THREAD_LIMIT == 50
-        assert s.EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT == 20
-        assert s.EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN == 20
         assert s.RELATIONSHIP_MODEL is None
         assert s.RELATIONSHIP_API is None
         assert s.RELATIONSHIP_MODEL_KWARGS is None

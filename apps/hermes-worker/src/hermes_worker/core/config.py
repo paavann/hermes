@@ -114,12 +114,6 @@ class Settings(BaseSettings):
     EVENT_RECONCILE_LIMIT: int = Field(default=300, gt=0)
     EVENT_MERGE_LLM_PAIRS_PER_RUN: int = Field(default=25, ge=0)
 
-    # group-level occurrence consolidation.
-    EVENT_CONSOLIDATE_WINDOW_HOURS: int = Field(default=72, gt=0)
-    EVENT_CONSOLIDATE_THREAD_LIMIT: int = Field(default=50, gt=0)
-    EVENT_CONSOLIDATE_THREAD_EVENT_LIMIT: int = Field(default=20, gt=1)
-    EVENT_CONSOLIDATE_LLM_THREADS_PER_RUN: int = Field(default=20, ge=0)
-
     # pairwise event relationships.
     RELATIONSHIP_EVENT_LIMIT: int = Field(default=100, gt=0)
     RELATIONSHIP_WINDOW_DAYS: int = Field(default=10, gt=0)
@@ -151,6 +145,7 @@ class Settings(BaseSettings):
     ARTICLE_FETCH_PER_HOST_CONCURRENCY: int = Field(default=2, gt=0)
     ARTICLE_FAMILY_WINDOW_DAYS: int = Field(default=7, gt=0)
     ARTICLE_FAMILY_MAX_CANDIDATES: int = Field(default=300, gt=0)
+
     @property
     def article_fetch_user_agent(self) -> str:
         return (
