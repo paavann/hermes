@@ -1,6 +1,7 @@
 import json
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -41,6 +42,14 @@ class SourceConfigEntry(TypedDict, total=False):
     language: str | None
     paywall: bool
     fetch_policy: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSyncResult:
+    inserted: int
+    updated: int
+    disabled: int
+    sources: tuple[Source, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +98,30 @@ def _to_due_source(source: Source, last_fetched_at: datetime | None) -> DueSourc
     )
 
 
+def due_sources(
+    sources: Sequence[Source],
+    *,
+    force: bool = False,
+    now: datetime | None = None,
+) -> list[DueSource]:
+    """Filter active sources to those due for fetching."""
+    current = ensure_utc(now) if now is not None else datetime.now(UTC)
+    due: list[DueSource] = []
+    for source in sources:
+        if not source.is_active:
+            continue
+        if source.source_type == SourceType.RSS and not source.feed_url:
+            continue
+        last = source.last_fetched_at
+        if last is None:
+            due.append(_to_due_source(source, last_fetched_at=None))
+            continue
+        last = ensure_utc(last)
+        if force or current >= last + _fetch_delay(source):
+            due.append(_to_due_source(source, last_fetched_at=last))
+    return due
+
+
 async def get_due_sources(
     session: AsyncSession,
     force: bool = False,
@@ -97,22 +130,7 @@ async def get_due_sources(
         Source.is_active.is_(True),
     )
     result = await session.execute(stmt)
-    sources = result.scalars().all()
-
-    due_sources: list[DueSource] = []
-    now = datetime.now(UTC)
-    for source in sources:
-        if source.source_type == SourceType.RSS and not source.feed_url:
-            continue
-        last = source.last_fetched_at
-        if last is None:
-            due_sources.append(_to_due_source(source, last_fetched_at=None))
-            continue
-        last = ensure_utc(last)
-        if force or now >= last + _fetch_delay(source):
-            due_sources.append(_to_due_source(source, last_fetched_at=last))
-
-    return due_sources
+    return due_sources(result.scalars().all(), force=force)
 
 
 async def record_fetch_result(
@@ -161,21 +179,28 @@ def canonical_domain_from_url(raw: object) -> str | None:
 
 async def sync_sources_from_config(
     session: AsyncSession, config_path: Path | None = None
-) -> dict[str, int]:
-    stats = {"inserted": 0, "updated": 0, "disabled": 0}
+) -> SourceSyncResult:
+    all_sources = list((await session.execute(select(Source))).scalars().all())
+    by_slug = {source.slug: source for source in all_sources}
     try:
         config_sources = await load_sources_config(config_path)
     except (FileNotFoundError, json.JSONDecodeError, ValueError) as exc:
         logger.error("failed to load sources config: %s. skipping source sync.", exc)
-        return stats
+        return SourceSyncResult(
+            inserted=0,
+            updated=0,
+            disabled=0,
+            sources=tuple(source for source in all_sources if source.is_active),
+        )
 
-    all_sources = list((await session.execute(select(Source))).scalars().all())
-    by_slug = {source.slug: source for source in all_sources}
+    inserted = 0
+    updated = 0
+    disabled = 0
     config_slugs: set[str] = set()
+    active_sources: list[Source] = []
 
     for entry in config_sources:
         slug = entry["slug"]
-        config_slugs.add(slug)
         fields: dict[str, object] = {
             "name": entry["name"],
             "url": entry["url"],
@@ -193,32 +218,42 @@ async def sync_sources_from_config(
             "is_active": True,
         }
 
-        if existing := by_slug.get(slug):
-            changed = False
-            for field, value in fields.items():
-                if getattr(existing, field) != value:
-                    setattr(existing, field, value)
-                    changed = True
-            if changed:
-                stats["updated"] += 1
-                logger.info("updated source: %s.", slug)
-        else:
+        source = by_slug.get(slug)
+        if source is None:
             source = Source(slug=slug, **fields)
             session.add(source)
             by_slug[slug] = source
-            stats["inserted"] += 1
+            inserted += 1
             logger.info("inserted new source: %s.", slug)
+        else:
+            changed = False
+            for field, value in fields.items():
+                if getattr(source, field) != value:
+                    setattr(source, field, value)
+                    changed = True
+            if changed:
+                updated += 1
+                logger.info("updated source: %s.", slug)
+
+        if slug not in config_slugs:
+            active_sources.append(source)
+            config_slugs.add(slug)
 
     for source in all_sources:
         if source.slug not in config_slugs and source.is_active:
             source.is_active = False
-            stats["disabled"] += 1
+            disabled += 1
             logger.info("disabled source not in config: %s.", source.slug)
 
     logger.info(
         "source sync prepared: %s inserted, %s updated, %s disabled.",
-        stats["inserted"],
-        stats["updated"],
-        stats["disabled"],
+        inserted,
+        updated,
+        disabled,
     )
-    return stats
+    return SourceSyncResult(
+        inserted=inserted,
+        updated=updated,
+        disabled=disabled,
+        sources=tuple(active_sources),
+    )

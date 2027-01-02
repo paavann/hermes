@@ -20,6 +20,7 @@ from hermes_db.models import Source
 from hermes_db.queries.sources import (
     DueSource,
     canonical_domain_from_url,
+    due_sources,
     get_due_sources,
     load_sources_config,
     record_fetch_result,
@@ -180,11 +181,12 @@ def test_sync_inserts_new_sources():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["inserted"] == 1
-    assert stats["updated"] == 0
-    assert stats["disabled"] == 0
+    assert result.inserted == 1
+    assert result.updated == 0
+    assert result.disabled == 0
+    assert [source.slug for source in result.sources] == ["reuters-world"]
     session.add.assert_called_once()
 
     inserted = session.add.call_args.args[0]
@@ -256,9 +258,9 @@ def test_sync_clears_removed_feed_metadata():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["updated"] == 1
+    assert result.updated == 1
     assert existing.fallback_feed_url is None
     assert existing.paywall is False
     assert existing.fetch_policy == SourceFetchPolicy.FULL_TEXT
@@ -320,9 +322,9 @@ def test_sync_updates_source_metadata():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["updated"] == 1
+    assert result.updated == 1
     assert existing.origin_group == "bbc"
     assert existing.country_code == "GB"
     assert existing.language == "en"
@@ -347,26 +349,30 @@ def test_sync_disables_removed_sources():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["disabled"] == 1
+    assert result.disabled == 1
     assert existing.is_active is False
+    assert [source.slug for source in result.sources] == ["new-source"]
 
 
 def test_sync_handles_missing_config_file():
-    """Should return zero stats and not crash when the config file is missing."""
-    session = _mock_session()
+    """Should return zero counts and active DB sources when the config is missing."""
+    active = _make_source("active-source", is_active=True)
+    inactive = _make_source("inactive-source", is_active=False)
+    session = _mock_session(existing_sources=[active, inactive])
 
     with patch(
         "hermes_db.queries.sources.load_sources_config",
         new_callable=AsyncMock,
         side_effect=FileNotFoundError("not found"),
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["inserted"] == 0
-    assert stats["updated"] == 0
-    assert stats["disabled"] == 0
+    assert result.inserted == 0
+    assert result.updated == 0
+    assert result.disabled == 0
+    assert result.sources == (active,)
 
 
 def test_sync_handles_invalid_json():
@@ -378,9 +384,9 @@ def test_sync_handles_invalid_json():
         new_callable=AsyncMock,
         side_effect=json.JSONDecodeError("bad", "", 0),
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["inserted"] == 0
+    assert result.inserted == 0
 
 
 def test_sync_is_idempotent():
@@ -410,11 +416,11 @@ def test_sync_is_idempotent():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
     # Nothing should change — already in sync.
-    assert stats["inserted"] == 0
-    assert stats["disabled"] == 0
+    assert result.inserted == 0
+    assert result.disabled == 0
     session.add.assert_not_called()
 
 
@@ -443,9 +449,9 @@ def test_sync_updates_changed_source_fields():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["updated"] == 1
+    assert result.updated == 1
     assert existing.url == "https://new-bbc.com"
     assert existing.credibility == "TIER_1"
 
@@ -469,9 +475,9 @@ def test_sync_reactivates_inactive_source():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["updated"] == 1
+    assert result.updated == 1
     assert existing.is_active is True
 
 
@@ -495,9 +501,9 @@ def test_sync_queries_sources_once_across_all_entries():
         new_callable=AsyncMock,
         return_value=config,
     ):
-        stats = asyncio.run(sync_sources_from_config(session))
+        result = asyncio.run(sync_sources_from_config(session))
 
-    assert stats["inserted"] == 4
+    assert result.inserted == 4
     assert session.execute.await_count == 1
 
 
@@ -541,6 +547,22 @@ def test_source_service_get_due_sources():
     assert isinstance(due[0], DueSource)
     assert due[0].id == source_id1
     assert due[0].feed_url == "https://s1.com/rss"
+
+
+def test_due_sources_filters_inactive_sources():
+    """Pure filtering must skip inactive rows without querying the DB."""
+    active = _make_source("active", is_active=True)
+    active.id = uuid.uuid4()
+    active.fetch_interval_minutes = 15
+    active.last_fetched_at = None
+    inactive = _make_source("inactive", is_active=False)
+    inactive.id = uuid.uuid4()
+    inactive.fetch_interval_minutes = 15
+    inactive.last_fetched_at = None
+
+    due = due_sources([inactive, active])
+
+    assert [source.slug for source in due] == ["active"]
 
 
 def test_source_service_get_due_sources_force():

@@ -138,12 +138,12 @@ class IngestStage:
         stats = StageStats()
 
         async with ctx.session_factory() as session:
-            sync_stats = await source_queries.sync_sources_from_config(session)
+            sync = await source_queries.sync_sources_from_config(session)
             await session.commit()
-            sources = await source_queries.get_due_sources(session, force=self._force)
-        stats.add("sources_inserted", sync_stats["inserted"])
-        stats.add("sources_updated", sync_stats["updated"])
-        stats.add("sources_disabled", sync_stats["disabled"])
+            sources = source_queries.due_sources(sync.sources, force=self._force)
+        stats.add("sources_inserted", sync.inserted)
+        stats.add("sources_updated", sync.updated)
+        stats.add("sources_disabled", sync.disabled)
         stats.add("sources_due", len(sources))
         if not sources:
             return stats

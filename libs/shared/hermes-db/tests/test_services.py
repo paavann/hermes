@@ -21,6 +21,7 @@ def test_services_importable():
     assert ArticleLedgerRow is not None
     assert callable(article_queries.insert_ledger_rows)
     assert callable(source_queries.get_due_sources)
+    assert callable(source_queries.due_sources)
     assert callable(source_queries.record_fetch_result)
     assert callable(read.get_events)
     assert callable(read.get_event_by_id)

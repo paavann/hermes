@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from hermes_db.enums import CredibilityTier, SourceType
-from hermes_db.queries.sources import DueSource
+from hermes_db.queries.sources import DueSource, SourceSyncResult
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.ingest import (
@@ -99,10 +99,16 @@ async def _run_stage(
     fetch_result: AsyncMock | None = None,
 ) -> tuple[dict[str, int], MagicMock, MagicMock]:
     source_mod = MagicMock()
+    counts = sync_stats or {}
     source_mod.sync_sources_from_config = AsyncMock(
-        return_value=sync_stats or {"inserted": 0, "updated": 0, "disabled": 0},
+        return_value=SourceSyncResult(
+            inserted=counts.get("inserted", 0),
+            updated=counts.get("updated", 0),
+            disabled=counts.get("disabled", 0),
+            sources=(),
+        )
     )
-    source_mod.get_due_sources = AsyncMock(return_value=due)
+    source_mod.due_sources = MagicMock(return_value=due)
     source_mod.record_fetch_result = fetch_result or AsyncMock()
 
     article_mod = MagicMock()
@@ -133,7 +139,7 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         fetcher = _Fetcher([_article()])
         fetch_result = AsyncMock()
 
-        counters, _, article_mod = await _run_stage(
+        counters, source_mod, article_mod = await _run_stage(
             IngestStage(fetchers={SourceType.RSS: fetcher}),
             ctx,
             due=[source],
@@ -154,6 +160,7 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
             "errors": 0,
         }
         assert fetcher.calls == 1
+        source_mod.due_sources.assert_called_once_with((), force=False)
         article_mod.insert_ledger_rows.assert_awaited_once()
         rows = article_mod.insert_ledger_rows.await_args.args[1]
         assert rows[0]["source_id"] == source.id
