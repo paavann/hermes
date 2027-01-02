@@ -9,6 +9,7 @@ from itertools import batched
 from hermes_ai import ConfigurationError, HermesAi
 from hermes_ai.models.labels import LabelArticleInput
 from hermes_db.enums import ArticleBodySource, IngestStatus, SourceFetchPolicy
+from hermes_db.models import ArticleLabel
 from hermes_db.queries.articles import (
     AnalysisArticle,
     ArticleEmbeddingUpdate,
@@ -71,6 +72,7 @@ class _PreparedGroup:
     """In-memory output of slow network/AI work for one batch of articles."""
 
     articles: tuple[AnalysisArticle, ...]
+    text_rows: tuple[ArticleTextUpdate, ...]
     payloads: dict[uuid.UUID, LabelPayload]
     decisions: dict[uuid.UUID, GateDecision]
     vectors: dict[uuid.UUID, list[float]]
@@ -131,16 +133,6 @@ def _apply_candidate_updates(
                 candidates[index] = replacement
 
 
-def _needs_family_match(prepared: _PreparedGroup) -> bool:
-    return any(
-        prepared.payloads.get(article.id) is not None
-        and not prepared.decisions[article.id].rejected
-        and prepared.vectors.get(article.id) is not None
-        and article.family_id is None
-        for article in prepared.articles
-    )
-
-
 class AnalyzeStage:
     name = StageName.ANALYZE
 
@@ -158,6 +150,11 @@ class AnalyzeStage:
             stats.add("budget_empty")
             return stats
 
+        # run http/llm work concurrently without holding db connections open.
+        ai = ctx.require_ai()
+        candidate_since = datetime.now(UTC) - timedelta(
+            days=settings.ARTICLE_FAMILY_WINDOW_DAYS
+        )
         async with ctx.session_factory() as session:
             articles = await queue_queries.claim_for_analysis(
                 session,
@@ -169,10 +166,20 @@ class AnalyzeStage:
             stats.add("claimed", len(articles))
             if not articles:
                 return stats
+            label_rows = await label_queries.list_labels(
+                session,
+                [article.id for article in articles],
+                ai.labels.prompt_version,
+            )
+            cached_candidates = await family_queries.recent_candidates(
+                session,
+                since=candidate_since,
+                limit=None,
+                include_embeddings=False,
+            )
             await session.commit()
 
-        # run http/llm work concurrently without holding db connections open.
-        ai = ctx.require_ai()
+        existing_labels = {row.article_id: row for row in label_rows}
         groups = [
             list(group)
             for group in batched(
@@ -205,6 +212,7 @@ class AnalyzeStage:
                         fetcher=fetcher,
                         semaphore=semaphore,
                         stats=stats,
+                        existing_labels=existing_labels,
                     )
                     for group in groups
                 ),
@@ -213,15 +221,12 @@ class AnalyzeStage:
 
         # persist each group sequentially so syndication families stay consistent.
         failures: list[tuple[AnalysisArticle, str]] = []
+        release_ids: list[uuid.UUID] = []
         budget_exhausted = False
-        cached_candidates: list[FamilyCandidate] | None = None
-        candidate_since = datetime.now(UTC) - timedelta(
-            days=settings.ARTICLE_FAMILY_WINDOW_DAYS
-        )
 
         for group, result in zip(groups, results, strict=True):
             if isinstance(result, BudgetExhaustedError):
-                await self._release_group(ctx, group)
+                release_ids.extend(article.id for article in group)
                 budget_exhausted = True
                 continue
             if isinstance(result, BaseException):
@@ -238,14 +243,6 @@ class AnalyzeStage:
                 continue
 
             try:
-                if _needs_family_match(result) and cached_candidates is None:
-                    async with ctx.session_factory() as read_session:
-                        cached_candidates = await family_queries.recent_candidates(
-                            read_session,
-                            since=candidate_since,
-                            limit=None,
-                            include_embeddings=False,
-                        )
                 await self._persist_group(
                     ctx,
                     result,
@@ -262,6 +259,8 @@ class AnalyzeStage:
                 )
                 failures.extend((article, format_error(exc)) for article in group)
 
+        if release_ids:
+            await self._release_articles(ctx, release_ids)
         if failures:
             await self._fail_articles(ctx, failures, stats)
         if budget_exhausted:
@@ -271,15 +270,12 @@ class AnalyzeStage:
         return stats
 
     @staticmethod
-    async def _release_group(
+    async def _release_articles(
         ctx: JobContext,
-        group: Sequence[AnalysisArticle],
+        article_ids: Sequence[uuid.UUID],
     ) -> None:
         async with ctx.session_factory() as session:
-            await queue_queries.release(
-                session,
-                [article.id for article in group],
-            )
+            await queue_queries.release(session, article_ids)
             await session.commit()
 
     async def _prepare_group(
@@ -290,20 +286,23 @@ class AnalyzeStage:
         fetcher: ArticleScraper,
         semaphore: asyncio.Semaphore,
         stats: StageStats,
+        existing_labels: Mapping[uuid.UUID, ArticleLabel],
     ) -> _PreparedGroup:
         async with semaphore:
-            selected_by_id = await self._fetch_and_save_text(ctx, group, fetcher, stats)
+            selected_by_id, text_rows = await self._fetch_texts(group, fetcher, stats)
             payloads, group_failures = await self._label_group(
                 ctx,
                 ai=ai,
                 group=group,
                 selected_by_id=selected_by_id,
+                existing_labels=existing_labels,
                 stats=stats,
             )
             decisions, accepted = self._apply_gate(group, payloads, stats)
             vectors, embedding_texts = await self._embed_accepted(ai, accepted, stats)
             return _PreparedGroup(
                 articles=tuple(group),
+                text_rows=tuple(text_rows),
                 payloads=payloads,
                 decisions=decisions,
                 vectors=vectors,
@@ -312,13 +311,12 @@ class AnalyzeStage:
                 failures=tuple(group_failures),
             )
 
-    async def _fetch_and_save_text(
+    async def _fetch_texts(
         self,
-        ctx: JobContext,
         group: list[AnalysisArticle],
         fetcher: ArticleScraper,
         stats: StageStats,
-    ) -> dict[uuid.UUID, SelectedText]:
+    ) -> tuple[dict[uuid.UUID, SelectedText], list[ArticleTextUpdate]]:
         async def fetch_one(article: AnalysisArticle) -> FetchResult | None:
             if article.paywall or article.fetch_policy != SourceFetchPolicy.FULL_TEXT:
                 stats.add("fetch_skipped")
@@ -357,11 +355,10 @@ class AnalyzeStage:
                 )
             )
 
-        async with ctx.session_factory() as session:
-            await article_queries.save_texts(session, text_rows)
-            await session.commit()
-
-        return {article.id: text for article, text in zip(group, selected, strict=True)}
+        return (
+            {article.id: text for article, text in zip(group, selected, strict=True)},
+            text_rows,
+        )
 
     async def _label_group(
         self,
@@ -370,16 +367,10 @@ class AnalyzeStage:
         ai: HermesAi,
         group: list[AnalysisArticle],
         selected_by_id: Mapping[uuid.UUID, SelectedText],
+        existing_labels: Mapping[uuid.UUID, ArticleLabel],
         stats: StageStats,
     ) -> tuple[dict[uuid.UUID, LabelPayload], list[tuple[AnalysisArticle, str]]]:
         labeler = ai.labels
-        async with ctx.session_factory() as session:
-            rows = await label_queries.list_labels(
-                session,
-                [article.id for article in group],
-                labeler.prompt_version,
-            )
-        existing = {row.article_id: row for row in rows}
 
         digest_by_id: dict[uuid.UUID, str] = {}
         inputs_to_label: list[LabelArticleInput] = []
@@ -401,7 +392,7 @@ class AnalyzeStage:
             digest = label_input_hash(label_input)
             digest_by_id[article.id] = digest
 
-            row = existing.get(article.id)
+            row = existing_labels.get(article.id)
             if row is not None and row.input_hash == digest:
                 payloads[article.id] = payload_from_row(row)
                 reused += 1
@@ -504,7 +495,7 @@ class AnalyzeStage:
         prepared: _PreparedGroup,
         *,
         candidate_since: datetime,
-        cached_candidates: list[FamilyCandidate] | None,
+        cached_candidates: list[FamilyCandidate],
         stats: StageStats,
     ) -> None:
         settings = ctx.settings
@@ -513,9 +504,7 @@ class AnalyzeStage:
         embed_model = settings.EMBED_MODEL or "unknown"
 
         # Work on a per-transaction copy so a failed commit never pollutes the shared cache.
-        group_candidates = (
-            list(cached_candidates) if cached_candidates is not None else []
-        )
+        group_candidates = list(cached_candidates)
         created_candidates: list[FamilyCandidate] = []
         adopted_candidates: dict[uuid.UUID, FamilyCandidate] = {}
 
@@ -722,6 +711,7 @@ class AnalyzeStage:
                     )
                 )
 
+            await article_queries.save_texts(session, prepared.text_rows)
             if label_rows:
                 await label_queries.upsert_labels(
                     session,
@@ -742,7 +732,7 @@ class AnalyzeStage:
                 await article_queries.finalize_articles(session, finalizations)
             await session.commit()
 
-        if cached_candidates is not None and (created_candidates or adopted_candidates):
+        if created_candidates or adopted_candidates:
             _apply_candidate_updates(
                 cached_candidates,
                 created=created_candidates,

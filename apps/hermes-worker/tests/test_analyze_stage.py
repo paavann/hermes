@@ -26,6 +26,7 @@ from hermes_db.queries.articles import (
 )
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
+from hermes_worker.jobs.errors import BudgetExhaustedError
 from hermes_worker.jobs.stages.ingestion.analyze import AnalyzeStage
 from hermes_worker.services.article_scraper import FetchResult
 from hermes_worker.services.families import MIN_EMBEDDING_SIMILARITY
@@ -550,12 +551,11 @@ def test_analyze_does_not_leak_uncommitted_families_on_rollback() -> None:
     ctx = _batch_context(ai, label_batch_size=1, sessions=sessions)
     analysis, labels, families, queue = _patch_services(articles=articles)
 
-    # Sessions opened in order: claim, group1 save_text, group1 list_labels,
-    # group2 save_text, group2 list_labels, read_candidates, group1 persist (fail),
+    # Sessions opened in order: claim+reads, group1 persist (fail),
     # group2 persist, failures persist.
     def _factory() -> AsyncMock:
         session = AsyncMock()
-        if len(sessions) == 6:
+        if len(sessions) == 1:
             session.commit.side_effect = RuntimeError("commit failed")
         cm = AsyncMock()
         cm.__aenter__ = AsyncMock(return_value=session)
@@ -817,3 +817,66 @@ def test_analyze_prefers_higher_scoring_sql_embedding_over_partial_simhash() -> 
     family_call = families.apply_family_assignments.await_args.kwargs
     assert family_call["assignments"][0].family_id == better_family_id
     assert family_call["updates"][0].family_id == better_family_id
+
+
+def test_analyze_consolidates_sessions_per_group() -> None:
+    articles = [_article(), _article()]
+    sessions: list[AsyncMock] = []
+    ai = _Ai(ArticleLabelBatchResponse(labels=[_label(index=0)]))
+    ctx = _batch_context(ai, label_batch_size=1, sessions=sessions)
+    analysis, labels, families, queue = _patch_services(articles=articles)
+
+    _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert len(sessions) == 3
+    assert labels.list_labels.await_args.args[0] is sessions[0]
+    assert families.recent_candidates.await_args.args[0] is sessions[0]
+    assert analysis.save_texts.await_args_list[0].args[0] is sessions[1]
+    assert analysis.save_texts.await_args_list[1].args[0] is sessions[2]
+    assert labels.upsert_labels.await_args_list[0].args[0] is sessions[1]
+    assert labels.upsert_labels.await_args_list[1].args[0] is sessions[2]
+
+
+class _BudgetExhaustedLabeler:
+    prompt_version = PROMPT_VERSION
+    model_name = "test/label-model"
+
+    async def label(
+        self,
+        _inputs: list[LabelArticleInput],
+    ) -> ArticleLabelBatchResponse | None:
+        raise BudgetExhaustedError("budget exhausted")
+
+
+def test_analyze_batches_release_for_budget_exhausted_groups() -> None:
+    articles = [_article(), _article()]
+    sessions: list[AsyncMock] = []
+    ai = _Ai(None)
+    ai.labels = _BudgetExhaustedLabeler()
+    ctx = _batch_context(ai, label_batch_size=1, sessions=sessions)
+    analysis, labels, families, queue = _patch_services(articles=articles)
+
+    stats = _run(
+        AnalyzeStage(fetcher=_Fetcher()),
+        ctx,
+        analysis=analysis,
+        labels=labels,
+        families=families,
+        queue=queue,
+    )
+
+    assert stats["budget_exhausted"] == 1
+    assert len(sessions) == 2
+    queue.release.assert_awaited_once()
+    assert queue.release.await_args.args[0] is sessions[1]
+    assert queue.release.await_args.args[1] == [article.id for article in articles]
+    labels.upsert_labels.assert_not_awaited()
+    analysis.save_texts.assert_not_awaited()
+    queue.fail_many.assert_not_awaited()
