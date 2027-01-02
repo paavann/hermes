@@ -117,9 +117,9 @@ class RelationshipStage:
             uncached = [
                 pair for pair in remaining_pairs if pair.pair_hash not in cached_by_hash
             ]
-            skipped_cached = len(remaining_pairs) - len(uncached)
-            if skipped_cached:
-                stats.add("skipped_cached", skipped_cached)
+            cached_count = len(remaining_pairs) - len(uncached)
+            if cached_count:
+                stats.add("judge_cached", cached_count)
 
         uncached.sort(
             key=lambda pair: (pair.similarity, pair.entity_matches),
@@ -127,7 +127,7 @@ class RelationshipStage:
         )
         allowed = uncached[: settings.RELATIONSHIP_LLM_PAIRS_PER_RUN]
         if len(allowed) < len(uncached):
-            stats.add("pairs_deferred", len(uncached) - len(allowed))
+            stats.add("judge_deferred", len(uncached) - len(allowed))
         if not allowed:
             return stats
 
@@ -271,15 +271,17 @@ class RelationshipStage:
         same_incident_candidates: list[tuple[_CandidatePair, float]] = []
         cache_entries: list[ClusterDecisionEntry] = []
 
+        processed = 0
         for batch in batched(pairs, settings.RELATIONSHIP_BATCH_SIZE, strict=False):
             try:
                 ctx.budget.reserve_llm_calls(1)
             except BudgetExhaustedError:
-                stats.add("budget_exhausted")
+                stats.add("judge_deferred", len(pairs) - processed)
                 logger.warning("llm budget exhausted during relationship discovery.")
                 break
 
-            stats.add("classification_calls")
+            stats.add("judge_calls")
+            processed += len(batch)
             inputs = [
                 RelationshipEvalInput(
                     index=index,
@@ -290,14 +292,14 @@ class RelationshipStage:
             ]
             response = await classifier.classify(inputs)
             if response is None:
-                stats.add("classification_failed")
+                stats.add("judge_failed")
                 continue
 
             by_index = {decision.index: decision for decision in response.decisions}
             for index, pair in enumerate(batch):
                 decision = by_index.get(index)
                 if decision is None:
-                    stats.add("classification_missing")
+                    stats.add("judge_missing")
                     continue
 
                 if decision.relationship == RelationshipKind.SAME_INCIDENT:

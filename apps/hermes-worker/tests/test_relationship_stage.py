@@ -387,7 +387,7 @@ class TestRelationshipStageRun:
                 stats = await RelationshipStage().run(ctx)
 
             assert stats.counters["skipped_existing"] == 1
-            assert stats.counters["skipped_cached"] == 1
+            assert stats.counters["judge_cached"] == 1
             ai.relationships.classify.assert_awaited_once()
             sent_inputs = ai.relationships.classify.await_args.args[0]
             assert len(sent_inputs) == 1
@@ -521,7 +521,7 @@ class TestRelationshipStageRun:
 
                 stats = await RelationshipStage().run(ctx)
 
-            assert stats.counters["budget_exhausted"] == 1
+            assert stats.counters["judge_deferred"] == 1
             ai.relationships.classify.assert_not_awaited()
 
         asyncio.run(_test())

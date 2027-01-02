@@ -222,6 +222,17 @@ class TestThreadRun:
                 patch(
                     "hermes_worker.jobs.stages.events.thread.ClusterDecisionService"
                 ) as cache_cls,
+                patch(
+                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    new=AsyncMock(
+                        return_value={
+                            cached_hash: MagicMock(
+                                decision=ClusterDecisionKind.DIFFERENT,
+                                confidence=0.8,
+                            )
+                        }
+                    ),
+                ) as loader,
             ):
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(
@@ -236,21 +247,14 @@ class TestThreadRun:
                 service.assign_events = AsyncMock()
 
                 cache = cache_cls.return_value
-                cache.get_many = AsyncMock(
-                    return_value={
-                        cached_hash: MagicMock(
-                            decision=ClusterDecisionKind.DIFFERENT,
-                            confidence=0.8,
-                        )
-                    }
-                )
                 cache.save_many = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)
 
             assert stats.counters["judge_cached"] == 1
             assert stats.counters["assigned_llm"] == 1
-            cache.get_many.assert_awaited_once_with([cached_hash, fresh_hash])
+            loader.assert_awaited_once()
+            assert loader.await_args.args[1] == [cached_hash, fresh_hash]
             cache.save_many.assert_awaited_once()
             saved_entries = cache.save_many.await_args.args[0]
             assert [entry["pair_hash"] for entry in saved_entries] == [fresh_hash]
@@ -354,6 +358,10 @@ class TestThreadRun:
                 patch(
                     "hermes_worker.jobs.stages.events.thread.ClusterDecisionService"
                 ) as cache_cls,
+                patch(
+                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    new=AsyncMock(return_value={}),
+                ),
             ):
                 service = service_cls.return_value
                 service.unthreaded_events = AsyncMock(
@@ -367,7 +375,6 @@ class TestThreadRun:
                 )
                 service.create_threads = AsyncMock(return_value=[created_thread])
                 service.assign_events = AsyncMock()
-                cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
 
                 stats = await ThreadStage().run(ctx)

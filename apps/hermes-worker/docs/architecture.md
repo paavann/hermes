@@ -489,6 +489,7 @@ Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1
 - **Opt-in**: Tracing activates only when both Langfuse keys are configured.
 - **Structured calls**: `complete_json` runs are traced through the shared `LlmService`; inputs and outputs are not captured for article content.
 - **Process tags**: Traces carry `["hermes-worker", ENV]` to separate local runs from production.
+- **Pair-judge counters**: `CLUSTER`, `RECONCILE`, and `THREAD` emit the shared `pair_judge` vocabulary: `judge_cached`, `judge_deferred`, `judge_calls`, `judge_failed`, `judge_missing`, and `decision_{same,different,unsure}`. `RELATIONSHIP` emits the same `judge_*` counters around its richer relationship classifier and keeps stage-specific counters such as `rejected_unrelated`, `relationships_saved`, and `merged_same_incident`.
 - **Flush on exit**: Both `run_stages()` and `JobContext.aclose()` call `JobContext.flush_telemetry()` -> `HermesAi.aclose()` -> `LlmService.aclose()`, which flushes the Langfuse client before the container exits.
 
 ---

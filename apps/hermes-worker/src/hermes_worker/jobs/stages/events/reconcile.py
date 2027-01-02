@@ -4,7 +4,6 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import batched
 from hermes_ai import PairJudgeInput
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.queries.events import (
@@ -15,12 +14,17 @@ from hermes_db.queries.events import (
     relationships,
 )
 from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
-from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
+from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.event_merges import apply_event_merges
 from hermes_worker.services.event_views import entities_with_actors, event_pair_side
 from hermes_worker.services.pair_hashes import merge_pair_hash
+from hermes_worker.services.pair_judge import (
+    JudgeItem,
+    judge_pairs,
+    parse_pair_decisions,
+)
 from hermes_worker.services.pair_score import (
     MERGE_AUTO_THRESHOLD,
     MERGE_GRAY_THRESHOLD,
@@ -110,7 +114,7 @@ class ReconcileStage:
         pairs: Sequence[_EventPair],
         stats: StageStats,
     ) -> tuple[
-        dict[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]],
+        dict[tuple[uuid.UUID, uuid.UUID], ClusterDecisionKind],
         list[ClusterDecisionEntry],
     ]:
         if not pairs:
@@ -118,82 +122,50 @@ class ReconcileStage:
 
         judge = ctx.require_ai().judge
         prompt_version = judge.merge_prompt_version
-        pair_hashes = [
-            merge_pair_hash(
+        items: list[JudgeItem[_EventPair]] = []
+        key_by_hash: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
+        for pair in pairs:
+            pair_hash = merge_pair_hash(
                 pair.left.id,
                 pair.left.member_hash,
                 pair.right.id,
                 pair.right.member_hash,
                 prompt_version,
             )
-            for pair in pairs
-        ]
-        async with ctx.session_factory() as session:
-            cached_by_hash = await ClusterDecisionService(session).get_many(pair_hashes)
+            key_by_hash[pair_hash] = (pair.left.id, pair.right.id)
+            items.append(JudgeItem(pair_hash=pair_hash, payload=pair))
 
-        decisions: dict[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]] = {}
-        uncached: list[tuple[_EventPair, str]] = []
-        for pair, pair_hash in zip(pairs, pair_hashes, strict=True):
-            cached = cached_by_hash.get(pair_hash)
-            if cached is None:
-                uncached.append((pair, pair_hash))
-                continue
-            decisions[(pair.left.id, pair.right.id)] = (
-                cached.decision.value,
-                cached.confidence,
-            )
-            stats.add("judge_cached")
+        result = await judge_pairs(
+            ctx,
+            items=items,
+            to_input=_merge_pair_input,
+            call=judge.decide_merge,
+            parse=parse_pair_decisions,
+            limit=ctx.settings.EVENT_MERGE_LLM_PAIRS_PER_RUN,
+            batch_size=JUDGE_BATCH_SIZE,
+            stats=stats,
+        )
+        decisions = {
+            key_by_hash[pair_hash]: decision.decision
+            for pair_hash, decision in result.decisions.items()
+        }
+        return decisions, result.cache_entries(
+            model=judge.model_name,
+            prompt_version=prompt_version,
+        )
 
-        allowed = uncached[: max(0, ctx.settings.EVENT_MERGE_LLM_PAIRS_PER_RUN)]
-        if len(allowed) < len(uncached):
-            stats.add("judge_budget_spent")
 
-        cache_entries: list[ClusterDecisionEntry] = []
-        for batch in batched(allowed, JUDGE_BATCH_SIZE, strict=False):
-            inputs = [
-                PairJudgeInput(
-                    index=index,
-                    left=event_pair_side(pair.left, pair.left_entities),
-                    right=event_pair_side(pair.right, pair.right_entities),
-                )
-                for index, (pair, _pair_hash) in enumerate(batch)
-            ]
-            try:
-                ctx.budget.reserve_llm_calls(1)
-            except BudgetExhaustedError:
-                stats.add("judge_budget_spent")
-                logger.warning("llm budget exhausted during event reconciliation.")
-                break
-            stats.add("judge_calls")
-            response = await judge.decide_merge(inputs)
-            if response is None:
-                stats.add("judge_failed")
-                continue
-            by_index = {decision.index: decision for decision in response.decisions}
-            for index, (pair, pair_hash) in enumerate(batch):
-                decision = by_index.get(index)
-                if decision is None:
-                    stats.add("judge_missing")
-                    continue
-                kind = decision.decision.value
-                decisions[(pair.left.id, pair.right.id)] = (kind, decision.confidence)
-                cache_entries.append(
-                    ClusterDecisionEntry(
-                        pair_hash=pair_hash,
-                        decision=ClusterDecisionKind(kind),
-                        confidence=decision.confidence,
-                        model=judge.model_name,
-                        prompt_version=prompt_version,
-                    )
-                )
-                stats.add(f"decision_{kind.lower()}")
-
-        return decisions, cache_entries
+def _merge_pair_input(index: int, pair: _EventPair) -> PairJudgeInput:
+    return PairJudgeInput(
+        index=index,
+        left=event_pair_side(pair.left, pair.left_entities),
+        right=event_pair_side(pair.right, pair.right_entities),
+    )
 
 
 def _resolve_redirects(
     pairs: Sequence[_EventPair],
-    decisions: Mapping[tuple[uuid.UUID, uuid.UUID], tuple[str, float | None]],
+    decisions: Mapping[tuple[uuid.UUID, uuid.UUID], ClusterDecisionKind],
     state_by_id: Mapping[uuid.UUID, EventPairState],
     stats: StageStats,
 ) -> tuple[list[MergeRedirect], dict[uuid.UUID, str]]:
@@ -204,7 +176,7 @@ def _resolve_redirects(
             winning_edges.append((pair.left.id, pair.right.id, "auto"))
             continue
         decision = decisions.get((pair.left.id, pair.right.id))
-        if decision is None or decision[0] != ClusterDecisionKind.SAME.value:
+        if decision is not ClusterDecisionKind.SAME:
             stats.add("merge_skipped_gray")
             continue
         winning_edges.append((pair.left.id, pair.right.id, "llm:same"))

@@ -6,6 +6,9 @@ from hermes_ai import (
     PairDecision,
     PairJudgeResponse,
     PairJudgment,
+    ThreadAssignment,
+    ThreadAssignmentResponse,
+    ThreadDecision,
 )
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.services import ClusterDecisionEntry
@@ -17,6 +20,7 @@ from hermes_worker.services.pair_judge import (
     judge_pairs,
     load_cached_decisions,
     parse_pair_decisions,
+    parse_thread_decisions,
     save_cached_decisions,
 )
 
@@ -53,6 +57,23 @@ def test_parse_pair_decisions_maps_index_and_kind() -> None:
 
     assert parsed[1].decision is ClusterDecisionKind.SAME
     assert parsed[1].confidence == 0.9
+
+
+def test_parse_thread_decisions_maps_index_and_kind() -> None:
+    response = ThreadAssignmentResponse(
+        decisions=[
+            ThreadAssignment(
+                index=2,
+                decision=ThreadDecision.DIFFERENT,
+                confidence=0.7,
+            )
+        ]
+    )
+
+    parsed = parse_thread_decisions(response)
+
+    assert parsed[2].decision is ClusterDecisionKind.DIFFERENT
+    assert parsed[2].confidence == 0.7
 
 
 def test_cached_decisions_are_reused_without_llm_calls() -> None:

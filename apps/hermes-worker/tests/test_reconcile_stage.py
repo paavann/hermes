@@ -227,14 +227,14 @@ class TestJudgeBudget:
             )
 
             with patch(
-                "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
-            ) as cache_cls:
-                cache_cls.return_value.get_many = AsyncMock(return_value={})
+                "hermes_worker.services.pair_judge.load_cached_decisions",
+                new=AsyncMock(return_value={}),
+            ):
                 decisions, cache_entries = await stage._judge_gray(ctx, [pair], stats)
 
             assert decisions == {}
             assert cache_entries == []
-            assert stats.counters["judge_budget_spent"] == 1
+            assert stats.counters["judge_deferred"] == 1
             judge.decide_merge.assert_not_awaited()
 
         asyncio.run(_test())
@@ -327,6 +327,10 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
+                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    new=AsyncMock(return_value={}),
+                ),
+                patch(
                     "hermes_worker.services.event_merges.event_scoring"
                 ) as scoring_mod,
             ):
@@ -338,7 +342,6 @@ class TestReconcileRun:
                 event_merge_mod.apply_merges = AsyncMock(
                     return_value={right.id: aggregate}
                 )
-                cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
                 scoring_mod.rescore_events = AsyncMock(return_value=[])
 
@@ -419,6 +422,10 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
+                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    new=AsyncMock(return_value={}),
+                ),
+                patch(
                     "hermes_worker.services.event_merges.event_scoring"
                 ) as scoring_mod,
                 patch(
@@ -446,7 +453,6 @@ class TestReconcileRun:
                 event_merge_mod.apply_merges = AsyncMock(
                     return_value={ev_survivor.id: aggregate}
                 )
-                cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
                 scoring_mod.rescore_events = AsyncMock(return_value=[])
                 thread_cls.return_value.recompute_many = AsyncMock(return_value=[])

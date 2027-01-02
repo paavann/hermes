@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import batched
 from typing import TYPE_CHECKING
-from hermes_ai import PairJudgeResponse
+from hermes_ai import PairJudgeResponse, ThreadAssignmentResponse
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.models.events.cluster_decision import ClusterDecision
 from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
@@ -89,6 +89,18 @@ async def save_cached_decisions(
 
 def parse_pair_decisions(
     response: PairJudgeResponse,
+) -> dict[int, JudgeVerdict]:
+    return {
+        decision.index: JudgeVerdict(
+            decision=ClusterDecisionKind(decision.decision.value),
+            confidence=decision.confidence,
+        )
+        for decision in response.decisions
+    }
+
+
+def parse_thread_decisions(
+    response: ThreadAssignmentResponse,
 ) -> dict[int, JudgeVerdict]:
     return {
         decision.index: JudgeVerdict(

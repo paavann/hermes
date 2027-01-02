@@ -4,11 +4,9 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import batched
 from hermes_ai import (
     PREDEFINED_CATEGORIES,
     ThreadAssignmentInput,
-    ThreadDecision,
 )
 from hermes_db.enums import ClusterDecisionKind, ThreadKind
 from hermes_db.services import (
@@ -19,10 +17,15 @@ from hermes_db.services import (
     ThreadService,
     ThreadSpec,
 )
-from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
+from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.event_views import thread_event_side, thread_side
 from hermes_worker.services.pair_hashes import thread_pair_hash
+from hermes_worker.services.pair_judge import (
+    JudgeItem,
+    judge_pairs,
+    parse_thread_decisions,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -38,12 +41,6 @@ DEVELOPING_WINDOW_HOURS = 72
 class _PendingEvent:
     event: ThreadEventSnapshot
     matches: tuple[ThreadMatch, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class _Decision:
-    kind: ThreadDecision
-    confidence: float
 
 
 class ThreadStage:
@@ -146,106 +143,67 @@ class ThreadStage:
     ) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[ClusterDecisionEntry]]:
         assigner = ctx.require_ai().threads
         prompt_version = assigner.prompt_version
-        decisions: dict[tuple[uuid.UUID, uuid.UUID], _Decision] = {}
-        pair_items = [
-            (
-                item.event,
-                match,
-                thread_pair_hash(
+        items: list[JudgeItem[tuple[ThreadEventSnapshot, ThreadMatch]]] = []
+        key_by_hash: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
+        for item in pending:
+            for match in item.matches:
+                pair_hash = thread_pair_hash(
                     item.event.id,
                     match.candidate.id,
                     match.candidate.last_event_at,
                     prompt_version,
-                ),
-            )
-            for item in pending
-            for match in item.matches
-        ]
-
-        async with ctx.session_factory() as session:
-            cached_by_hash = await ClusterDecisionService(session).get_many(
-                [pair_hash for _, _, pair_hash in pair_items]
-            )
-
-        uncached: list[tuple[ThreadEventSnapshot, ThreadMatch]] = []
-        hash_by_pair: dict[tuple[uuid.UUID, uuid.UUID], str] = {}
-        for event, match, pair_hash in pair_items:
-            key = (event.id, match.candidate.id)
-            hash_by_pair[key] = pair_hash
-            cached = cached_by_hash.get(pair_hash)
-            if cached is None:
-                uncached.append((event, match))
-                continue
-            decisions[key] = _Decision(
-                kind=ThreadDecision(cached.decision.value),
-                confidence=cached.confidence or 0.0,
-            )
-            stats.add("judge_cached")
-
-        cache_entries: list[ClusterDecisionEntry] = []
-        if uncached:
-            allowed = uncached[: max(0, ctx.settings.THREAD_LLM_PAIRS_PER_RUN)]
-            if len(allowed) < len(uncached):
-                stats.add("judge_budget_spent")
-            for batch in batched(
-                allowed,
-                ctx.settings.THREAD_JUDGE_BATCH_SIZE,
-                strict=False,
-            ):
-                inputs = [
-                    ThreadAssignmentInput(
-                        index=index,
-                        event=thread_event_side(event),
-                        thread=thread_side(match),
+                )
+                key_by_hash[pair_hash] = (item.event.id, match.candidate.id)
+                items.append(
+                    JudgeItem(
+                        pair_hash=pair_hash,
+                        payload=(item.event, match),
                     )
-                    for index, (event, match) in enumerate(batch)
-                ]
-                try:
-                    ctx.budget.reserve_llm_calls(1)
-                except BudgetExhaustedError:
-                    stats.add("budget_exhausted")
-                    logger.warning("llm budget exhausted during thread assignment.")
-                    break
-                stats.add("judge_calls")
-                response = await assigner.assign(inputs)
-                if response is None:
-                    stats.add("judge_failed")
-                    continue
-                by_index = {d.index: d for d in response.decisions}
-                for index, (event, match) in enumerate(batch):
-                    decision = by_index.get(index)
-                    if decision is None:
-                        stats.add("judge_missing")
-                        continue
-                    key = (event.id, match.candidate.id)
-                    decisions[key] = _Decision(
-                        kind=decision.decision,
-                        confidence=decision.confidence,
-                    )
-                    cache_entries.append(
-                        ClusterDecisionEntry(
-                            pair_hash=hash_by_pair[key],
-                            decision=ClusterDecisionKind(decision.decision.value),
-                            confidence=decision.confidence,
-                            model=assigner.model_name,
-                            prompt_version=prompt_version,
-                        )
-                    )
-                    stats.add(f"decision_{decision.decision.value.lower()}")
+                )
+
+        result = await judge_pairs(
+            ctx,
+            items=items,
+            to_input=_thread_pair_input,
+            call=assigner.assign,
+            parse=parse_thread_decisions,
+            limit=ctx.settings.THREAD_LLM_PAIRS_PER_RUN,
+            batch_size=ctx.settings.THREAD_JUDGE_BATCH_SIZE,
+            stats=stats,
+        )
+        decisions = {
+            key_by_hash[pair_hash]: decision.decision
+            for pair_hash, decision in result.decisions.items()
+        }
 
         llm_assignments: list[tuple[uuid.UUID, uuid.UUID]] = []
         for item in pending:
-            chosen: tuple[ThreadMatch, _Decision] | None = None
+            chosen: ThreadMatch | None = None
             for match in item.matches:
                 decision = decisions.get((item.event.id, match.candidate.id))
-                if decision is None or decision.kind != ThreadDecision.SAME:
+                if decision is not ClusterDecisionKind.SAME:
                     continue
-                if chosen is None or match.score > chosen[0].score:
-                    chosen = (match, decision)
+                if chosen is None or match.score > chosen.score:
+                    chosen = match
             if chosen is not None:
-                llm_assignments.append((item.event.id, chosen[0].candidate.id))
+                llm_assignments.append((item.event.id, chosen.candidate.id))
 
-        return llm_assignments, cache_entries
+        return llm_assignments, result.cache_entries(
+            model=assigner.model_name,
+            prompt_version=prompt_version,
+        )
+
+
+def _thread_pair_input(
+    index: int,
+    payload: tuple[ThreadEventSnapshot, ThreadMatch],
+) -> ThreadAssignmentInput:
+    event, match = payload
+    return ThreadAssignmentInput(
+        index=index,
+        event=thread_event_side(event),
+        thread=thread_side(match),
+    )
 
 
 def _plan_new_threads(
