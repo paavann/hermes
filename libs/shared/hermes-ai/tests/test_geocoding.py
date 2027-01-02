@@ -34,11 +34,13 @@ class DummyCacheEntry:
 class DummyCache:
     def __init__(self) -> None:
         self.store: dict[str, DummyCacheEntry] = {}
+        self.get_calls: list[str] = []
         self.save_calls: list[tuple[str, float | None, float | None, str | None]] = []
 
     async def get_by_location_name(
         self, location_name: str
     ) -> GeocodeCacheEntry | None:
+        self.get_calls.append(location_name)
         return self.store.get(location_name)
 
     async def save_geocode_result(
@@ -122,6 +124,7 @@ def test_geocoding_service_fetches_and_persists() -> None:
             mock_call.return_value = expected
             res = await service.geocode("Tokyo, Japan")
             assert res == expected
+            assert cache.get_calls == [_cache_key("Tokyo, Japan", None)]
             assert len(cache.save_calls) == 1
             assert cache.save_calls[0] == (
                 _cache_key("Tokyo, Japan", None),
@@ -129,6 +132,12 @@ def test_geocoding_service_fetches_and_persists() -> None:
                 139.6503,
                 "Tokyo, Japan",
             )
+
+            again = await service.geocode("Tokyo, Japan")
+            assert again == expected
+            assert mock_call.await_count == 1
+            assert len(cache.get_calls) == 1
+            assert len(cache.save_calls) == 1
 
     asyncio.run(_run())
 
@@ -169,6 +178,11 @@ def test_geocoding_service_transient_error_does_not_poison_cache() -> None:
             # Must not persist negative cache for transient error!
             assert len(cache.save_calls) == 0
 
+            res = await service.geocode("Brisbane, Australia")
+            assert res is None
+            assert mock_call.await_count == 2
+            assert len(cache.get_calls) == 2
+
     asyncio.run(_run())
 
 
@@ -192,6 +206,7 @@ def test_geocoding_service_deduplicates_in_flight() -> None:
             assert results[0] == expected
             assert results[1] == expected
             assert mock_call.call_count == 1
+            assert cache.get_calls == [_cache_key("New York, USA", None)]
 
     asyncio.run(_run())
 

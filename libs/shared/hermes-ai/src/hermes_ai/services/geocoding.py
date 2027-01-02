@@ -172,6 +172,7 @@ class GeocodingService:
             circuit_cooldown_seconds=circuit_cooldown,
         )
         self._client = client
+        self._resolved: dict[str, GeocodingResult | None] = {}
         self._in_flight: dict[str, asyncio.Future[GeocodingResult | None]] = {}
 
     async def geocode(
@@ -185,26 +186,34 @@ class GeocodingService:
 
         expected = _normalize_country_code(country_code)
         norm_key = _cache_key(cleaned, expected)
-        if self._cache is not None:
-            cached = await self._cache.get_by_location_name(norm_key)
-            if cached is not None:
-                if cached.latitude is None or cached.longitude is None:
-                    return None
-                return GeocodingResult(
-                    latitude=cached.latitude,
-                    longitude=cached.longitude,
-                    display_name=cached.display_name or cleaned,
-                )
-
-        loop = asyncio.get_running_loop()
+        if norm_key in self._resolved:
+            return self._resolved[norm_key]
         if norm_key in self._in_flight:
             return await self._in_flight[norm_key]
 
+        if self._cache is not None:
+            cached = await self._cache.get_by_location_name(norm_key)
+            if cached is not None:
+                result = (
+                    None
+                    if cached.latitude is None or cached.longitude is None
+                    else GeocodingResult(
+                        latitude=cached.latitude,
+                        longitude=cached.longitude,
+                        display_name=cached.display_name or cleaned,
+                    )
+                )
+                self._resolved[norm_key] = result
+                return result
+
+        loop = asyncio.get_running_loop()
         future = loop.create_future()
         self._in_flight[norm_key] = future
         try:
             res = await self._call_nominatim(cleaned, expected)
+            result: GeocodingResult | None
             if isinstance(res, GeocodingResult):
+                result = res
                 if self._cache is not None:
                     await self._cache.save_geocode_result(
                         location_name=norm_key,
@@ -212,9 +221,8 @@ class GeocodingService:
                         longitude=res.longitude,
                         display_name=res.display_name,
                     )
-                future.set_result(res)
-                return res
             elif res is _NOT_FOUND:
+                result = None
                 if self._cache is not None:
                     await self._cache.save_geocode_result(
                         location_name=norm_key,
@@ -222,11 +230,12 @@ class GeocodingService:
                         longitude=None,
                         display_name=None,
                     )
-                future.set_result(None)
-                return None
             else:
-                future.set_result(None)
-                return None
+                result = None
+            if res is not None:
+                self._resolved[norm_key] = result
+            future.set_result(result)
+            return result
         except Exception as exc:
             future.set_exception(exc)
             raise

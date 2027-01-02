@@ -59,11 +59,9 @@ class GeocodeCacheService:
         )
         await self._session.execute(stmt)
         await self._session.commit()
-
-        existing = await self.get_by_location_name(norm_key)
-        if existing is None:
-            raise RuntimeError(
-                f"geocode_cache row missing after upsert for location '{norm_key}'."
-            )
-
-        return existing
+        return GeocodeCacheEntry(
+            location_name=norm_key,
+            latitude=latitude,
+            longitude=longitude,
+            display_name=display_name,
+        )

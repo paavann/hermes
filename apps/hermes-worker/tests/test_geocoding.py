@@ -141,5 +141,8 @@ class TestWorkerGeocodingService:
                 assert res1 == expected
                 assert res2 == expected
                 assert call_count == 1
+                mock_cache_service.get_by_location_name.assert_awaited_once_with(
+                    _cache_key("New York, USA", None)
+                )
 
         asyncio.run(run())
