@@ -21,7 +21,6 @@ from hermes_worker.services.pair_judge import (
     load_cached_decisions,
     parse_pair_decisions,
     parse_thread_decisions,
-    save_cached_decisions,
 )
 
 
@@ -349,28 +348,15 @@ def test_non_cacheable_items_skip_cache_read_and_write() -> None:
     assert [entry["pair_hash"] for entry in entries] == ["existing"]
 
 
-def test_load_and_save_cached_decisions_skip_empty_save() -> None:
+def test_load_cached_decisions_delegates_to_service() -> None:
     session = AsyncMock()
     service = MagicMock()
     service.get_many = AsyncMock(return_value={})
-    service.save_many = AsyncMock()
 
     with patch(
         "hermes_worker.services.pair_judge.ClusterDecisionService",
         return_value=service,
     ):
         assert asyncio.run(load_cached_decisions(session, ["hash"])) == {}
-        asyncio.run(save_cached_decisions(session, []))
-        entries: list[ClusterDecisionEntry] = [
-            {
-                "pair_hash": "hash",
-                "decision": ClusterDecisionKind.SAME,
-                "confidence": 0.9,
-                "model": "m",
-                "prompt_version": "v1",
-            }
-        ]
-        asyncio.run(save_cached_decisions(session, entries))
 
     service.get_many.assert_awaited_once_with(["hash"])
-    service.save_many.assert_awaited_once_with(entries)

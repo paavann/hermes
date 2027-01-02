@@ -79,14 +79,6 @@ async def load_cached_decisions(
     return await ClusterDecisionService(session).get_many(pair_hashes)
 
 
-async def save_cached_decisions(
-    session: AsyncSession,
-    entries: Sequence[ClusterDecisionEntry],
-) -> None:
-    if entries:
-        await ClusterDecisionService(session).save_many(entries)
-
-
 def parse_pair_decisions(
     response: PairJudgeResponse,
 ) -> dict[int, JudgeVerdict]:

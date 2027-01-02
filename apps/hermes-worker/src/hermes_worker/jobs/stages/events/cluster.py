@@ -1,6 +1,5 @@
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hermes_ai import (
     DEFAULT_CATEGORY_COLOR,
@@ -16,11 +15,10 @@ from hermes_db.models.events.cluster_decision import ClusterDecision
 from hermes_db.queries.events import assignment, membership
 from hermes_db.queries.events.assignment import AssignableArticle, EventSeed
 from hermes_db.queries.events.membership import MemberAssignment
-from hermes_db.services import ClusterDecisionEntry
+from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.stages.types import StageName, StageStats
 from hermes_worker.services.clustering import (
-    EventMatchResult,
     GrayPair,
     NewCluster,
     PairKey,
@@ -37,19 +35,11 @@ from hermes_worker.services.pair_hashes import cluster_pair_hash
 from hermes_worker.services.pair_judge import (
     JudgeDecision,
     JudgeItem,
+    JudgeResult,
     judge_pairs,
     load_cached_decisions,
     parse_pair_decisions,
-    save_cached_decisions,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class _JudgedGray:
-    decisions: dict[PairKey, JudgeDecision]
-    deferred: set[PairKey]
-    attempted: int
-    cache_entries: list[ClusterDecisionEntry]
 
 
 class ClusterStage:
@@ -99,7 +89,7 @@ class ClusterStage:
                     ],
                 )
 
-        event_judge = await _judge_gray_pairs(
+        event_result, event_pairs = await _judge_gray_pairs(
             ctx,
             matched.gray_pairs,
             limit=settings.EVENT_CLUSTER_LLM_PAIRS_PER_RUN,
@@ -107,10 +97,11 @@ class ClusterStage:
             stats=stats,
             cached_decisions=cached_decisions,
         )
+        event_decisions, event_deferred = _gray_keys(event_result, event_pairs)
         resolved = resolve_event_matches(
             matched,
-            event_judge.decisions,
-            event_judge.deferred,
+            event_decisions,
+            event_deferred,
         )
 
         clusters: tuple[NewCluster, ...] = ()
@@ -121,7 +112,7 @@ class ClusterStage:
                 similarities=similarities,
                 remaining_pairs=max(
                     0,
-                    settings.EVENT_CLUSTER_LLM_PAIRS_PER_RUN - event_judge.attempted,
+                    settings.EVENT_CLUSTER_LLM_PAIRS_PER_RUN - event_result.attempted,
                 ),
                 stats=stats,
             )
@@ -141,7 +132,13 @@ class ClusterStage:
             )
             for match in resolved.matches
         ]
-        cache_entries = event_judge.cache_entries
+        cache_entries: list[ClusterDecisionEntry] = []
+        if event_result.decisions:
+            judge = ctx.require_ai().judge
+            cache_entries = event_result.cache_entries(
+                model=judge.model_name,
+                prompt_version=judge.prompt_version,
+            )
 
         if assignments or seeds or cache_entries:
             async with ctx.session_factory() as session:
@@ -184,7 +181,7 @@ class ClusterStage:
                             now=now,
                         )
                     if cache_entries:
-                        await save_cached_decisions(session, cache_entries)
+                        await ClusterDecisionService(session).save_many(cache_entries)
                     await session.commit()
                 except Exception:
                     await session.rollback()
@@ -216,13 +213,16 @@ async def _judge_gray_pairs(
     cacheable: bool,
     stats: StageStats,
     cached_decisions: Mapping[str, ClusterDecision] | None = None,
-) -> _JudgedGray:
+) -> tuple[JudgeResult, dict[str, GrayPair]]:
     if not pairs:
-        return _JudgedGray(
-            decisions={},
-            deferred=set(),
-            attempted=0,
-            cache_entries=[],
+        return (
+            JudgeResult(
+                decisions={},
+                failed=frozenset(),
+                deferred=frozenset(),
+                attempted=0,
+            ),
+            {},
         )
 
     judge = ctx.require_ai().judge
@@ -251,24 +251,19 @@ async def _judge_gray_pairs(
         stats=stats,
         cached_decisions=cached_decisions,
     )
-    decisions = {
-        pair_by_hash[pair_hash].key: decision
-        for pair_hash, decision in result.decisions.items()
-    }
-    deferred = {pair_by_hash[pair_hash].key for pair_hash in result.deferred}
-    cache_entries = (
-        result.cache_entries(
-            model=judge.model_name,
-            prompt_version=prompt_version,
-        )
-        if cacheable
-        else []
-    )
-    return _JudgedGray(
-        decisions=decisions,
-        deferred=deferred,
-        attempted=result.attempted,
-        cache_entries=cache_entries,
+    return result, pair_by_hash
+
+
+def _gray_keys(
+    result: JudgeResult,
+    pair_by_hash: Mapping[str, GrayPair],
+) -> tuple[dict[PairKey, JudgeDecision], set[PairKey]]:
+    return (
+        {
+            pair_by_hash[pair_hash].key: decision
+            for pair_hash, decision in result.decisions.items()
+        },
+        {pair_by_hash[pair_hash].key for pair_hash in result.deferred},
     )
 
 
@@ -289,30 +284,25 @@ async def _cluster_unmatched_articles(
     if not first_pass.gray_pairs:
         return first_pass.clusters
 
-    cluster_judge = await _judge_gray_pairs(
+    cluster_result, cluster_pairs = await _judge_gray_pairs(
         ctx,
         first_pass.gray_pairs,
         limit=remaining_pairs,
         cacheable=False,
         stats=stats,
     )
-    same_pairs = {
-        frozenset(key): decision
-        for key, decision in cluster_judge.decisions.items()
+    cluster_decisions, cluster_deferred = _gray_keys(cluster_result, cluster_pairs)
+    same_decisions = {
+        key: decision
+        for key, decision in cluster_decisions.items()
         if decision.decision is ClusterDecisionKind.SAME
     }
+    same_pairs = {frozenset(key): decision for key, decision in same_decisions.items()}
     deferred_ids = {
-        article.id
-        for article in resolve_event_matches(
-            EventMatchResult(
-                matches=(),
-                gray_pairs=first_pass.gray_pairs,
-                unmatched=(),
-            ),
-            cluster_judge.decisions,
-            cluster_judge.deferred,
-        ).deferred
-    }
+        pair.article.id
+        for pair in first_pass.gray_pairs
+        if pair.key in cluster_deferred
+    } - {key[0] for key in same_decisions}
     eligible = [article for article in unmatched if article.id not in deferred_ids]
     if not eligible:
         return ()

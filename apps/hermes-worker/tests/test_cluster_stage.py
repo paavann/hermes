@@ -219,15 +219,14 @@ class TestDecisionAndApply:
                 ),
             ) as recompute_many,
             patch(
-                "hermes_worker.jobs.stages.events.cluster.save_cached_decisions",
-                new=AsyncMock(),
-            ) as save_cached,
+                "hermes_worker.jobs.stages.events.cluster.ClusterDecisionService",
+            ) as cache_service,
         ):
             stats = _run_stage(ctx)
 
         similarities.assert_not_awaited()
         load_batch.assert_awaited_once()
-        save_cached.assert_not_awaited()
+        cache_service.assert_not_called()
         create_events.assert_awaited_once()
         seeds = create_events.await_args.args[1]
         assert len(seeds) == 1
@@ -301,14 +300,14 @@ class TestDecisionAndApply:
                 new=AsyncMock(return_value=_aggregates(candidate.id)),
             ),
             patch(
-                "hermes_worker.jobs.stages.events.cluster.save_cached_decisions",
-                new=AsyncMock(),
-            ) as save_cached,
+                "hermes_worker.jobs.stages.events.cluster.ClusterDecisionService",
+            ) as cache_service,
             patch(
                 "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(return_value={}),
             ),
         ):
+            cache_service.return_value.save_many = AsyncMock()
             stats = _run_stage(ctx)
 
         judge.decide.assert_awaited_once()
@@ -320,8 +319,8 @@ class TestDecisionAndApply:
         assert inputs[0].left.fact == article.fact
         assert inputs[0].right.headline == candidate.ai_headline
 
-        save_cached.assert_awaited_once()
-        entries = save_cached.await_args.args[1]
+        cache_service.assert_called_once()
+        entries = cache_service.return_value.save_many.await_args.args[0]
         assert len(entries) == 1
         assert entries[0] == {
             "pair_hash": cluster_pair_hash(
@@ -376,9 +375,8 @@ class TestDecisionAndApply:
                 new=AsyncMock(),
             ) as recompute_many,
             patch(
-                "hermes_worker.jobs.stages.events.cluster.save_cached_decisions",
-                new=AsyncMock(),
-            ) as save_cached,
+                "hermes_worker.jobs.stages.events.cluster.ClusterDecisionService",
+            ) as cache_service,
             patch(
                 "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(return_value={}),
@@ -390,7 +388,7 @@ class TestDecisionAndApply:
         create_events.assert_not_awaited()
         assign_members.assert_not_awaited()
         recompute_many.assert_not_awaited()
-        save_cached.assert_not_awaited()
+        cache_service.assert_not_called()
         assert len(factory.sessions) == 1
         assert all(session.commit.await_count == 0 for session in factory.sessions)
         assert stats.counters == {
@@ -428,9 +426,8 @@ class TestDecisionAndApply:
                 new=AsyncMock(return_value=_aggregates(candidate.id)),
             ),
             patch(
-                "hermes_worker.jobs.stages.events.cluster.save_cached_decisions",
-                new=AsyncMock(),
-            ) as save_cached,
+                "hermes_worker.jobs.stages.events.cluster.ClusterDecisionService",
+            ) as cache_service,
             patch(
                 "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(
@@ -447,7 +444,7 @@ class TestDecisionAndApply:
 
         judge.decide.assert_not_awaited()
         create_events.assert_not_awaited()
-        save_cached.assert_not_awaited()
+        cache_service.assert_not_called()
         assignments = assign_members.await_args.args[1]
         assert len(assignments) == 1
         assert assignments[0].method is AssignmentMethod.LLM
@@ -552,9 +549,8 @@ class TestSameRunFormation:
                 new=AsyncMock(return_value=_aggregates(new_event_id)),
             ),
             patch(
-                "hermes_worker.jobs.stages.events.cluster.save_cached_decisions",
-                new=AsyncMock(),
-            ) as save_cached,
+                "hermes_worker.jobs.stages.events.cluster.ClusterDecisionService",
+            ) as cache_service,
             patch(
                 "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(),
@@ -566,7 +562,7 @@ class TestSameRunFormation:
         assert set(similarities.await_args.args[1]) == {earlier.id, later.id}
         load_cached.assert_not_awaited()
         judge.decide.assert_awaited_once()
-        save_cached.assert_not_awaited()
+        cache_service.assert_not_called()
         assert ctx.geocoder is None
         assert ctx.geocode_session is None
 
