@@ -226,11 +226,12 @@ class TestJudgeBudget:
                 gray_threshold=0.85,
             )
 
-            with patch(
-                "hermes_worker.services.pair_judge.load_cached_decisions",
-                new=AsyncMock(return_value={}),
-            ):
-                decisions, cache_entries = await stage._judge_gray(ctx, [pair], stats)
+            decisions, cache_entries = await stage._judge_gray(
+                ctx,
+                [pair],
+                stats,
+                cached_decisions={},
+            )
 
             assert decisions == {}
             assert cache_entries == []
@@ -327,7 +328,7 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    "hermes_worker.jobs.stages.events.reconcile.load_cached_decisions",
                     new=AsyncMock(return_value={}),
                 ),
                 patch(
@@ -422,7 +423,7 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    "hermes_worker.jobs.stages.events.reconcile.load_cached_decisions",
                     new=AsyncMock(return_value={}),
                 ),
                 patch(

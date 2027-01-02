@@ -129,14 +129,13 @@ class IngestStage:
     def __init__(
         self,
         force: bool = False,
-        fetchers: Mapping[SourceType, BaseFetcher] | None = None,
     ) -> None:
         self._force = force
-        self._fetchers = fetchers
 
     async def run(self, ctx: JobContext) -> StageStats:
         stats = StageStats()
 
+        # get sources from db for ingestion.
         async with ctx.session_factory() as session:
             sync = await source_queries.sync_sources_from_config(session)
             await session.commit()
@@ -148,21 +147,17 @@ class IngestStage:
         if not sources:
             return stats
 
-        fetchers: dict[SourceType, BaseFetcher] = (
-            dict(self._fetchers)
-            if self._fetchers is not None
-            else {
-                SourceType.RSS: RSSFetcher(
-                    user_agent=ctx.settings.article_fetch_user_agent
-                ),
-                SourceType.GDELT: GDELTFetcher(settings=ctx.settings),
-                SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
-            }
-        )
-        semaphore = asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY)
         now = datetime.now(UTC)
+        semaphore = asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY)
         max_age = timedelta(hours=ctx.settings.ARTICLE_MAX_AGE_HOURS)
         future_skew = timedelta(hours=ctx.settings.ARTICLE_FUTURE_SKEW_HOURS)
+        fetchers: dict[SourceType, BaseFetcher] = {
+            SourceType.RSS: RSSFetcher(
+                user_agent=ctx.settings.article_fetch_user_agent
+            ),
+            SourceType.GDELT: GDELTFetcher(settings=ctx.settings),
+            SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
+        }
 
         async def run_source(source: DueSource) -> dict[str, int]:
             async with semaphore:

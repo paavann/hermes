@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hermes_ai import (
@@ -9,6 +9,7 @@ from hermes_ai import (
     ThreadAssignmentInput,
 )
 from hermes_db.enums import ClusterDecisionKind, ThreadKind
+from hermes_db.models.events.cluster_decision import ClusterDecision
 from hermes_db.services import (
     ClusterDecisionEntry,
     ClusterDecisionService,
@@ -24,6 +25,7 @@ from hermes_worker.services.pair_hashes import thread_pair_hash
 from hermes_worker.services.pair_judge import (
     JudgeItem,
     judge_pairs,
+    load_cached_decisions,
     parse_thread_decisions,
 )
 
@@ -63,22 +65,34 @@ class ThreadStage:
                 limit=ctx.settings.THREAD_CANDIDATE_LIMIT,
             )
 
-        pending: list[_PendingEvent] = []
-        auto_assignments: list[tuple[uuid.UUID, uuid.UUID]] = []
-        for event in events:
-            matches = ranked_by_event.get(event.id, ())
-            best = matches[0] if matches else None
-            if best is not None and best.score >= THREAD_AUTO_THRESHOLD:
-                auto_assignments.append((event.id, best.candidate.id))
-            elif best is not None and best.score >= THREAD_GRAY_THRESHOLD:
-                pending.append(
-                    _PendingEvent(
-                        event=event,
-                        matches=tuple(matches[:MAX_GRAY_CANDIDATES]),
+            pending: list[_PendingEvent] = []
+            auto_assignments: list[tuple[uuid.UUID, uuid.UUID]] = []
+            for event in events:
+                matches = ranked_by_event.get(event.id, ())
+                best = matches[0] if matches else None
+                if best is not None and best.score >= THREAD_AUTO_THRESHOLD:
+                    auto_assignments.append((event.id, best.candidate.id))
+                elif best is not None and best.score >= THREAD_GRAY_THRESHOLD:
+                    pending.append(
+                        _PendingEvent(
+                            event=event,
+                            matches=tuple(matches[:MAX_GRAY_CANDIDATES]),
+                        )
                     )
+                else:
+                    stats.add("unmatched")
+
+            cached_decisions: dict[str, ClusterDecision] = {}
+            if pending:
+                prompt_version = ctx.require_ai().threads.prompt_version
+                cached_decisions = await load_cached_decisions(
+                    session,
+                    [
+                        _thread_pair_hash(item.event, match, prompt_version)
+                        for item in pending
+                        for match in item.matches
+                    ],
                 )
-            else:
-                stats.add("unmatched")
 
         if auto_assignments:
             stats.add("assigned_auto", len(auto_assignments))
@@ -90,6 +104,7 @@ class ThreadStage:
                 ctx,
                 pending,
                 stats,
+                cached_decisions=cached_decisions,
             )
             if llm_assignments:
                 stats.add("assigned_llm", len(llm_assignments))
@@ -140,6 +155,8 @@ class ThreadStage:
         ctx: JobContext,
         pending: Sequence[_PendingEvent],
         stats: StageStats,
+        *,
+        cached_decisions: Mapping[str, ClusterDecision],
     ) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[ClusterDecisionEntry]]:
         assigner = ctx.require_ai().threads
         prompt_version = assigner.prompt_version
@@ -147,12 +164,7 @@ class ThreadStage:
         key_by_hash: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
         for item in pending:
             for match in item.matches:
-                pair_hash = thread_pair_hash(
-                    item.event.id,
-                    match.candidate.id,
-                    match.candidate.last_event_at,
-                    prompt_version,
-                )
+                pair_hash = _thread_pair_hash(item.event, match, prompt_version)
                 key_by_hash[pair_hash] = (item.event.id, match.candidate.id)
                 items.append(
                     JudgeItem(
@@ -170,6 +182,7 @@ class ThreadStage:
             limit=ctx.settings.THREAD_LLM_PAIRS_PER_RUN,
             batch_size=ctx.settings.THREAD_JUDGE_BATCH_SIZE,
             stats=stats,
+            cached_decisions=cached_decisions,
         )
         decisions = {
             key_by_hash[pair_hash]: decision.decision
@@ -192,6 +205,19 @@ class ThreadStage:
             model=assigner.model_name,
             prompt_version=prompt_version,
         )
+
+
+def _thread_pair_hash(
+    event: ThreadEventSnapshot,
+    match: ThreadMatch,
+    prompt_version: str,
+) -> str:
+    return thread_pair_hash(
+        event.id,
+        match.candidate.id,
+        match.candidate.last_event_at,
+        prompt_version,
+    )
 
 
 def _thread_pair_input(

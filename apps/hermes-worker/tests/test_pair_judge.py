@@ -132,6 +132,37 @@ def test_cached_decisions_are_reused_without_llm_calls() -> None:
     ]
 
 
+def test_preloaded_cached_decisions_skip_cache_read() -> None:
+    ctx = _ctx()
+    cached_decision = MagicMock(
+        decision=ClusterDecisionKind.SAME,
+        confidence=0.8,
+    )
+    stats = StageStats()
+
+    with patch(
+        "hermes_worker.services.pair_judge.load_cached_decisions",
+        new=AsyncMock(return_value={}),
+    ) as loader:
+        result = asyncio.run(
+            judge_pairs(
+                ctx,
+                items=[JudgeItem(pair_hash="cached", payload="a")],
+                to_input=lambda index, payload: payload,
+                call=AsyncMock(),
+                parse=parse_pair_decisions,
+                limit=10,
+                batch_size=10,
+                stats=stats,
+                cached_decisions={"cached": cached_decision},
+            )
+        )
+
+    loader.assert_not_awaited()
+    assert result.decision("cached") is not None
+    assert stats.counters == {"judge_cached": 1}
+
+
 def test_batches_map_indexed_responses_and_reserve_budget() -> None:
     ctx = _ctx()
     items = [JudgeItem(pair_hash=f"h{index}", payload=index) for index in range(3)]

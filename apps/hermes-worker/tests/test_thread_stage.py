@@ -223,7 +223,7 @@ class TestThreadRun:
                     "hermes_worker.jobs.stages.events.thread.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    "hermes_worker.jobs.stages.events.thread.load_cached_decisions",
                     new=AsyncMock(
                         return_value={
                             cached_hash: MagicMock(
@@ -359,7 +359,7 @@ class TestThreadRun:
                     "hermes_worker.jobs.stages.events.thread.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.services.pair_judge.load_cached_decisions",
+                    "hermes_worker.jobs.stages.events.thread.load_cached_decisions",
                     new=AsyncMock(return_value={}),
                 ),
             ):

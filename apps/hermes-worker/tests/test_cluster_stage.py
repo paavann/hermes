@@ -305,7 +305,7 @@ class TestDecisionAndApply:
                 new=AsyncMock(),
             ) as save_cached,
             patch(
-                "hermes_worker.services.pair_judge.load_cached_decisions",
+                "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(return_value={}),
             ),
         ):
@@ -343,7 +343,7 @@ class TestDecisionAndApply:
         assert assignments[0].method is AssignmentMethod.LLM
         assert assignments[0].confidence == 0.9
 
-        assert len(factory.sessions) == 3
+        assert len(factory.sessions) == 2
         assert factory.sessions[-1].commit.await_count == 1
         assert stats.counters == {
             "articles": 1,
@@ -380,7 +380,7 @@ class TestDecisionAndApply:
                 new=AsyncMock(),
             ) as save_cached,
             patch(
-                "hermes_worker.services.pair_judge.load_cached_decisions",
+                "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(return_value={}),
             ),
         ):
@@ -391,7 +391,7 @@ class TestDecisionAndApply:
         assign_members.assert_not_awaited()
         recompute_many.assert_not_awaited()
         save_cached.assert_not_awaited()
-        assert len(factory.sessions) == 2
+        assert len(factory.sessions) == 1
         assert all(session.commit.await_count == 0 for session in factory.sessions)
         assert stats.counters == {
             "articles": 1,
@@ -432,7 +432,7 @@ class TestDecisionAndApply:
                 new=AsyncMock(),
             ) as save_cached,
             patch(
-                "hermes_worker.services.pair_judge.load_cached_decisions",
+                "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(
                     return_value={
                         pair_hash: SimpleNamespace(
@@ -452,7 +452,7 @@ class TestDecisionAndApply:
         assert len(assignments) == 1
         assert assignments[0].method is AssignmentMethod.LLM
         assert assignments[0].confidence == 0.88
-        assert len(factory.sessions) == 3
+        assert len(factory.sessions) == 2
         assert factory.sessions[-1].commit.await_count == 1
         assert stats.counters == {
             "articles": 1,
@@ -556,7 +556,7 @@ class TestSameRunFormation:
                 new=AsyncMock(),
             ) as save_cached,
             patch(
-                "hermes_worker.services.pair_judge.load_cached_decisions",
+                "hermes_worker.jobs.stages.events.cluster.load_cached_decisions",
                 new=AsyncMock(),
             ) as load_cached,
         ):

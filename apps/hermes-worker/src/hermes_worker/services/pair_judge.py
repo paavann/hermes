@@ -121,6 +121,7 @@ async def judge_pairs[T, I, R](
     limit: int,
     batch_size: int,
     stats: StageStats,
+    cached_decisions: Mapping[str, ClusterDecision] | None = None,
 ) -> JudgeResult:
     decisions: dict[str, JudgeDecision] = {}
     failed: set[str] = set()
@@ -135,8 +136,8 @@ async def judge_pairs[T, I, R](
         )
 
     cacheable_items = [item for item in items if item.cacheable]
-    cached_by_hash: dict[str, ClusterDecision] = {}
-    if cacheable_items:
+    cached_by_hash = cached_decisions
+    if cacheable_items and cached_by_hash is None:
         async with ctx.session_factory() as session:
             cached_by_hash = await load_cached_decisions(
                 session,
@@ -145,7 +146,7 @@ async def judge_pairs[T, I, R](
 
     uncached: list[JudgeItem[T]] = []
     for item in items:
-        cached = cached_by_hash.get(item.pair_hash) if item.cacheable else None
+        cached = (cached_by_hash or {}).get(item.pair_hash) if item.cacheable else None
         if cached is None:
             uncached.append(item)
             continue

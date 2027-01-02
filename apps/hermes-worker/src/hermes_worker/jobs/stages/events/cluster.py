@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hermes_ai import (
@@ -12,6 +12,7 @@ from hermes_db.enums import (
     ClusterDecisionKind,
     EventScope,
 )
+from hermes_db.models.events.cluster_decision import ClusterDecision
 from hermes_db.queries.events import assignment, membership
 from hermes_db.queries.events.assignment import AssignableArticle, EventSeed
 from hermes_db.queries.events.membership import MemberAssignment
@@ -37,6 +38,7 @@ from hermes_worker.services.pair_judge import (
     JudgeDecision,
     JudgeItem,
     judge_pairs,
+    load_cached_decisions,
     parse_pair_decisions,
     save_cached_decisions,
 )
@@ -70,15 +72,40 @@ class ClusterStage:
             )
             if not articles:
                 return stats
-        stats.add("articles", len(articles))
+            stats.add("articles", len(articles))
 
-        matched = match_events(articles, candidates_by_article)
+            matched = match_events(articles, candidates_by_article)
+            candidate_ids = list(
+                dict.fromkeys(
+                    [
+                        *[article.id for article in matched.unmatched],
+                        *[pair.article.id for pair in matched.gray_pairs],
+                    ]
+                )
+            )
+            similarities = (
+                await assignment.get_batch_similarities(session, candidate_ids)
+                if len(candidate_ids) >= 2
+                else {}
+            )
+            cached_decisions: dict[str, ClusterDecision] = {}
+            if matched.gray_pairs:
+                prompt_version = ctx.require_ai().judge.prompt_version
+                cached_decisions = await load_cached_decisions(
+                    session,
+                    [
+                        _gray_pair_hash(pair, prompt_version)
+                        for pair in matched.gray_pairs
+                    ],
+                )
+
         event_judge = await _judge_gray_pairs(
             ctx,
             matched.gray_pairs,
             limit=settings.EVENT_CLUSTER_LLM_PAIRS_PER_RUN,
             cacheable=True,
             stats=stats,
+            cached_decisions=cached_decisions,
         )
         resolved = resolve_event_matches(
             matched,
@@ -91,6 +118,7 @@ class ClusterStage:
             clusters = await _cluster_unmatched_articles(
                 ctx,
                 resolved.unmatched,
+                similarities=similarities,
                 remaining_pairs=max(
                     0,
                     settings.EVENT_CLUSTER_LLM_PAIRS_PER_RUN - event_judge.attempted,
@@ -187,6 +215,7 @@ async def _judge_gray_pairs(
     limit: int,
     cacheable: bool,
     stats: StageStats,
+    cached_decisions: Mapping[str, ClusterDecision] | None = None,
 ) -> _JudgedGray:
     if not pairs:
         return _JudgedGray(
@@ -201,12 +230,7 @@ async def _judge_gray_pairs(
     pair_by_hash: dict[str, GrayPair] = {}
     items: list[JudgeItem[GrayPair]] = []
     for pair in pairs:
-        pair_hash = cluster_pair_hash(
-            pair.article.id,
-            pair.candidate.id,
-            pair.candidate.member_hash,
-            prompt_version,
-        )
+        pair_hash = _gray_pair_hash(pair, prompt_version)
         pair_by_hash[pair_hash] = pair
         items.append(
             JudgeItem(
@@ -225,6 +249,7 @@ async def _judge_gray_pairs(
         limit=limit,
         batch_size=ctx.settings.EVENT_CLUSTER_JUDGE_BATCH_SIZE,
         stats=stats,
+        cached_decisions=cached_decisions,
     )
     decisions = {
         pair_by_hash[pair_hash].key: decision
@@ -251,16 +276,10 @@ async def _cluster_unmatched_articles(
     ctx: JobContext,
     unmatched: Sequence[AssignableArticle],
     *,
+    similarities: Mapping[frozenset[uuid.UUID], float],
     remaining_pairs: int,
     stats: StageStats,
 ) -> tuple[NewCluster, ...]:
-    similarities: dict[frozenset[uuid.UUID], float] = {}
-    if len(unmatched) >= 2:
-        async with ctx.session_factory() as session:
-            similarities = await assignment.get_batch_similarities(
-                session,
-                [article.id for article in unmatched],
-            )
     first_pass = cluster_unmatched(
         unmatched,
         similarities,
@@ -303,6 +322,15 @@ async def _cluster_unmatched_articles(
         same_pairs,
         collect_gray=False,
     ).clusters
+
+
+def _gray_pair_hash(pair: GrayPair, prompt_version: str) -> str:
+    return cluster_pair_hash(
+        pair.article.id,
+        pair.candidate.id,
+        pair.candidate.member_hash,
+        prompt_version,
+    )
 
 
 def _pair_input(index: int, pair: GrayPair) -> PairJudgeInput:

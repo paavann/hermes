@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hermes_ai import PairJudgeInput
 from hermes_db.enums import ClusterDecisionKind
+from hermes_db.models.events.cluster_decision import ClusterDecision
 from hermes_db.queries.events import (
     EventPairState,
     MergeRedirect,
@@ -23,6 +24,7 @@ from hermes_worker.services.pair_hashes import merge_pair_hash
 from hermes_worker.services.pair_judge import (
     JudgeItem,
     judge_pairs,
+    load_cached_decisions,
     parse_pair_decisions,
 )
 from hermes_worker.services.pair_score import (
@@ -74,18 +76,30 @@ class ReconcileStage:
                 else {}
             )
 
-        entities = {
-            item.id: entities_with_actors(entities.get(item.id, ()), item.actors)
-            for item in states
-        }
+            entities = {
+                item.id: entities_with_actors(entities.get(item.id, ()), item.actors)
+                for item in states
+            }
+            pairs = _candidate_pairs(states, families, entities, cosines)
+            stats.add("pairs", len(pairs))
+            if not pairs:
+                return stats
 
-        pairs = _candidate_pairs(states, families, entities, cosines)
-        stats.add("pairs", len(pairs))
-        if not pairs:
-            return stats
+            gray = [pair for pair in pairs if pair.score.score < MERGE_AUTO_THRESHOLD]
+            cached_decisions: dict[str, ClusterDecision] = {}
+            if gray:
+                prompt_version = ctx.require_ai().judge.merge_prompt_version
+                cached_decisions = await load_cached_decisions(
+                    session,
+                    [_merge_pair_hash(pair, prompt_version) for pair in gray],
+                )
 
-        gray = [pair for pair in pairs if pair.score.score < MERGE_AUTO_THRESHOLD]
-        decisions, cache_entries = await self._judge_gray(ctx, gray, stats)
+        decisions, cache_entries = await self._judge_gray(
+            ctx,
+            gray,
+            stats,
+            cached_decisions=cached_decisions,
+        )
 
         state_by_id = {item.id: item for item in states}
         redirects, redirect_reasons = _resolve_redirects(
@@ -113,6 +127,8 @@ class ReconcileStage:
         ctx: JobContext,
         pairs: Sequence[_EventPair],
         stats: StageStats,
+        *,
+        cached_decisions: Mapping[str, ClusterDecision],
     ) -> tuple[
         dict[tuple[uuid.UUID, uuid.UUID], ClusterDecisionKind],
         list[ClusterDecisionEntry],
@@ -125,13 +141,7 @@ class ReconcileStage:
         items: list[JudgeItem[_EventPair]] = []
         key_by_hash: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
         for pair in pairs:
-            pair_hash = merge_pair_hash(
-                pair.left.id,
-                pair.left.member_hash,
-                pair.right.id,
-                pair.right.member_hash,
-                prompt_version,
-            )
+            pair_hash = _merge_pair_hash(pair, prompt_version)
             key_by_hash[pair_hash] = (pair.left.id, pair.right.id)
             items.append(JudgeItem(pair_hash=pair_hash, payload=pair))
 
@@ -144,6 +154,7 @@ class ReconcileStage:
             limit=ctx.settings.EVENT_MERGE_LLM_PAIRS_PER_RUN,
             batch_size=JUDGE_BATCH_SIZE,
             stats=stats,
+            cached_decisions=cached_decisions,
         )
         decisions = {
             key_by_hash[pair_hash]: decision.decision
@@ -153,6 +164,16 @@ class ReconcileStage:
             model=judge.model_name,
             prompt_version=prompt_version,
         )
+
+
+def _merge_pair_hash(pair: _EventPair, prompt_version: str) -> str:
+    return merge_pair_hash(
+        pair.left.id,
+        pair.left.member_hash,
+        pair.right.id,
+        pair.right.member_hash,
+        prompt_version,
+    )
 
 
 def _merge_pair_input(index: int, pair: _EventPair) -> PairJudgeInput:
