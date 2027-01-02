@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Required, TypedDict
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, update
+from sqlalchemy import case, column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.enums import (
@@ -18,6 +18,7 @@ from hermes_db.enums import (
     SourceType,
 )
 from hermes_db.models.source import Source
+from hermes_db.queries._values import typed_values
 from hermes_db.utils.datetime import ensure_utc
 
 
@@ -50,6 +51,12 @@ class SourceSyncResult:
     updated: int
     disabled: int
     sources: tuple[Source, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SourceFetchResult:
+    source_id: uuid.UUID
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,27 +140,46 @@ async def get_due_sources(
     return due_sources(result.scalars().all(), force=force)
 
 
-async def record_fetch_result(
+async def record_fetch_results(
     session: AsyncSession,
-    source_id: uuid.UUID,
+    results: Sequence[SourceFetchResult],
     *,
-    error: str | None = None,
     recorded_at: datetime | None = None,
 ) -> None:
-    """Record a source fetch outcome, resetting or incrementing failure backoff."""
+    """Record fetch outcomes for a batch of sources in one statement."""
+    if not results:
+        return
     now = ensure_utc(recorded_at) if recorded_at is not None else datetime.now(UTC)
-    stmt = (
+    rows = [
+        (
+            result.source_id,
+            now,
+            None if result.error is None else result.error[:MAX_SOURCE_ERROR_CHARS],
+        )
+        for result in results
+    ]
+    v = typed_values(
+        "source_fetch_results",
+        (
+            column("source_id", Source.id.type),
+            column("last_fetched_at", Source.last_fetched_at.type),
+            column("last_error", Source.last_error.type),
+        ),
+        rows,
+    )
+    await session.execute(
         update(Source)
-        .where(Source.id == source_id)
+        .where(Source.id == v.c.source_id)
         .values(
-            last_fetched_at=now,
-            last_error=None if error is None else error[:MAX_SOURCE_ERROR_CHARS],
-            consecutive_failures=(
-                0 if error is None else Source.consecutive_failures + 1
+            last_fetched_at=v.c.last_fetched_at,
+            last_error=v.c.last_error,
+            consecutive_failures=case(
+                (v.c.last_error.is_not(None), Source.consecutive_failures + 1),
+                else_=0,
             ),
         )
+        .execution_options(synchronize_session=False)
     )
-    await session.execute(stmt)
 
 
 async def load_sources_config(

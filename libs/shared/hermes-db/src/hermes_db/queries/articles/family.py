@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hermes_db.models.articles.article import Article
 from hermes_db.models.articles.article_family import ArticleFamily
-from hermes_db.queries.articles._values import typed_values
+from hermes_db.queries._values import typed_values
 
 
 @dataclass(frozen=True, slots=True)

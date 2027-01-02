@@ -19,7 +19,7 @@ from hermes_db.enums import (
     SourceFetchPolicy,
 )
 from hermes_db.models.articles.article import Article
-from hermes_db.queries.articles._values import typed_values
+from hermes_db.queries._values import typed_values
 from hermes_db.utils.datetime import ensure_utc
 
 

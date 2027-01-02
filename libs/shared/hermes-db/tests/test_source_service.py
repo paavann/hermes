@@ -19,11 +19,12 @@ from hermes_db.enums import (
 from hermes_db.models import Source
 from hermes_db.queries.sources import (
     DueSource,
+    SourceFetchResult,
     canonical_domain_from_url,
     due_sources,
     get_due_sources,
     load_sources_config,
-    record_fetch_result,
+    record_fetch_results,
     sync_sources_from_config,
 )
 
@@ -507,7 +508,7 @@ def test_sync_queries_sources_once_across_all_entries():
     assert session.execute.await_count == 1
 
 
-# --- Tests for get_due_sources & record_fetch_result ---
+# --- Tests for get_due_sources & record_fetch_results ---
 
 
 def test_source_service_get_due_sources():
@@ -590,13 +591,20 @@ def test_source_service_records_fetch_success():
     session = AsyncMock()
     fetched_at = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
-    asyncio.run(record_fetch_result(session, source_id, recorded_at=fetched_at))
+    asyncio.run(
+        record_fetch_results(
+            session,
+            [SourceFetchResult(source_id)],
+            recorded_at=fetched_at,
+        )
+    )
 
+    session.execute.assert_awaited_once()
     stmt = session.execute.call_args.args[0]
     compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
     assert "last_fetched_at" in compiled
-    assert "last_error=NULL" in compiled
-    assert "consecutive_failures=0" in compiled
+    assert "last_error" in compiled
+    assert "consecutive_failures=CASE WHEN" in compiled
     assert "2026-01-02 03:04:00" in compiled
 
 
@@ -607,30 +615,76 @@ def test_source_service_records_fetch_failure():
     failed_at = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
     asyncio.run(
-        record_fetch_result(
+        record_fetch_results(
             session,
-            source_id,
-            error="ConnectError: feed unreachable",
+            [
+                SourceFetchResult(
+                    source_id,
+                    error="ConnectError: feed unreachable",
+                )
+            ],
             recorded_at=failed_at,
         )
     )
 
+    session.execute.assert_awaited_once()
     stmt = session.execute.call_args.args[0]
     compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
-    assert "last_error='ConnectError: feed unreachable'" in compiled
-    assert "consecutive_failures=(sources.consecutive_failures + 1)" in compiled
+    assert "ConnectError: feed unreachable" in compiled
+    assert "sources.consecutive_failures + 1" in compiled
     assert "2026-01-02 03:04:00" in compiled
+
+
+def test_source_service_records_fetch_results_in_one_statement():
+    """Mixed outcomes for many sources must share a single statement."""
+    session = AsyncMock()
+    ok_id = uuid.uuid4()
+    failed_id = uuid.uuid4()
+
+    asyncio.run(
+        record_fetch_results(
+            session,
+            [
+                SourceFetchResult(ok_id),
+                SourceFetchResult(failed_id, error="timeout"),
+            ],
+        )
+    )
+
+    session.execute.assert_awaited_once()
+    compiled = str(
+        session.execute.call_args.args[0].compile(
+            compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert ok_id.hex in compiled
+    assert failed_id.hex in compiled
+    assert compiled.count("CAST(") >= 6
+
+
+def test_source_service_records_empty_fetch_results_as_noop():
+    session = AsyncMock()
+
+    asyncio.run(record_fetch_results(session, []))
+
+    session.execute.assert_not_awaited()
 
 
 def test_source_service_truncates_long_fetch_error():
     """A pathological error must not overflow the source health record."""
     session = AsyncMock()
 
-    asyncio.run(record_fetch_result(session, uuid.uuid4(), error="x" * 5000))
+    asyncio.run(
+        record_fetch_results(
+            session,
+            [SourceFetchResult(uuid.uuid4(), error="x" * 5000)],
+        )
+    )
 
     stmt = session.execute.call_args.args[0]
-    value = stmt.compile().params["last_error"]
-    assert len(value) == 1000
+    compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+    assert "x" * 1000 in compiled
+    assert "x" * 1001 not in compiled
 
 
 def test_due_sources_apply_failure_backoff():

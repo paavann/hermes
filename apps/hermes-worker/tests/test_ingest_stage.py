@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from hermes_db.enums import CredibilityTier, SourceType
-from hermes_db.queries.sources import DueSource, SourceSyncResult
+from hermes_db.queries.sources import DueSource, SourceFetchResult, SourceSyncResult
 from hermes_worker.core.config import Settings
 from hermes_worker.jobs.context import JobContext, LlmBudget, WorkerId
 from hermes_worker.jobs.stages.ingestion.ingest import (
@@ -109,7 +109,7 @@ async def _run_stage(
         )
     )
     source_mod.due_sources = MagicMock(return_value=due)
-    source_mod.record_fetch_result = fetch_result or AsyncMock()
+    source_mod.record_fetch_results = fetch_result or AsyncMock()
 
     article_mod = MagicMock()
     article_mod.insert_ledger_rows = AsyncMock(
@@ -167,11 +167,14 @@ def test_ingest_stage_inserts_fresh_rows_and_records_health() -> None:
         assert rows[0]["canonical_url"] == "https://example.com/world/flooding"
         assert rows[0]["canonical_url_hash"] is not None
         assert rows[0]["language"] == "en"
-        assert len(sessions) == 2
-        fetch_result.assert_awaited_once_with(sessions[-1], source.id, error=None)
-        article_mod.insert_ledger_rows.assert_awaited_once_with(sessions[-1], rows)
-        sessions[0].commit.assert_awaited_once()
-        sessions[1].commit.assert_awaited_once()
+        assert len(sessions) == 3
+        fetch_result.assert_awaited_once_with(
+            sessions[-1],
+            [SourceFetchResult(source.id, None)],
+        )
+        article_mod.insert_ledger_rows.assert_awaited_once_with(sessions[1], rows)
+        for session in sessions:
+            session.commit.assert_awaited_once()
 
     asyncio.run(_test())
 
@@ -277,7 +280,10 @@ def test_ingest_stage_records_fetch_failure() -> None:
         assert counters["errors"] == 1
         assert counters["fetched"] == 0
         fetch_result.assert_awaited_once()
-        assert "RuntimeError: feed exploded" in fetch_result.await_args.kwargs["error"]
+        results = fetch_result.await_args.args[1]
+        assert len(results) == 1
+        assert results[0].error is not None
+        assert "RuntimeError: feed exploded" in results[0].error
         article_mod.insert_ledger_rows.assert_not_awaited()
 
     asyncio.run(_test())
@@ -297,7 +303,8 @@ def test_ingest_stage_records_missing_fetcher() -> None:
 
         assert counters["errors"] == 1
         fetch_result.assert_awaited_once()
-        assert fetch_result.await_args.kwargs["error"] is not None
+        results = fetch_result.await_args.args[1]
+        assert results[0].error is not None
 
     asyncio.run(_test())
 
@@ -319,16 +326,49 @@ def test_ingest_stage_batches_health_updates_for_failed_sources() -> None:
 
         assert counters["errors"] == 2
         assert len(sessions) == 2
-        assert fetch_result.await_count == 2
-        assert {call.args[1] for call in fetch_result.await_args_list} == {
-            first.id,
-            second.id,
-        }
-        assert all(
-            call.args[0] is sessions[-1] for call in fetch_result.await_args_list
+        fetch_result.assert_awaited_once()
+        assert fetch_result.await_args.args[0] is sessions[-1]
+        results = fetch_result.await_args.args[1]
+        assert {result.source_id for result in results} == {first.id, second.id}
+        assert all(result.error is not None for result in results)
+        sessions[-1].commit.assert_awaited_once()
+        assert source_mod.record_fetch_results is fetch_result
+
+    asyncio.run(_test())
+
+
+def test_ingest_stage_batches_mixed_health_updates_in_one_call() -> None:
+    async def _test() -> None:
+        ctx, sessions = _context(_settings())
+        ok = _source(name="Ok")
+        failed = _source(name="Failed")
+
+        class _MixedFetcher:
+            async def fetch_articles(self, source: DueSource) -> list[ParsedArticle]:
+                if source.id == failed.id:
+                    raise RuntimeError("feed exploded")
+                return [_article()]
+
+        fetch_result = AsyncMock()
+        counters, _, _ = await _run_stage(
+            IngestStage(fetchers={SourceType.RSS: _MixedFetcher()}),
+            ctx,
+            due=[ok, failed],
+            fetch_result=fetch_result,
+        )
+
+        assert counters["inserted"] == 1
+        assert counters["errors"] == 1
+        assert len(sessions) == 3
+        fetch_result.assert_awaited_once()
+        assert fetch_result.await_args.args[0] is sessions[-1]
+        results = fetch_result.await_args.args[1]
+        assert SourceFetchResult(ok.id) in results
+        assert any(
+            result.source_id == failed.id and result.error is not None
+            for result in results
         )
         sessions[-1].commit.assert_awaited_once()
-        assert source_mod.record_fetch_result is fetch_result
 
     asyncio.run(_test())
 

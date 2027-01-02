@@ -97,7 +97,7 @@ stateDiagram-v2
 3. Fetch feeds with `SOURCE_FETCH_CONCURRENCY` (default `5`).
 4. Drop entries older than `ARTICLE_MAX_AGE_HOURS` (default `72`) and clamp future timestamps beyond `ARTICLE_FUTURE_SKEW_HOURS` (default `2`).
 5. Canonicalize URLs (`services/urls.py`) and insert ledger rows with `ON CONFLICT DO NOTHING`.
-6. Record source success/failure health.
+6. Record source success/failure health in one batched statement.
 
 The ledger stores `title`, original `url`, `canonical_url`, `canonical_url_hash`, `source_id`, `published_at`, `feed_summary`, and `language`. Raw article bodies are processed transiently in memory and never persisted to disk.
 

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_db.enums import IngestStatus, SourceFetchPolicy
 from hermes_db.models.articles.article import Article
 from hermes_db.models.source import Source
-from hermes_db.queries.articles._values import typed_values
+from hermes_db.queries._values import typed_values
 from hermes_db.queries.articles.article import AnalysisArticle
 
 

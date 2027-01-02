@@ -1,13 +1,14 @@
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hermes_ai.utils.sanitization import strip_html_text
 from hermes_db.enums import SourceType
 from hermes_db.queries import sources as source_queries
 from hermes_db.queries.articles import ArticleLedgerRow
 from hermes_db.queries.articles import article as article_queries
-from hermes_db.queries.sources import DueSource
+from hermes_db.queries.sources import DueSource, SourceFetchResult
 from hermes_db.utils.datetime import ensure_utc
 from hermes_worker.jobs.context import JobContext
 from hermes_worker.jobs.errors import format_error
@@ -25,6 +26,37 @@ from hermes_worker.services.urls import canonical_url_hash, canonicalize_url
 logger = logging.getLogger(__name__)
 
 MAX_SUMMARY_CHARS: int = 4000
+_METRIC_KEYS = (
+    "fetched",
+    "entries",
+    "inserted",
+    "duplicates",
+    "stale",
+    "invalid",
+    "errors",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _IngestBatch:
+    ctx: JobContext
+    fetchers: Mapping[SourceType, BaseFetcher]
+    semaphore: asyncio.Semaphore
+    now: datetime
+    max_age: timedelta
+    future_skew: timedelta
+
+
+@dataclass(frozen=True, slots=True)
+class _HealthUpdate:
+    source: DueSource
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceOutcome:
+    counters: dict[str, int]
+    health: _HealthUpdate
 
 
 def _is_redundant_summary(title: str, summary: str) -> bool:
@@ -106,7 +138,7 @@ def prepare_rows(
         if digest in seen:
             continue
         seen.add(digest)
-        summary = _select_feed_summary(title, article.description, article.content)
+
         rows.append(
             {
                 "source_id": source.id,
@@ -114,7 +146,9 @@ def prepare_rows(
                 "url": article.url,
                 "canonical_url": canonical,
                 "canonical_url_hash": digest,
-                "feed_summary": summary,
+                "feed_summary": _select_feed_summary(
+                    title, article.description, article.content
+                ),
                 "published_at": published_at,
                 "language": source.language,
             }
@@ -159,127 +193,88 @@ class IngestStage:
                 SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
             }
         )
-        semaphore = asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY)
-        now = datetime.now(UTC)
-        max_age = timedelta(hours=ctx.settings.ARTICLE_MAX_AGE_HOURS)
-        future_skew = timedelta(hours=ctx.settings.ARTICLE_FUTURE_SKEW_HOURS)
+        batch = _IngestBatch(
+            ctx=ctx,
+            fetchers=fetchers,
+            semaphore=asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY),
+            now=datetime.now(UTC),
+            max_age=timedelta(hours=ctx.settings.ARTICLE_MAX_AGE_HOURS),
+            future_skew=timedelta(hours=ctx.settings.ARTICLE_FUTURE_SKEW_HOURS),
+        )
+        outcomes = await asyncio.gather(
+            *(self._ingest_source(batch, source) for source in sources)
+        )
 
-        async def run_source(
-            source: DueSource,
-        ) -> tuple[dict[str, int], tuple[DueSource, str | None] | None]:
-            async with semaphore:
-                return await self._ingest_source(
-                    ctx,
-                    source,
-                    fetchers,
-                    now=now,
-                    max_age=max_age,
-                    future_skew=future_skew,
-                )
-
-        results = await asyncio.gather(*(run_source(source) for source in sources))
-        pending_health: list[tuple[DueSource, str | None]] = []
-        for counters, pending in results:
-            for name, value in counters.items():
+        for outcome in outcomes:
+            for name, value in outcome.counters.items():
                 stats.add(name, value)
-            if pending is not None:
-                pending_health.append(pending)
-        if pending_health:
-            await self._record_health(ctx, pending_health)
+        await self._record_health(ctx, [outcome.health for outcome in outcomes])
         return stats
 
     async def _ingest_source(
         self,
-        ctx: JobContext,
+        batch: _IngestBatch,
         source: DueSource,
-        fetchers: Mapping[SourceType, BaseFetcher],
-        *,
-        now: datetime,
-        max_age: timedelta,
-        future_skew: timedelta,
-    ) -> tuple[dict[str, int], tuple[DueSource, str | None] | None]:
-        counters: dict[str, int] = dict.fromkeys(
-            (
-                "fetched",
-                "entries",
-                "inserted",
-                "duplicates",
-                "stale",
-                "invalid",
-                "errors",
-            ),
-            0,
-        )
-
-        try:
-            fetcher = fetchers.get(source.source_type)
-            if fetcher is None:
-                raise LookupError(
-                    f"no fetcher for source type {source.source_type.value}"
-                )
-            articles = await fetcher.fetch_articles(source)
-        except Exception as exc:
-            return self._fail_source(source, counters, exc)
-
-        counters["fetched"] = 1
-        counters["entries"] = len(articles)
-        rows, counters["stale"], counters["invalid"] = prepare_rows(
-            source,
-            articles,
-            now=now,
-            max_age=max_age,
-            future_skew=future_skew,
-        )
-        if not rows:
-            return counters, (source, None)
-
-        try:
-            async with ctx.session_factory() as session:
-                try:
-                    inserted = await article_queries.insert_ledger_rows(session, rows)
-                    await source_queries.record_fetch_result(
-                        session, source.id, error=None
+    ) -> _SourceOutcome:
+        async with batch.semaphore:
+            counters: dict[str, int] = dict.fromkeys(_METRIC_KEYS, 0)
+            try:
+                fetcher = batch.fetchers.get(source.source_type)
+                if fetcher is None:
+                    raise LookupError(
+                        f"no fetcher for source type {source.source_type.value}"
                     )
-                    await session.commit()
-                except Exception:
-                    await session.rollback()
-                    raise
-        except Exception as exc:
-            return self._fail_source(source, counters, exc)
+                articles = await fetcher.fetch_articles(source)
+            except Exception as exc:
+                return self._fail_source(source, counters, exc)
 
-        counters["inserted"] = inserted
-        counters["duplicates"] = len(rows) - inserted
-        return counters, None
+            counters["fetched"] = 1
+            counters["entries"] = len(articles)
+            rows, counters["stale"], counters["invalid"] = prepare_rows(
+                source,
+                articles,
+                now=batch.now,
+                max_age=batch.max_age,
+                future_skew=batch.future_skew,
+            )
+            if not rows:
+                return _SourceOutcome(counters, _HealthUpdate(source))
+
+            try:
+                async with batch.ctx.session_factory() as session:
+                    inserted = await article_queries.insert_ledger_rows(session, rows)
+                    await session.commit()
+            except Exception as exc:
+                return self._fail_source(source, counters, exc)
+            counters["inserted"] = inserted
+            counters["duplicates"] = len(rows) - inserted
+            return _SourceOutcome(counters, _HealthUpdate(source))
 
     def _fail_source(
         self,
         source: DueSource,
         counters: dict[str, int],
         exc: Exception,
-    ) -> tuple[dict[str, int], tuple[DueSource, str]]:
+    ) -> _SourceOutcome:
         message = format_error(exc)
         logger.warning("source '%s' failed: %s.", source.name, message)
         counters["errors"] += 1
-        return counters, (source, message)
+        return _SourceOutcome(counters, _HealthUpdate(source, message))
 
     async def _record_health(
         self,
         ctx: JobContext,
-        pending: Sequence[tuple[DueSource, str | None]],
+        pending: Sequence[_HealthUpdate],
     ) -> None:
         try:
             async with ctx.session_factory() as session:
-                try:
-                    for source, error in pending:
-                        await source_queries.record_fetch_result(
-                            session, source.id, error=error
-                        )
-                    await session.commit()
-                except Exception:
-                    await session.rollback()
-                    raise
+                await source_queries.record_fetch_results(
+                    session,
+                    [SourceFetchResult(item.source.id, item.error) for item in pending],
+                )
+                await session.commit()
         except Exception as exc:
-            names = ", ".join(source.name for source, _error in pending)
+            names = ", ".join(item.source.name for item in pending)
             logger.warning(
                 "failed to record fetch health for sources [%s]: %s.",
                 names,
