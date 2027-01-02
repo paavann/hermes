@@ -129,13 +129,14 @@ class IngestStage:
     def __init__(
         self,
         force: bool = False,
+        fetchers: Mapping[SourceType, BaseFetcher] | None = None,
     ) -> None:
         self._force = force
+        self._fetchers = fetchers
 
     async def run(self, ctx: JobContext) -> StageStats:
         stats = StageStats()
 
-        # get sources from db for ingestion.
         async with ctx.session_factory() as session:
             sync = await source_queries.sync_sources_from_config(session)
             await session.commit()
@@ -147,19 +148,25 @@ class IngestStage:
         if not sources:
             return stats
 
-        now = datetime.now(UTC)
+        fetchers: dict[SourceType, BaseFetcher] = (
+            dict(self._fetchers)
+            if self._fetchers is not None
+            else {
+                SourceType.RSS: RSSFetcher(
+                    user_agent=ctx.settings.article_fetch_user_agent
+                ),
+                SourceType.GDELT: GDELTFetcher(settings=ctx.settings),
+                SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
+            }
+        )
         semaphore = asyncio.Semaphore(ctx.settings.SOURCE_FETCH_CONCURRENCY)
+        now = datetime.now(UTC)
         max_age = timedelta(hours=ctx.settings.ARTICLE_MAX_AGE_HOURS)
         future_skew = timedelta(hours=ctx.settings.ARTICLE_FUTURE_SKEW_HOURS)
-        fetchers: dict[SourceType, BaseFetcher] = {
-            SourceType.RSS: RSSFetcher(
-                user_agent=ctx.settings.article_fetch_user_agent
-            ),
-            SourceType.GDELT: GDELTFetcher(settings=ctx.settings),
-            SourceType.SCRAPE: SitemapFetcher(settings=ctx.settings),
-        }
 
-        async def run_source(source: DueSource) -> dict[str, int]:
+        async def run_source(
+            source: DueSource,
+        ) -> tuple[dict[str, int], tuple[DueSource, str | None] | None]:
             async with semaphore:
                 return await self._ingest_source(
                     ctx,
@@ -171,10 +178,14 @@ class IngestStage:
                 )
 
         results = await asyncio.gather(*(run_source(source) for source in sources))
-        for counters in results:
+        pending_health: list[tuple[DueSource, str | None]] = []
+        for counters, pending in results:
             for name, value in counters.items():
                 stats.add(name, value)
-
+            if pending is not None:
+                pending_health.append(pending)
+        if pending_health:
+            await self._record_health(ctx, pending_health)
         return stats
 
     async def _ingest_source(
@@ -186,7 +197,7 @@ class IngestStage:
         now: datetime,
         max_age: timedelta,
         future_skew: timedelta,
-    ) -> dict[str, int]:
+    ) -> tuple[dict[str, int], tuple[DueSource, str | None] | None]:
         counters: dict[str, int] = dict.fromkeys(
             (
                 "fetched",
@@ -208,7 +219,7 @@ class IngestStage:
                 )
             articles = await fetcher.fetch_articles(source)
         except Exception as exc:
-            return await self._fail_source(ctx, source, counters, exc)
+            return self._fail_source(source, counters, exc)
 
         counters["fetched"] = 1
         counters["entries"] = len(articles)
@@ -219,49 +230,58 @@ class IngestStage:
             max_age=max_age,
             future_skew=future_skew,
         )
+        if not rows:
+            return counters, (source, None)
 
-        inserted = 0
-        if rows:
-            try:
-                async with ctx.session_factory() as session:
+        try:
+            async with ctx.session_factory() as session:
+                try:
                     inserted = await article_queries.insert_ledger_rows(session, rows)
+                    await source_queries.record_fetch_result(
+                        session, source.id, error=None
+                    )
                     await session.commit()
-            except Exception as exc:
-                return await self._fail_source(ctx, source, counters, exc)
+                except Exception:
+                    await session.rollback()
+                    raise
+        except Exception as exc:
+            return self._fail_source(source, counters, exc)
 
         counters["inserted"] = inserted
         counters["duplicates"] = len(rows) - inserted
-        await self._record_health(ctx, source, error=None)
-        return counters
+        return counters, None
 
-    async def _fail_source(
+    def _fail_source(
         self,
-        ctx: JobContext,
         source: DueSource,
         counters: dict[str, int],
         exc: Exception,
-    ) -> dict[str, int]:
+    ) -> tuple[dict[str, int], tuple[DueSource, str]]:
         message = format_error(exc)
         logger.warning("source '%s' failed: %s.", source.name, message)
         counters["errors"] += 1
-        await self._record_health(ctx, source, error=message)
-        return counters
+        return counters, (source, message)
 
     async def _record_health(
         self,
         ctx: JobContext,
-        source: DueSource,
-        error: str | None,
+        pending: Sequence[tuple[DueSource, str | None]],
     ) -> None:
         try:
             async with ctx.session_factory() as session:
-                await source_queries.record_fetch_result(
-                    session, source.id, error=error
-                )
-                await session.commit()
+                try:
+                    for source, error in pending:
+                        await source_queries.record_fetch_result(
+                            session, source.id, error=error
+                        )
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                    raise
         except Exception as exc:
+            names = ", ".join(source.name for source, _error in pending)
             logger.warning(
-                "failed to record fetch health for source '%s': %s.",
-                source.name,
+                "failed to record fetch health for sources [%s]: %s.",
+                names,
                 exc,
             )
