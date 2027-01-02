@@ -17,25 +17,19 @@ from hermes_db.enums import (
     SelectionTier,
 )
 from hermes_db.queries.events import (
-    EventState,
     MergeRedirect,
     RelationshipAnchorEvent,
     RelationshipMergeEvent,
     RelationshipWrite,
     canonical_pair_key,
-    merge,
     relationships,
 )
-from hermes_db.services import (
-    ClusterDecisionEntry,
-    ClusterDecisionService,
-    ThreadService,
-)
+from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
 from sqlalchemy.ext.asyncio import AsyncSession
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
-from hermes_worker.services import event_scoring
+from hermes_worker.services.event_merges import apply_event_merges
 from hermes_worker.services.event_views import relationship_event_side
 from hermes_worker.services.pair_hashes import (
     relationship_pair_hash,
@@ -446,63 +440,17 @@ async def _apply_same_incident_merges(
             stats.add("rejected_same_incident", rejected)
         return
 
-    parent = {item.loser_id: item.survivor_id for item in redirects}
-
-    def root_of(event_id: uuid.UUID) -> uuid.UUID:
-        while event_id in parent:
-            event_id = parent[event_id]
-        return event_id
-
-    inherited_threads: dict[uuid.UUID, uuid.UUID] = {}
-    for item in redirects:
-        root_id = root_of(item.survivor_id)
-        root_ev = live_events[root_id]
-        loser_ev = live_events[item.loser_id]
-        if (
-            root_ev.thread_id is None
-            and loser_ev.thread_id is not None
-            and root_id not in inherited_threads
-        ):
-            inherited_threads[root_id] = loser_ev.thread_id
-
-    aggregates = await merge.apply_merges(
+    applied = await apply_event_merges(
         session,
         redirects,
-        inherited_threads=inherited_threads,
+        events=live_events,
         now=now,
     )
-    applied = [item for item in redirects if root_of(item.survivor_id) in aggregates]
     rejected += len(redirects) - len(applied)
     if rejected:
         stats.add("rejected_same_incident", rejected)
     if applied:
         stats.add("merged_same_incident", len(applied))
-
-    survivor_states = [
-        EventState(
-            id=survivor_id,
-            impact_level=live_events[survivor_id].impact_level,
-            verification_status=aggregate.verification_status,
-            latest_published_at=aggregate.latest_published_at,
-            event_time=live_events[survivor_id].event_time,
-            selection_tier=live_events[survivor_id].selection_tier,
-        )
-        for survivor_id, aggregate in aggregates.items()
-    ]
-    if survivor_states:
-        await event_scoring.rescore_events(session, survivor_states, now=now)
-
-    affected_threads = {
-        thread_id
-        for item in applied
-        for thread_id in (
-            live_events[root_of(item.survivor_id)].thread_id,
-            live_events[item.loser_id].thread_id,
-        )
-        if thread_id is not None
-    }
-    if affected_threads:
-        await ThreadService(session).recompute_many(sorted(affected_threads), now=now)
 
 
 def _same_embedding_model(

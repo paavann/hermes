@@ -614,11 +614,9 @@ class TestRelationshipStageRun:
                 patch(
                     "hermes_worker.jobs.stages.events.relationship.ClusterDecisionService"
                 ) as cache_cls,
+                patch("hermes_worker.services.event_merges.merge") as merge_mod,
                 patch(
-                    "hermes_worker.jobs.stages.events.relationship.merge"
-                ) as merge_mod,
-                patch(
-                    "hermes_worker.jobs.stages.events.relationship.event_scoring"
+                    "hermes_worker.services.event_merges.event_scoring"
                 ) as scoring_mod,
             ):
                 rel_mod.recent_anchor_events = AsyncMock(

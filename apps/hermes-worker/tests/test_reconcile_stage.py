@@ -319,6 +319,7 @@ class TestReconcileRun:
 
             with (
                 patch("hermes_worker.jobs.stages.events.reconcile.merge") as merge_mod,
+                patch("hermes_worker.services.event_merges.merge") as event_merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.reconcile.relationships"
                 ) as rel_mod,
@@ -326,7 +327,7 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.reconcile.event_scoring"
+                    "hermes_worker.services.event_merges.event_scoring"
                 ) as scoring_mod,
             ):
                 merge_mod.recent_states = AsyncMock(return_value=[left, right])
@@ -334,7 +335,9 @@ class TestReconcileRun:
                 rel_mod.pair_cosine_similarities = AsyncMock(
                     return_value={canonical_pair_key(left.id, right.id): 0.78}
                 )
-                merge_mod.apply_merges = AsyncMock(return_value={right.id: aggregate})
+                event_merge_mod.apply_merges = AsyncMock(
+                    return_value={right.id: aggregate}
+                )
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
                 cache_cls.return_value.save_many = AsyncMock()
                 scoring_mod.rescore_events = AsyncMock(return_value=[])
@@ -351,7 +354,7 @@ class TestReconcileRun:
                 cache_cls.return_value.save_many.await_args.args[0][0]["prompt_version"]
                 == "merge-v1"
             )
-            merge_mod.apply_merges.assert_awaited_once_with(
+            event_merge_mod.apply_merges.assert_awaited_once_with(
                 session,
                 [
                     MergeRedirect(
@@ -361,7 +364,7 @@ class TestReconcileRun:
                     )
                 ],
                 inherited_threads={},
-                now=merge_mod.apply_merges.await_args.kwargs["now"],
+                now=event_merge_mod.apply_merges.await_args.kwargs["now"],
             )
             scoring_mod.rescore_events.assert_awaited_once()
             assert session.commit.await_count == 1
@@ -408,6 +411,7 @@ class TestReconcileRun:
 
             with (
                 patch("hermes_worker.jobs.stages.events.reconcile.merge") as merge_mod,
+                patch("hermes_worker.services.event_merges.merge") as event_merge_mod,
                 patch(
                     "hermes_worker.jobs.stages.events.reconcile.relationships"
                 ) as rel_mod,
@@ -415,10 +419,10 @@ class TestReconcileRun:
                     "hermes_worker.jobs.stages.events.reconcile.ClusterDecisionService"
                 ) as cache_cls,
                 patch(
-                    "hermes_worker.jobs.stages.events.reconcile.event_scoring"
+                    "hermes_worker.services.event_merges.event_scoring"
                 ) as scoring_mod,
                 patch(
-                    "hermes_worker.jobs.stages.events.reconcile.ThreadService"
+                    "hermes_worker.services.event_merges.ThreadService"
                 ) as thread_cls,
             ):
                 merge_mod.recent_states = AsyncMock(return_value=states)
@@ -439,7 +443,7 @@ class TestReconcileRun:
                         canonical_pair_key(ev_survivor.id, ev_outer.id): 0.10,
                     }
                 )
-                merge_mod.apply_merges = AsyncMock(
+                event_merge_mod.apply_merges = AsyncMock(
                     return_value={ev_survivor.id: aggregate}
                 )
                 cache_cls.return_value.get_many = AsyncMock(return_value={})
@@ -450,14 +454,14 @@ class TestReconcileRun:
                 stats = await ReconcileStage().run(ctx)
 
             assert stats.counters["merged"] == 2
-            redirects = merge_mod.apply_merges.await_args.args[1]
+            redirects = event_merge_mod.apply_merges.await_args.args[1]
             assert {(r.loser_id, r.survivor_id) for r in redirects} == {
                 (ev_mid.id, ev_survivor.id),
                 (ev_outer.id, ev_survivor.id),
             }
             thread_cls.return_value.recompute_many.assert_awaited_once_with(
                 sorted([thread_a, thread_b]),
-                now=merge_mod.apply_merges.await_args.kwargs["now"],
+                now=event_merge_mod.apply_merges.await_args.kwargs["now"],
             )
             assert session.commit.await_count == 1
 

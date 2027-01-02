@@ -9,21 +9,16 @@ from hermes_ai import PairJudgeInput
 from hermes_db.enums import ClusterDecisionKind
 from hermes_db.queries.events import (
     EventPairState,
-    EventState,
     MergeRedirect,
     canonical_pair_key,
     merge,
     relationships,
 )
-from hermes_db.services import (
-    ClusterDecisionEntry,
-    ClusterDecisionService,
-    ThreadService,
-)
+from hermes_db.services import ClusterDecisionEntry, ClusterDecisionService
 from hermes_worker.jobs.context import BudgetExhaustedError, JobContext
 from hermes_worker.jobs.errors import format_error
 from hermes_worker.jobs.stages.types import StageName, StageStats
-from hermes_worker.services import event_scoring
+from hermes_worker.services.event_merges import apply_event_merges
 from hermes_worker.services.event_views import entities_with_actors, event_pair_side
 from hermes_worker.services.pair_hashes import merge_pair_hash
 from hermes_worker.services.pair_score import (
@@ -276,55 +271,12 @@ async def _persist_reconciliation(
             if cache_entries:
                 await ClusterDecisionService(session).save_many(cache_entries)
             if redirects:
-                inherited_threads: dict[uuid.UUID, uuid.UUID] = {}
-                for item in redirects:
-                    survivor = state_by_id[item.survivor_id]
-                    loser = state_by_id[item.loser_id]
-                    if (
-                        survivor.thread_id is None
-                        and loser.thread_id is not None
-                        and item.survivor_id not in inherited_threads
-                    ):
-                        inherited_threads[item.survivor_id] = loser.thread_id
-
-                aggregates = await merge.apply_merges(
+                applied = await apply_event_merges(
                     session,
                     redirects,
-                    inherited_threads=inherited_threads,
+                    events=state_by_id,
                     now=now,
                 )
-                survivor_states = [
-                    EventState(
-                        id=survivor_id,
-                        impact_level=state_by_id[survivor_id].impact_level,
-                        verification_status=aggregate.verification_status,
-                        latest_published_at=aggregate.latest_published_at,
-                        event_time=state_by_id[survivor_id].event_time,
-                        selection_tier=state_by_id[survivor_id].selection_tier,
-                    )
-                    for survivor_id, aggregate in aggregates.items()
-                ]
-                if survivor_states:
-                    await event_scoring.rescore_events(
-                        session,
-                        survivor_states,
-                        now=now,
-                    )
-                applied = [item for item in redirects if item.survivor_id in aggregates]
-                affected_threads = {
-                    thread_id
-                    for item in applied
-                    for thread_id in (
-                        state_by_id[item.survivor_id].thread_id,
-                        state_by_id[item.loser_id].thread_id,
-                    )
-                    if thread_id is not None
-                }
-                if affected_threads:
-                    await ThreadService(session).recompute_many(
-                        sorted(affected_threads),
-                        now=now,
-                    )
                 stats.add("merged", len(applied))
                 noop = len(redirects) - len(applied)
                 if noop:

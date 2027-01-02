@@ -239,6 +239,7 @@ services/
   actors.py           normalized actor labels and coordinates
   article_scraper.py  SSRF-safe, robots-aware transient body fetcher + Google News URL resolver (DotsSplashUi RPC)
   clustering.py       pure clustering planner, virtual candidates, and article/event views
+  event_merges.py     shared batch merge pipeline (redirects, survivor rescore, thread recompute)
   event_scoring.py    deterministic importance score formula (`score-v2`) and tier selection
   event_views.py      shared prompt-side projections (`event_pair_side`, `thread_event_side`, `relationship_event_side`)
   families.py         syndication-family matching
@@ -449,7 +450,7 @@ Hard vetoes: > 7 days, > 100 km + different country (bypassed to compatible for 
 
 Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `member_hash` values + prompt version.
 
-`ReconcileStage` loads recent candidate states across `EVENT_RECONCILE_WINDOW_HOURS` (`merge.recent_states`), batched syndication families/entities (`merge.member_pair_inputs`), and pair cosine similarities (`relationships.pair_cosine_similarities`). After judging gray-band pairs, it collapses transitive winning edges into connected components (`_resolve_redirects`) and commits cache writes, set-based merges (`merge.apply_merges`), survivor rescores (`event_scoring.rescore_events`), and thread recomputes (`ThreadService.recompute_many`) in one transaction (`_persist_reconciliation`).
+`ReconcileStage` loads recent candidate states across `EVENT_RECONCILE_WINDOW_HOURS` (`merge.recent_states`), batched syndication families/entities (`merge.member_pair_inputs`), and pair cosine similarities (`relationships.pair_cosine_similarities`). After judging gray-band pairs, it collapses transitive winning edges into connected components (`_resolve_redirects`) and commits cache writes plus the shared merge pipeline (`event_merges.apply_event_merges`: set-based `merge.apply_merges`, survivor rescore via `event_scoring.rescore_events`, and thread recompute via `ThreadService.recompute_many`) in one transaction (`_persist_reconciliation`).
 
 **Survivor selection**: more members wins (`article_count`); on a tie, the older event (`first_reported_at`) wins. Loser members are reassigned to survivor; loser is marked `MERGED` with a redirect (`merged_into_id`), `article_count`/`source_count`/embeddings are cleared on losers, direct survivor↔loser edges are deleted, and third-party `event_relationships` rows are bulk-repointed to the survivor (`_repoint_many_relationships`). The API resolves redirect chains; events are never deleted. Merge clears survivor `member_hash` (triggering a re-describe) and bumps `version` on both.
 
@@ -462,7 +463,7 @@ Decisions are cached in `cluster_decisions` keyed by sorted event IDs + both `me
 2. Shared extracted actors (`MAX_ACTOR_NEIGHBORS_PER_EVENT = 6` per anchor), and
 3. Soft shared-entity fallback without country restrictions (pairs sharing only 1 entity require embedding cosine `>= 0.50` when both vectors share a model).
 
-Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1>|<id2>|<version_key1>|<version_key2>|<prompt_version>"`, where `<version_key>` combines `member_hash` or `v{version}` with sorted normalized actor keys; capped at `RELATIONSHIP_LLM_PAIRS_PER_RUN = 30`) are classified via `HermesAi.relationships` into `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, or `NONE`. Confidence-gated relationships (`>= RELATIONSHIP_MIN_CONFIDENCE = 0.70`) and cache entries persist in one transaction, while confident `SAME_INCIDENT` pairs execute guarded batch merges via `relationships.live_merge_events` + `merge.apply_merges` followed by survivor rescoring (`event_scoring.rescore_events`) and `ThreadService.recompute_many`.
+Pairs not already upserted or cached in `cluster_decisions` (keyed by `"rel|<id1>|<id2>|<version_key1>|<version_key2>|<prompt_version>"`, where `<version_key>` combines `member_hash` or `v{version}` with sorted normalized actor keys; capped at `RELATIONSHIP_LLM_PAIRS_PER_RUN = 30`) are classified via `HermesAi.relationships` into `CAUSED`, `FOLLOW_UP`, `REACTION`, `RELATED`, `SAME_INCIDENT`, or `NONE`. Confidence-gated relationships (`>= RELATIONSHIP_MIN_CONFIDENCE = 0.70`) and cache entries persist in one transaction, while confident `SAME_INCIDENT` pairs execute guarded batch merges via `relationships.live_merge_events` + `event_merges.apply_event_merges` (shared survivor rescore and thread recompute pipeline).
 
 ### 6.7 Maintenance (Phase 7)
 
